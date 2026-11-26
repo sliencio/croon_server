@@ -16,8 +16,10 @@ const remotePrefix = "dav:"
 
 const maxRemoteDepth = 8
 
-// scanWebDAV 用 PROPFIND 递归列目录。
-// 远程文件不做时长探测（那等于把每个文件都拉一遍），所以 duration 记为 0。
+// scanWebDAV 用 PROPFIND 递归列目录，然后走和本地一样的增量同步逻辑。
+//
+// 远程不做时长探测（那等于把每个文件都拉一遍），所以 duration 记为 0；
+// 也因此指纹只能靠「路径 + 大小」，比本地少一个 mtime 维度。
 func (s *Scanner) scanWebDAV(ctx context.Context, src catalog.Source) (Result, error) {
 	if len(s.vaultKey) == 0 {
 		return Result{}, errors.New("vault key is not configured, cannot read remote credentials")
@@ -32,7 +34,7 @@ func (s *Scanner) scanWebDAV(ctx context.Context, src catalog.Source) (Result, e
 		return Result{}, err
 	}
 
-	var files []string
+	var files []fileEntry
 
 	var walk func(dir string, depth int) error
 	walk = func(dir string, depth int) error {
@@ -54,7 +56,7 @@ func (s *Scanner) scanWebDAV(ctx context.Context, src catalog.Source) (Result, e
 				continue
 			}
 			if audioExts[strings.ToLower(path.Ext(entry.Path))] {
-				files = append(files, entry.Path)
+				files = append(files, fileEntry{Path: entry.Path, Size: entry.Size})
 			}
 		}
 		return nil
@@ -64,14 +66,32 @@ func (s *Scanner) scanWebDAV(ctx context.Context, src catalog.Source) (Result, e
 		return Result{}, err
 	}
 
-	groups := map[string][]string{}
+	groups := map[string][]fileEntry{}
 	for _, f := range files {
-		dir := path.Dir(f)
+		dir := path.Dir(f.Path)
 		groups[dir] = append(groups[dir], f)
 	}
 
 	var result Result
-	for dir, paths := range groups {
+	for dir, entries := range groups {
+		result.Works++
+
+		sort.Slice(entries, func(i, j int) bool {
+			return naturalLess(path.Base(entries[i].Path), path.Base(entries[j].Path))
+		})
+
+		stamp := stampOf(entries)
+
+		_, prevStamp, prevCount, found, err := s.repo.WorkMeta(ctx, src.ID, dir)
+		if err != nil {
+			return result, err
+		}
+		if found && prevStamp == stamp && prevCount == len(entries) {
+			result.Tracks += prevCount
+			result.Skipped++
+			continue
+		}
+
 		title := src.Title
 		if dir != "." {
 			title = path.Base(dir)
@@ -82,23 +102,22 @@ func (s *Scanner) scanWebDAV(ctx context.Context, src catalog.Source) (Result, e
 			return result, err
 		}
 
-		sort.Slice(paths, func(i, j int) bool {
-			return naturalLess(path.Base(paths[i]), path.Base(paths[j]))
-		})
-
-		tracks := make([]catalog.Track, 0, len(paths))
-		for i, p := range paths {
+		tracks := make([]catalog.Track, 0, len(entries))
+		for i, e := range entries {
 			tracks = append(tracks, catalog.Track{
 				Ordinal:  i + 1,
-				Title:    strings.TrimSuffix(path.Base(p), path.Ext(p)),
-				FilePath: remotePrefix + p,
+				Title:    strings.TrimSuffix(path.Base(e.Path), path.Ext(e.Path)),
+				FilePath: remotePrefix + e.Path,
+				ByteSize: e.Size,
 			})
 		}
 
-		if err := s.repo.ReplaceTracks(ctx, workID, tracks); err != nil {
+		if err := s.repo.SyncTracks(ctx, workID, tracks); err != nil {
 			return result, err
 		}
-		result.Works++
+		if err := s.repo.SetWorkStamp(ctx, workID, stamp); err != nil {
+			return result, err
+		}
 		result.Tracks += len(tracks)
 	}
 
@@ -107,6 +126,10 @@ func (s *Scanner) scanWebDAV(ctx context.Context, src catalog.Source) (Result, e
 	}
 
 	s.logger.Info("webdav scan finished",
-		"source_id", src.ID, "works", result.Works, "tracks", result.Tracks)
+		"source_id", src.ID,
+		"works", result.Works,
+		"tracks", result.Tracks,
+		"skipped", result.Skipped,
+	)
 	return result, nil
 }
