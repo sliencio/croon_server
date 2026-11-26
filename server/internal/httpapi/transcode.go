@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 
+	"croon/server/internal/auth"
 	"croon/server/internal/catalog"
 )
 
@@ -21,13 +22,18 @@ func (s *Server) transcodeTrack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	track, _, err := s.catalog.GetTrackWithSource(r.Context(), trackID)
+	track, source, err := s.catalog.GetTrackWithSource(r.Context(), trackID)
 	if errors.Is(err, catalog.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "not_found", "track does not exist")
 		return
 	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "could not load track")
+		return
+	}
+
+	if p, ok := auth.FromContext(r.Context()); ok && !s.canAccessSource(r.Context(), p, source.ID) {
+		writeError(w, http.StatusNotFound, "not_found", "track does not exist")
 		return
 	}
 	input, ok := s.transcodableInput(track)

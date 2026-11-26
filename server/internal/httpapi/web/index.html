@@ -23,10 +23,11 @@
   <aside class="sidebar">
     <div class="brand">有声书</div>
     <nav id="nav">
-      <button data-view="shelf" class="active">书架</button>
+      <button data-view="home" class="active">主页</button>
+      <button data-view="shelf">书架</button>
       <button data-view="favorites">收藏</button>
       <button data-view="playlists">书单</button>
-      <button data-view="recent">最近</button>
+      <button data-view="recent">历史</button>
       <button data-view="admin" id="nav-admin" hidden>管理</button>
     </nav>
     <div class="me">
@@ -41,7 +42,8 @@
       <span id="stats-line" class="muted"></span>
     </header>
 
-    <section id="view-shelf" class="view"></section>
+    <section id="view-home" class="view"></section>
+    <section id="view-shelf" class="view" hidden></section>
     <section id="view-favorites" class="view" hidden></section>
     <section id="view-playlists" class="view" hidden></section>
     <section id="view-recent" class="view" hidden></section>

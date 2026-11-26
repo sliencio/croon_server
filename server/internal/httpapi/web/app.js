@@ -112,7 +112,7 @@ async function bootstrap() {
   $('#me-name').textContent = state.member.display_name || state.member.handle;
   $('#nav-admin').hidden = !state.member.admin;
 
-  await loadShelf();
+  await loadHome();
   loadStats();
 }
 
@@ -140,7 +140,7 @@ $('#logout').addEventListener('click', logout);
 /* ---------- 视图切换 ---------- */
 
 function showView(name) {
-  for (const view of ['shelf', 'favorites', 'playlists', 'recent', 'detail', 'admin']) {
+  for (const view of ['home', 'shelf', 'favorites', 'playlists', 'recent', 'detail', 'admin']) {
     $('#view-' + view).hidden = view !== name;
   }
   $$('#nav button').forEach((b) => b.classList.toggle('active', b.dataset.view === name));
@@ -150,6 +150,7 @@ function showView(name) {
 $$('#nav button').forEach((btn) => {
   btn.addEventListener('click', () => {
     const view = btn.dataset.view;
+    if (view === 'home') loadHome();
     if (view === 'shelf') loadShelf();
     if (view === 'favorites') loadFavorites();
     if (view === 'playlists') loadPlaylists();
@@ -157,6 +158,107 @@ $$('#nav button').forEach((btn) => {
     if (view === 'admin') loadAdmin();
   });
 });
+
+/* ---------- 主页 ---------- */
+
+async function loadHome() {
+  const [recent, favorites, summary, stats] = await Promise.all([
+    api('/recent?limit=8').catch(() => ({ items: [] })),
+    api('/favorites?limit=12').catch(() => ({ works: [] })),
+    api('/history/summary').catch(() => ({ books: 0, chapters: 0, position_ms: 0 })),
+    api('/stats').catch(() => ({ works: 0 })),
+  ]);
+
+  const root = $('#view-home');
+  const cont = recent.items[0];
+
+  root.innerHTML = `
+    ${cont ? continueHTML(cont) : '<p class="empty">还没有收听记录，去「书架」挑一本开始吧。</p>'}
+
+    <div class="stat-row">
+      <div class="stat"><strong>${fmtDur(summary.position_ms)}</strong><span>累计收听</span></div>
+      <div class="stat"><strong>${summary.books}</strong><span>听过的作品</span></div>
+      <div class="stat"><strong>${summary.chapters}</strong><span>已读章节</span></div>
+      <div class="stat"><strong>${stats.works || 0}</strong><span>书库作品</span></div>
+    </div>
+
+    ${favorites.works.length ? `
+      <h2 class="section-title">收藏</h2>
+      <div class="grid">${favorites.works.map((w) => cardHTML(w)).join('')}</div>` : ''}
+
+    ${recent.items.length ? `
+      <h2 class="section-title">收听记录</h2>
+      <div class="list">${recent.items.map(recentRowHTML).join('')}</div>` : ''}
+  `;
+
+  bindCards(root);
+  bindListRows(root);
+
+  const resume = $('#resume-btn', root);
+  if (resume && cont) {
+    resume.addEventListener('click', () => resumeItem(cont));
+  }
+
+  showView('home');
+}
+
+function continueHTML(item) {
+  const w = item.work;
+  const pos = item.position || {};
+  const pct = w.total_ms > 0
+    ? Math.min(100, Math.round((pos.offset_ms / w.total_ms) * 100))
+    : 0;
+
+  return `
+    <div class="continue-card">
+      ${coverHTML(w, 'cover continue-cover')}
+      <div class="continue-body">
+        <span class="muted" style="font-size:12px">继续播放</span>
+        <div class="continue-title">${esc(w.title)}</div>
+        <div class="muted">${esc(w.author || '未知作者')} · ${w.track_count} 章</div>
+        <div class="progress-track" style="max-width:320px;margin-top:10px">
+          <div class="progress-fill" style="width:${pct}%"></div>
+        </div>
+        <button class="primary" id="resume-btn" style="margin-top:14px">继续收听</button>
+      </div>
+    </div>`;
+}
+
+function recentRowHTML(item) {
+  const w = item.work;
+  const pos = item.position || {};
+  const pct = w.total_ms > 0
+    ? Math.min(100, Math.round((pos.offset_ms / w.total_ms) * 100))
+    : 0;
+
+  return `
+    <div class="list-row" data-id="${w.id}">
+      <span class="grow">
+        <strong>${esc(w.title)}</strong>
+        <span class="muted"> ${esc(w.author || '')}</span>
+        <div class="progress-track" style="max-width:280px;margin-top:6px">
+          <div class="progress-fill" style="width:${pct}%"></div>
+        </div>
+      </span>
+      <span class="muted">${fmtDur(pos.offset_ms)}</span>
+    </div>`;
+}
+
+function bindListRows(root) {
+  $$('.list-row', root).forEach((row) => {
+    row.addEventListener('click', () => openWork(Number(row.dataset.id)));
+  });
+}
+
+async function resumeItem(item) {
+  await openWork(item.work.id);
+
+  const pos = item.position;
+  if (!pos || !pos.track_id) return;
+
+  const idx = state.tracks.findIndex((t) => t.id === pos.track_id);
+  startPlayback(idx >= 0 ? idx : 0, pos.offset_ms || 0);
+}
 
 /* ---------- 书架 / 收藏 / 最近 ---------- */
 
@@ -248,11 +350,11 @@ function seriesCardHTML(group) {
     <article class="card series-card" data-series="${group.collection.id}">
       <div class="cover series-cover">
         ${cover}
-        <span class="series-badge">${count} 部</span>
+        <span class="series-chip" title="系列 · ${count} 部">▤ ${count}</span>
       </div>
       <div class="card-body">
         <div class="card-title" title="${esc(group.collection.title)}">${esc(group.collection.title)}</div>
-        <div class="card-meta">系列</div>
+        <div class="card-meta">${count} 部 · 系列</div>
       </div>
     </article>`;
 }
@@ -278,21 +380,18 @@ function renderShelf() {
   const root = $('#view-shelf');
   const { series, loose } = groupShelf();
 
-  const seriesBlock = series.length
-    ? `<h2 class="section-title">系列</h2>
-       <div class="grid">${series.map((g) => seriesCardHTML(g)).join('')}</div>`
-    : '';
+  // 系列和单本混在一个网格里，系列卡片右上角带一个小标记。
+  const cards = [
+    ...series.map((g) => seriesCardHTML(g)),
+    ...loose.map((w) => cardHTML(w, null, state.editMode)),
+  ];
 
-  const bookBlock = loose.length
-    ? `<h2 class="section-title">单本</h2>
-       <div class="grid">${loose.map((w) => cardHTML(w, null, state.editMode)).join('')}</div>`
-    : '';
-
-  const empty = !series.length && !loose.length
-    ? '<p class="empty">书库是空的。到「管理」里添加媒体源并扫描。</p>'
-    : '';
-
-  root.innerHTML = `${shelfBarHTML()}${seriesBlock}${bookBlock}${empty}`;
+  root.innerHTML = `
+    ${shelfBarHTML()}
+    ${cards.length
+      ? `<div class="grid">${cards.join('')}</div>`
+      : '<p class="empty">书库是空的。到「管理」里添加媒体源并扫描。</p>'}
+  `;
 
   bindShelfBar(root);
   bindCards(root, { selectable: state.editMode });
@@ -414,19 +513,24 @@ async function loadFavorites() {
 }
 
 async function loadRecent() {
-  const data = await api('/recent?limit=60');
+  const [data, summary] = await Promise.all([
+    api('/recent?limit=100'),
+    api('/history/summary').catch(() => ({ books: 0, chapters: 0, position_ms: 0 })),
+  ]);
+
   const root = $('#view-recent');
+  root.innerHTML = `
+    <div class="stat-row">
+      <div class="stat"><strong>${fmtDur(summary.position_ms)}</strong><span>累计收听</span></div>
+      <div class="stat"><strong>${summary.books}</strong><span>听过的作品</span></div>
+      <div class="stat"><strong>${summary.chapters}</strong><span>已读章节</span></div>
+    </div>
+    ${data.items.length
+      ? `<div class="list">${data.items.map(recentRowHTML).join('')}</div>`
+      : '<p class="empty">还没有收听记录。</p>'}
+  `;
 
-  root.innerHTML = data.items.length
-    ? `<div class="grid">${data.items.map((item) => {
-        const w = item.work;
-        const trackCount = w.track_count || 1;
-        const approxTotal = w.total_ms || 0;
-        return cardHTML(w, { offset_ms: item.position.offset_ms, total_ms: approxTotal || trackCount });
-      }).join('')}</div>`
-    : `<p class="empty">还没有收听记录。</p>`;
-
-  bindCards(root);
+  bindListRows(root);
   showView('recent');
 }
 
@@ -891,11 +995,23 @@ async function loadAdmin() {
       </div>
     </div>`).join('');
 
-  const memberRows = members.members.map((m) => `
-    <div class="row">
-      <span class="grow">${esc(m.handle)} <span class="muted">${esc(m.display_name || '')}</span></span>
-      <span class="muted">${m.admin ? '管理员' : '普通用户'}</span>
-    </div>`).join('');
+  const sourceName = (id) => {
+    const hit = sources.sources.find((s) => s.id === id);
+    return hit ? hit.title : `#${id}`;
+  };
+
+  const memberRows = members.members.map((m) => {
+    const access = (m.allowed_sources || []).length
+      ? '可访问：' + m.allowed_sources.map(sourceName).join('、')
+      : '全部媒体源';
+
+    return `
+      <div class="row">
+        <span class="grow">${esc(m.handle)} <span class="muted">${esc(m.display_name || '')}</span></span>
+        <span class="muted">${access}</span>
+        <span class="muted">${m.admin ? '管理员' : '普通用户'}</span>
+      </div>`;
+  }).join('');
 
   root.innerHTML = `
     <div class="panel">
@@ -940,10 +1056,21 @@ async function loadAdmin() {
       <h2>用户</h2>
       ${memberRows || '<p class="empty">没有用户</p>'}
       <div class="row" style="margin-top:12px">
-        <input id="new-member-handle" placeholder="账号" style="width:120px">
-        <input id="new-member-secret" type="password" placeholder="密码" style="width:140px">
+        <input id="new-member-handle" placeholder="账号" style="width:110px">
+        <input id="new-member-secret" type="password" placeholder="密码" style="width:130px">
+        <input id="new-member-name" placeholder="显示名（可选）" style="width:130px">
+        <select id="new-member-role">
+          <option value="user">普通用户</option>
+          <option value="admin">管理员</option>
+        </select>
+        <select id="new-member-sources" multiple style="min-width:150px;height:62px">
+          ${sources.sources.map((s) => `<option value="${s.id}">${esc(s.title)}</option>`).join('')}
+        </select>
         <button id="add-member">添加用户</button>
       </div>
+      <p class="muted" style="font-size:12px;margin:6px 0 0">
+        媒体源多选，留空表示可访问全部；管理员不受限制
+      </p>
     </div>` : ''}
   `;
 
@@ -1028,12 +1155,19 @@ async function loadAdmin() {
   const addMember = $('#add-member');
   if (addMember) {
     addMember.addEventListener('click', async () => {
+      const picked = $$('#new-member-sources option')
+        .filter((opt) => opt.selected)
+        .map((opt) => Number(opt.value));
+
       try {
         await api('/members', {
           method: 'POST',
           body: {
             handle: $('#new-member-handle').value.trim(),
             secret: $('#new-member-secret').value,
+            display_name: $('#new-member-name').value.trim(),
+            admin: $('#new-member-role').value === 'admin',
+            allowed_sources: picked,
           },
         });
         toast('用户已创建');

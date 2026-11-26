@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 
+	"croon/server/internal/auth"
 	"croon/server/internal/catalog"
 )
 
@@ -47,14 +48,24 @@ func viewTrack(t catalog.Track) trackView {
 }
 
 func (s *Server) listWorks(w http.ResponseWriter, r *http.Request) {
+	p, _ := auth.FromContext(r.Context())
+
 	query := r.URL.Query().Get("q")
 	limit := clamp(queryInt(r, "limit", 50), 1, 200)
-	offset := queryInt(r, "offset", 0)
-	if offset < 0 {
-		offset = 0
+	offset := clamp(queryInt(r, "offset", 0), 0, 1<<20)
+
+	ids, restricted, err := s.allowedSourceIDs(r.Context(), p)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "could not load permissions")
+		return
 	}
 
-	works, total, err := s.catalog.ListWorks(r.Context(), query, limit, offset)
+	var sourceFilter []int64
+	if restricted {
+		sourceFilter = ids
+	}
+
+	works, total, err := s.catalog.WorksList(r.Context(), query, sourceFilter, limit, offset)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "could not list works")
 		return
@@ -94,6 +105,12 @@ func (s *Server) getWork(w http.ResponseWriter, r *http.Request) {
 func (s *Server) listWorkTracks(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r, "id")
 	if !ok {
+		return
+	}
+
+	p, _ := auth.FromContext(r.Context())
+	if !s.canAccessWork(r.Context(), p, id) {
+		writeError(w, http.StatusNotFound, "not_found", "work does not exist")
 		return
 	}
 

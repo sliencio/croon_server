@@ -64,6 +64,12 @@ func (s *Server) streamTrack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	p, _ := auth.FromContext(r.Context())
+	if !s.canAccessSource(r.Context(), p, source.ID) {
+		writeError(w, http.StatusNotFound, "not_found", "track does not exist")
+		return
+	}
+
 	switch {
 	case strings.HasPrefix(track.FilePath, remotePrefix):
 		s.streamRemote(w, r, track, source)
