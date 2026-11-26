@@ -122,6 +122,8 @@ func New(opts Options) http.Handler {
 	// --- 系列 ---
 	mux.HandleFunc("GET /collections", s.requireAuth(s.listCollections))
 	mux.HandleFunc("POST /collections", s.requireAuth(requireAdmin(s.createCollection)))
+	mux.HandleFunc("POST /collections/auto-group", s.requireAuth(requireAdmin(s.autoGroupSeries)))
+	mux.HandleFunc("GET /collections/{id}/works", s.requireAuth(s.listCollectionWorks))
 	mux.HandleFunc("PATCH /collections/{id}", s.requireAuth(requireAdmin(s.patchCollection)))
 	mux.HandleFunc("DELETE /collections/{id}", s.requireAuth(requireAdmin(s.deleteCollection)))
 

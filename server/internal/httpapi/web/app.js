@@ -137,7 +137,7 @@ $('#logout').addEventListener('click', logout);
 /* ---------- 视图切换 ---------- */
 
 function showView(name) {
-  for (const view of ['shelf', 'favorites', 'playlists', 'recent', 'detail', 'admin']) {
+  for (const view of ['shelf', 'series', 'favorites', 'playlists', 'recent', 'detail', 'admin']) {
     $('#view-' + view).hidden = view !== name;
   }
   $$('#nav button').forEach((b) => b.classList.toggle('active', b.dataset.view === name));
@@ -148,6 +148,7 @@ $$('#nav button').forEach((btn) => {
   btn.addEventListener('click', () => {
     const view = btn.dataset.view;
     if (view === 'shelf') loadShelf();
+    if (view === 'series') loadSeries();
     if (view === 'favorites') loadFavorites();
     if (view === 'playlists') loadPlaylists();
     if (view === 'recent') loadRecent();
@@ -290,6 +291,60 @@ async function openPlaylist(id) {
   } catch (ex) {
     toast(ex.message);
   }
+}
+
+/* ---------- 系列 ---------- */
+
+async function loadSeries() {
+  const root = $('#view-series');
+  const data = await api('/collections');
+
+  if (!data.collections.length) {
+    root.innerHTML = `<p class="empty">还没有系列。${
+      state.member.admin ? '到「管理」里点一下「自动归组系列」。' : ''
+    }</p>`;
+    showView('series');
+    return;
+  }
+
+  root.innerHTML = `
+    <div class="grid">
+      ${data.collections.map((c) => `
+        <article class="card" data-collection="${c.id}" data-title="${esc(c.title)}">
+          <div class="cover">${esc((c.title || '?').slice(0, 1))}</div>
+          <div class="card-body">
+            <div class="card-title">${esc(c.title)}</div>
+            <div class="card-meta">${c.work_count} 部</div>
+          </div>
+        </article>`).join('')}
+    </div>`;
+
+  $$('[data-collection]', root).forEach((card) => {
+    card.addEventListener('click', () => {
+      openCollection(Number(card.dataset.collection), card.dataset.title);
+    });
+  });
+
+  showView('series');
+}
+
+async function openCollection(id, title) {
+  const root = $('#view-series');
+  const data = await api(`/collections/${id}/works?limit=200`);
+
+  root.innerHTML = `
+    <div class="row" style="border:0;padding:6px 0 14px">
+      <button id="back-series" class="ghost">← 系列</button>
+      <strong style="font-size:16px">${esc(title || '')}</strong>
+      <span class="muted">${data.total} 部</span>
+    </div>
+    ${data.works.length
+      ? `<div class="grid">${data.works.map((w) => cardHTML(w)).join('')}</div>`
+      : '<p class="empty">这个系列下还没有作品</p>'}`;
+
+  $('#back-series').addEventListener('click', loadSeries);
+  bindCards(root);
+  showView('series');
 }
 
 /* ---------- 详情 ---------- */
@@ -570,13 +625,14 @@ function kindLabel(kind) {
   return '本地';
 }
 
-function updateScanProgress(processed, total, label) {
-  const row = $('#scan-progress');
-  if (!row) return;
-  row.hidden = false;
+function updateScanProgress(sourceId, processed, total, label) {
+  const line = document.querySelector(`[data-progress="${sourceId}"]`);
+  if (!line) return;
+
+  line.hidden = false;
   const pct = total > 0 ? Math.min(100, Math.round((processed / total) * 100)) : 0;
-  $('#scan-progress-bar').style.width = pct + '%';
-  $('#scan-progress-label').textContent = total > 0
+  line.querySelector('.progress-fill').style.width = pct + '%';
+  line.querySelector('.scan-label').textContent = total > 0
     ? `${label} ${processed}/${total}`
     : label;
 }
@@ -596,13 +652,13 @@ async function pollScan(sourceId) {
 
     if (st.phase === 'index') {
       stable = 0;
-      updateScanProgress(st.processed, st.total, '索引');
+      updateScanProgress(sourceId, st.processed, st.total, '索引');
     } else if (st.phase === 'probe') {
       stable = 0;
-      updateScanProgress(st.processed, st.total, '读取时长');
+      updateScanProgress(sourceId, st.processed, st.total, '读取时长');
     } else {
       if (++stable >= 3) {
-        updateScanProgress(1, 1, '完成');
+        updateScanProgress(sourceId, 1, 1, '完成');
         return st;
       }
     }
@@ -623,13 +679,21 @@ async function loadAdmin() {
   ]);
 
   const sourceRows = sources.sources.map((s) => `
-    <div class="row">
-      <span class="grow"><strong>${esc(s.title)}</strong><br>
-        <span class="muted">${esc(s.root_path)}</span></span>
-      <span class="muted">${kindLabel(s.kind)} · ${s.layout === 'book' ? '按书' : '按目录'}</span>
-      <span class="muted">${s.scanned_at ? '已扫描 ' + esc(s.scanned_at.slice(0, 10)) : '未扫描'}</span>
-      <button data-scan="${s.id}">扫描</button>
-      <button data-del-source="${s.id}" class="ghost">删除</button>
+    <div class="source-item">
+      <div class="row">
+        <span class="grow"><strong>${esc(s.title)}</strong><br>
+          <span class="muted">${esc(s.root_path)}</span></span>
+        <span class="muted">${kindLabel(s.kind)} · ${s.layout === 'book' ? '按书' : '按目录'}</span>
+        <span class="muted">${s.scanned_at ? '已扫描 ' + esc(s.scanned_at.slice(0, 10)) : '未扫描'}</span>
+        <button data-scan="${s.id}">扫描</button>
+        <button data-del-source="${s.id}" class="ghost">删除</button>
+      </div>
+      <div class="row scan-line" data-progress="${s.id}" hidden>
+        <span class="muted scan-label" style="min-width:130px">准备中…</span>
+        <div class="progress-track" style="flex:1;margin:0">
+          <div class="progress-fill" style="width:0%"></div>
+        </div>
+      </div>
     </div>`).join('');
 
   const memberRows = members.members.map((m) => `
@@ -674,11 +738,13 @@ async function loadAdmin() {
         <button id="add-source" class="primary">添加</button>
         <span class="muted" id="layout-hint"></span>
       </div>
-      <div class="row" id="scan-progress" hidden>
-        <span id="scan-progress-label" class="muted" style="min-width:140px">准备中…</span>
-        <div class="progress-track" style="flex:1;margin:0">
-          <div class="progress-fill" id="scan-progress-bar" style="width:0%"></div>
-        </div>
+    </div>
+
+    <div class="panel">
+      <h2>系列</h2>
+      <div class="row">
+        <span class="grow muted">按书名前缀把分卷作品归到一起：盗墓笔记1、盗墓笔记2 → 盗墓笔记</span>
+        <button id="auto-group">自动归组系列</button>
       </div>
     </div>
 
@@ -696,12 +762,13 @@ async function loadAdmin() {
 
   $$('[data-scan]', root).forEach((btn) => {
     btn.addEventListener('click', async () => {
+      const sourceId = Number(btn.dataset.scan);
       btn.disabled = true;
       btn.textContent = '扫描中…';
-      updateScanProgress(0, 0, '索引中…');
+      updateScanProgress(sourceId, 0, 0, '索引中…');
       try {
-        const r = await api(`/library/sources/${btn.dataset.scan}/scan`, { method: 'POST' });
-        await pollScan(Number(btn.dataset.scan));
+        const r = await api(`/library/sources/${sourceId}/scan`, { method: 'POST' });
+        await pollScan(sourceId);
         toast(`扫描完成：${r.works} 部作品 / ${r.tracks} 章`);
         await loadShelf();
         await loadAdmin();
@@ -768,6 +835,22 @@ async function loadAdmin() {
         toast('已添加，点「扫描」开始索引');
         await loadAdmin();
       } catch (ex) { toast(ex.message); }
+    });
+  }
+
+  const autoGroup = $('#auto-group');
+  if (autoGroup) {
+    autoGroup.addEventListener('click', async () => {
+      autoGroup.disabled = true;
+      try {
+        const r = await api('/collections/auto-group', { method: 'POST' });
+        toast(`已归入 ${r.works} 部作品，新建 ${r.collections} 个系列`);
+        await loadAdmin();
+      } catch (ex) {
+        toast(ex.message);
+      } finally {
+        autoGroup.disabled = false;
+      }
     });
   }
 
