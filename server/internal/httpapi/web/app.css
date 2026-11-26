@@ -98,6 +98,13 @@ input:focus, select:focus { border-color: var(--accent); }
   gap: 12px;
 }
 
+.login-mark {
+  width: 56px;
+  height: 56px;
+  border-radius: 15px;
+  margin-bottom: 4px;
+  justify-self: start;
+}
 .login h1 { margin: 0; font-size: 24px; letter-spacing: .04em; }
 .login p { margin: 0 0 4px; font-size: 13px; }
 .login button { margin-top: 8px; }
@@ -123,11 +130,15 @@ input:focus, select:focus { border-color: var(--accent); }
 }
 
 .brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   font-size: 17px;
   font-weight: 700;
   letter-spacing: .12em;
   padding-left: 6px;
 }
+.brand img { width: 24px; height: 24px; border-radius: 7px; flex: none; }
 
 #nav { display: grid; gap: 4px; }
 
