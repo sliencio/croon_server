@@ -752,16 +752,24 @@ function renderDetail(detail, collections = []) {
 
   $$('.track', root).forEach((row) => {
     row.addEventListener('click', (e) => {
-      if (state.chapterEdit) {
-        const box = row.querySelector('.pick-ch');
-        if (box) {
-          box.checked = !box.checked;
-          syncChapterCount();
-        }
+      if (!state.chapterEdit) {
+        startPlayback(Number(row.dataset.i), 0);
         e.stopPropagation();
         return;
       }
-      startPlayback(Number(row.dataset.i), 0);
+
+      const box = row.querySelector('.pick-ch');
+
+      // 点勾选框时浏览器已经切换过了，这里再翻一次就抵消了，直接放行。
+      if (e.target === box || e.target.closest('button')) {
+        e.stopPropagation();
+        return;
+      }
+
+      if (box) {
+        box.checked = !box.checked;
+        syncChapterCount();
+      }
       e.stopPropagation();
     });
   });
