@@ -21,6 +21,12 @@ var audioExts = map[string]bool{
 	".aac": true, ".wma": true, ".ape": true, ".aiff": true,
 }
 
+const (
+	strmExt = ".strm"
+	// strmPrefix 标记「这是一个 .strm 指针文件」，播放时再读它指向的地址。
+	strmPrefix = "strm:"
+)
+
 // Prober 抽象「读取音频时长」。没有 ffprobe 时用 NoopProber，时长留 0。
 type Prober interface {
 	Duration(ctx context.Context, path string) (time.Duration, error)
@@ -93,9 +99,14 @@ func (s *Scanner) ScanSource(ctx context.Context, sourceID int64) (Result, error
 		return Result{}, err
 	}
 
+	// .strm 是文本指针，ffprobe 读不出时长，别浪费一次调用。
 	all := make([]string, 0, len(files))
 	for _, paths := range groups {
-		all = append(all, paths...)
+		for _, p := range paths {
+			if strings.ToLower(filepath.Ext(p)) != strmExt {
+				all = append(all, p)
+			}
+		}
 	}
 	durations := s.probeAll(ctx, all)
 
@@ -117,14 +128,21 @@ func (s *Scanner) ScanSource(ctx context.Context, sourceID int64) (Result, error
 
 		tracks := make([]catalog.Track, 0, len(paths))
 		for i, p := range paths {
+			ext := strings.ToLower(filepath.Ext(p))
+			filePath := p
 			var size int64
-			if fi, err := os.Stat(p); err == nil {
+
+			if ext == strmExt {
+				// 存指针本身，播放时再解析，链接换了不用重新扫描。
+				filePath = strmPrefix + p
+			} else if fi, err := os.Stat(p); err == nil {
 				size = fi.Size()
 			}
+
 			tracks = append(tracks, catalog.Track{
 				Ordinal:    i + 1,
 				Title:      strings.TrimSuffix(filepath.Base(p), filepath.Ext(p)),
-				FilePath:   p,
+				FilePath:   filePath,
 				ByteSize:   size,
 				DurationMS: durations[p],
 			})
@@ -162,7 +180,8 @@ func collectAudio(root string) ([]string, error) {
 		if strings.HasPrefix(name, ".") {
 			return nil
 		}
-		if audioExts[strings.ToLower(filepath.Ext(name))] {
+		ext := strings.ToLower(filepath.Ext(name))
+		if audioExts[ext] || ext == strmExt {
 			out = append(out, path)
 		}
 		return nil

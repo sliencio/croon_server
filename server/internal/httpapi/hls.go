@@ -32,13 +32,19 @@ func (s *Server) hlsPlaylist(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.HasPrefix(track.FilePath, remotePrefix) {
-		// 远程转码要把凭据传给 ffmpeg，先不做，避免把口令写进进程参数。
 		writeError(w, http.StatusNotImplemented, "transcode_unavailable",
-			"transcoding is only supported for local sources")
+			"transcoding is only supported for local sources and .strm targets")
 		return
 	}
 
-	dir, err := s.hls.Ensure(r.Context(), trackID, track.FilePath)
+	input, ok := s.transcodableInput(track)
+	if !ok {
+		writeError(w, http.StatusNotImplemented, "transcode_unavailable",
+			"transcoding is only supported for local sources and .strm targets")
+		return
+	}
+
+	dir, err := s.hls.Ensure(r.Context(), trackID, input)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "transcode_failed", err.Error())
 		return

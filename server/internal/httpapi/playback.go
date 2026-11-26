@@ -7,15 +7,29 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"croon/server/internal/auth"
 	"croon/server/internal/catalog"
 	"croon/server/internal/dav"
 	"croon/server/internal/events"
+	"croon/server/internal/strm"
 )
 
 // remotePrefix 与 scanner 里的约定一致：dav: 开头的 file_path 表示远程文件。
 const remotePrefix = "dav:"
+
+// strmPrefix 表示 file_path 指向一个 .strm 指针文件，播放时才解析。
+const strmPrefix = "strm:"
+
+// streamClient 不设总超时（播放可能很久），只限制等响应头的时间。
+var streamClient = &http.Client{
+	Transport: &http.Transport{
+		ResponseHeaderTimeout: 15 * time.Second,
+		IdleConnTimeout:       90 * time.Second,
+		MaxIdleConnsPerHost:   4,
+	},
+}
 
 var audioMIME = map[string]string{
 	".mp3":  "audio/mpeg",
@@ -50,8 +64,12 @@ func (s *Server) streamTrack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if strings.HasPrefix(track.FilePath, remotePrefix) {
+	switch {
+	case strings.HasPrefix(track.FilePath, remotePrefix):
 		s.streamRemote(w, r, track, source)
+		return
+	case strings.HasPrefix(track.FilePath, strmPrefix):
+		s.streamSTRM(w, r, track)
 		return
 	}
 
@@ -75,6 +93,108 @@ func (s *Server) streamTrack(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Accept-Ranges", "bytes")
 
 	http.ServeContent(w, r, filepath.Base(track.FilePath), info.ModTime(), f)
+}
+
+// streamSTRM 每次播放都重新读 .strm 文件，所以链接过期后改文件即可生效。
+func (s *Server) streamSTRM(w http.ResponseWriter, r *http.Request, track catalog.Track) {
+	strmPath := strings.TrimPrefix(track.FilePath, strmPrefix)
+
+	target, err := strm.Resolve(strmPath)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "strm_invalid", err.Error())
+		return
+	}
+
+	if target.Remote {
+		s.relayURL(w, r, target.Path)
+		return
+	}
+
+	f, err := os.Open(target.Path)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "strm_target_missing", "the file referenced by this .strm is not readable")
+		return
+	}
+	defer f.Close()
+
+	info, err := f.Stat()
+	if err != nil || info.IsDir() {
+		writeError(w, http.StatusNotFound, "strm_target_missing", "the file referenced by this .strm is not readable")
+		return
+	}
+
+	if mime, ok := audioMIME[strings.ToLower(filepath.Ext(target.Path))]; ok {
+		w.Header().Set("Content-Type", mime)
+	}
+	w.Header().Set("Accept-Ranges", "bytes")
+
+	http.ServeContent(w, r, filepath.Base(target.Path), info.ModTime(), f)
+}
+
+// relayURL 把客户端请求（含 Range）转发给外部地址，再把响应流式回吐。
+func (s *Server) relayURL(w http.ResponseWriter, r *http.Request, target string) {
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, target, nil)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "strm_invalid", "invalid stream url")
+		return
+	}
+	if rng := r.Header.Get("Range"); rng != "" {
+		req.Header.Set("Range", rng)
+	}
+	req.Header.Set("User-Agent", "croon-server/1")
+
+	resp, err := streamClient.Do(req)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "remote_error", "could not reach the stream")
+		return
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode >= 400 {
+		w.WriteHeader(resp.StatusCode)
+		return
+	}
+
+	for _, header := range []string{
+		"Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "Last-Modified", "ETag",
+	} {
+		if v := resp.Header.Get(header); v != "" {
+			w.Header().Set(header, v)
+		}
+	}
+	if w.Header().Get("Content-Type") == "" {
+		if idx := strings.LastIndex(target, "?"); idx >= 0 {
+			target = target[:idx]
+		}
+		if mime, ok := audioMIME[strings.ToLower(filepath.Ext(target))]; ok {
+			w.Header().Set("Content-Type", mime)
+		}
+	}
+	if w.Header().Get("Accept-Ranges") == "" {
+		w.Header().Set("Accept-Ranges", "bytes")
+	}
+
+	w.WriteHeader(resp.StatusCode)
+	_, _ = io.Copy(w, resp.Body)
+}
+
+// transcodableInput 返回可以喂给 ffmpeg 的输入。
+// WebDAV 源需要额外凭据，暂时不支持转码；.strm 解析出来的地址可以直接交给 ffmpeg。
+func (s *Server) transcodableInput(track catalog.Track) (string, bool) {
+	switch {
+	case strings.HasPrefix(track.FilePath, remotePrefix):
+		return "", false
+
+	case strings.HasPrefix(track.FilePath, strmPrefix):
+		target, err := strm.Resolve(strings.TrimPrefix(track.FilePath, strmPrefix))
+		if err != nil {
+			return "", false
+		}
+		return target.Path, true
+
+	default:
+		return track.FilePath, true
+	}
 }
 
 // streamRemote 把客户端的 Range 原样转发给远端，再把响应流式回吐。
