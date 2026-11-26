@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"flag"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -13,20 +15,44 @@ import (
 
 	"croon/server/internal/account"
 	"croon/server/internal/auth"
+	"croon/server/internal/backup"
 	"croon/server/internal/catalog"
 	"croon/server/internal/config"
+	"croon/server/internal/hls"
 	"croon/server/internal/httpapi"
 	"croon/server/internal/scanner"
 	"croon/server/internal/store"
+	"croon/server/internal/vault"
+	"croon/server/internal/webhook"
 )
 
 const defaultAdminSecret = "admin123"
 
+var version = "dev"
+
 func main() {
+	restoreFrom := flag.String("restore", "", "restore the data directory from a backup archive, then exit")
+	showVersion := flag.Bool("version", false, "print version and exit")
+	flag.Parse()
+
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	slog.SetDefault(logger)
 
+	if *showVersion {
+		fmt.Println(version)
+		return
+	}
+
 	cfg := config.FromEnv()
+
+	if *restoreFrom != "" {
+		if err := restoreArchive(*restoreFrom, cfg.DataDir); err != nil {
+			logger.Error("restore failed", "err", err)
+			os.Exit(1)
+		}
+		logger.Info("restore finished", "data_dir", cfg.DataDir)
+		return
+	}
 
 	db, err := store.Open(cfg.DataDir)
 	if err != nil {
@@ -34,6 +60,13 @@ func main() {
 		os.Exit(1)
 	}
 	defer db.Close()
+
+	// 数据目录已存在，这里可以安全地生成/读取用于加密远程凭据的密钥。
+	vaultKey, err := vault.LoadOrCreateKey(cfg.DataDir)
+	if err != nil {
+		logger.Error("load vault key", "err", err)
+		os.Exit(1)
+	}
 
 	secret, err := resolveJWTSecret(cfg.JWTSecret, logger)
 	if err != nil {
@@ -51,7 +84,17 @@ func main() {
 	if _, isNoop := prober.(scanner.NoopProber); isNoop {
 		logger.Warn("ffprobe not found, track durations will be reported as 0")
 	}
-	scan := scanner.New(catalog.NewRepo(db), prober, cfg.ScanWorkers, logger)
+
+	catRepo := catalog.NewRepo(db)
+	scan := scanner.New(catRepo, prober, cfg.ScanWorkers, logger).WithVaultKey(vaultKey)
+
+	dispatchCtx, stopDispatch := context.WithCancel(context.Background())
+	defer stopDispatch()
+	hooks := webhook.NewDispatcher(catRepo, logger)
+	hooks.Start(dispatchCtx)
+
+	hlsManager := hls.NewManager(cfg.DataDir, logger)
+	hlsManager.StartGC(dispatchCtx)
 
 	srv := &http.Server{
 		Addr: cfg.Addr,
@@ -59,6 +102,9 @@ func main() {
 			DB:          db,
 			Tokens:      tok,
 			Scanner:     scan,
+			Hooks:       hooks,
+			HLS:         hlsManager,
+			VaultKey:    vaultKey,
 			DataDir:     cfg.DataDir,
 			AllowSignup: cfg.AllowSignup,
 		}),
@@ -91,6 +137,17 @@ func main() {
 	if err := srv.Shutdown(ctx); err != nil {
 		logger.Error("graceful shutdown failed", "err", err)
 	}
+}
+
+// restoreArchive 把备份归档解到数据目录。要求服务已停止，否则会和正在写的库冲突。
+func restoreArchive(archivePath, dataDir string) error {
+	f, err := os.Open(archivePath)
+	if err != nil {
+		return fmt.Errorf("open archive: %w", err)
+	}
+	defer f.Close()
+
+	return backup.Extract(f, dataDir)
 }
 
 // resolveJWTSecret 优先用环境变量；没配就每次启动随机生成。

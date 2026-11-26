@@ -69,6 +69,12 @@ func (s *Server) createMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, viewOf(m))
+
+	s.emit(r.Context(), "member.created", map[string]any{
+		"member_id": m.ID,
+		"handle":    m.Handle,
+		"admin":     m.Admin,
+	})
 }
 
 func (s *Server) patchMember(w http.ResponseWriter, r *http.Request) {

@@ -45,6 +45,8 @@ func (s *Server) patchWork(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, viewWork(work))
+
+	s.emit(r.Context(), "work.updated", map[string]any{"work_id": workID})
 }
 
 func (s *Server) stats(w http.ResponseWriter, r *http.Request) {

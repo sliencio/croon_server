@@ -74,27 +74,32 @@ listening     收听状态（含 revision 冲突保护）
 - [x] 封面上传与代理
 - [ ] 刮削：源管理、结果预览 diff、选择性应用 —— 延后，更适合做成插件能力
 
-### M4 — 能远程
+### M4 — 能远程 ✅
 
-- [ ] WebDAV 媒体源（Alist / PikPak 类）
-- [ ] 封面代理（避免客户端直连远程暴露凭据）
-- [ ] HLS 转码与切片、seek
-- [ ] 转码缓存与并发上限
+- [x] WebDAV 媒体源（PROPFIND 递归扫描 + Range 代理播放）
+- [x] 凭据 AES-GCM 加密入库，密钥独立保存在 `secret.key`
+- [x] HLS 转码与切片
+- [x] 整段转码兜底（Chrome 不原生支持 HLS，走这条）
+- [x] 转码结果缓存 + 同一音轨单飞，避免重复起 ffmpeg
+- [ ] 全局转码并发上限（现在是按音轨单飞，多部作品同时转仍可能吃满 CPU）
+- [ ] 远程封面代理
 
-### M5 — 能扩展
+### M5 — 能扩展 ✅（商店与外挂组件除外）
 
-- [ ] 插件模型：进程外 sidecar（HTTP 协议），不做内嵌 WASM
+- [x] 插件模型：进程外 sidecar，HTTP 协议，不做内嵌 WASM
+- [x] 在线刮削：并发询问所有插件，结果供用户挑选应用
+- [x] Webhook 事件通知（HMAC 签名、异步队列、慢客户端丢弃）
 - [ ] 插件商店 / 能力发现
 - [ ] 外挂播放器组件（嵌入网页，吸底 / 悬浮）
-- [ ] Webhook 事件通知
 
-### M6 — 能装（部分完成）
+### M6 — 能装 ✅（日志查看除外）
 
 - [x] Docker 镜像（`server/Dockerfile` + `docker-compose.yml`，内含 ffmpeg）
 - [x] 统计报表
-- [ ] 多架构构建（amd64 / arm64，交给 buildx）
-- [ ] 交互式部署脚本 + systemd 单元
-- [ ] 备份 / 恢复 / 升级 / 卸载
+- [x] 备份下载 + `-restore` 恢复（解包做了路径穿越防护）
+- [x] systemd 单元 + 安装脚本
+- [x] Makefile 交叉编译目标（linux-amd64 / linux-arm64）
+- [ ] 多架构镜像的 CI 流水线（`make docker` 手动 buildx 可用）
 - [ ] 系统日志查看
 
 ---
