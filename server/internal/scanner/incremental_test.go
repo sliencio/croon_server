@@ -52,6 +52,11 @@ func TestRescanSkipsUnchangedWork(t *testing.T) {
 	if first.Skipped != 0 {
 		t.Errorf("first scan skipped = %d, want 0", first.Skipped)
 	}
+	// 扫描只做索引，不读音频内容。
+	if got := prober.count(); got != 0 {
+		t.Errorf("scan probed %d files, want 0 (probing is a background job)", got)
+	}
+	sc.ProbeNow(ctx)
 	if got := prober.count(); got != 2 {
 		t.Errorf("probed %d files, want 2", got)
 	}
@@ -63,6 +68,7 @@ func TestRescanSkipsUnchangedWork(t *testing.T) {
 	if second.Skipped != 1 {
 		t.Errorf("second scan skipped = %d, want 1", second.Skipped)
 	}
+	sc.ProbeNow(ctx)
 	if got := prober.count(); got != 2 {
 		t.Errorf("unchanged rescan probed again: total %d, want 2", got)
 	}
@@ -176,6 +182,7 @@ func TestChangedFileIsReprobed(t *testing.T) {
 	if _, err := sc.ScanSource(ctx, src.ID); err != nil {
 		t.Fatalf("first scan: %v", err)
 	}
+	sc.ProbeNow(ctx)
 	if got := prober.count(); got != 1 {
 		t.Fatalf("probed %d, want 1", got)
 	}
@@ -192,6 +199,7 @@ func TestChangedFileIsReprobed(t *testing.T) {
 	if _, err := sc.ScanSource(ctx, src.ID); err != nil {
 		t.Fatalf("rescan: %v", err)
 	}
+	sc.ProbeNow(ctx)
 	if got := prober.count(); got != 2 {
 		t.Fatalf("probed %d total, want 2 (changed file should be re-probed)", got)
 	}

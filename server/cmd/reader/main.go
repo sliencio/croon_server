@@ -89,9 +89,11 @@ func main() {
 	scan := scanner.New(catRepo, prober, cfg.ScanWorkers, logger).WithVaultKey(vaultKey)
 
 	dispatchCtx, stopDispatch := context.WithCancel(context.Background())
-	defer stopDispatch()
 	hooks := webhook.NewDispatcher(catRepo, logger)
 	hooks.Start(dispatchCtx)
+
+	// 时长探测跑在后台，扫描本身只做索引，不读音频内容。
+	scan.StartProbeWorker(dispatchCtx)
 
 	hlsManager := hls.NewManager(cfg.DataDir, logger)
 	hlsManager.StartGC(dispatchCtx)
@@ -137,6 +139,11 @@ func main() {
 	if err := srv.Shutdown(ctx); err != nil {
 		logger.Error("graceful shutdown failed", "err", err)
 	}
+
+	// 先通知后台任务退出，等它们收尾，最后才由 defer 关闭数据库。
+	// 顺序反了会看到 "database is closed" 的告警。
+	stopDispatch()
+	scan.Wait()
 }
 
 // restoreArchive 把备份归档解到数据目录。要求服务已停止，否则会和正在写的库冲突。
