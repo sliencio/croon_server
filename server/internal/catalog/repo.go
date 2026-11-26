@@ -1,0 +1,297 @@
+package catalog
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"croon/server/internal/store"
+)
+
+var ErrNotFound = errors.New("not found")
+
+type Source struct {
+	ID        int64
+	Title     string
+	Kind      string
+	RootPath  string
+	Enabled   bool
+	ScannedAt *string
+}
+
+type Work struct {
+	ID         int64
+	SourceID   int64
+	RelPath    string
+	Title      string
+	Author     string
+	Narrator   string
+	Summary    string
+	CoverPath  *string
+	Accent     *string
+	TrackCount int
+	TotalMS    int64
+}
+
+type Track struct {
+	ID         int64
+	WorkID     int64
+	Ordinal    int
+	Title      string
+	FilePath   string
+	ByteSize   int64
+	DurationMS int64
+}
+
+type Repo struct {
+	db *store.DB
+}
+
+func NewRepo(db *store.DB) *Repo {
+	return &Repo{db: db}
+}
+
+func nowISO() string {
+	return time.Now().UTC().Format(time.RFC3339)
+}
+
+// ---------- sources ----------
+
+func (r *Repo) CreateSource(ctx context.Context, title, kind, rootPath string) (Source, error) {
+	res, err := r.db.ExecContext(ctx,
+		`INSERT INTO sources (title, kind, root_path, enabled, created_at)
+		 VALUES (?, ?, ?, 1, ?)`,
+		title, kind, rootPath, nowISO())
+	if err != nil {
+		return Source{}, fmt.Errorf("insert source: %w", err)
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return Source{}, err
+	}
+	return r.GetSource(ctx, id)
+}
+
+func (r *Repo) GetSource(ctx context.Context, id int64) (Source, error) {
+	var s Source
+	var enabled int
+	var scanned sql.NullString
+	err := r.db.QueryRowContext(ctx,
+		`SELECT id, title, kind, root_path, enabled, scanned_at
+		 FROM sources WHERE id = ?`, id,
+	).Scan(&s.ID, &s.Title, &s.Kind, &s.RootPath, &enabled, &scanned)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Source{}, ErrNotFound
+	}
+	if err != nil {
+		return Source{}, err
+	}
+	s.Enabled = enabled != 0
+	if scanned.Valid {
+		s.ScannedAt = &scanned.String
+	}
+	return s, nil
+}
+
+func (r *Repo) ListSources(ctx context.Context) ([]Source, error) {
+	rows, err := r.db.QueryContext(ctx,
+		`SELECT id, title, kind, root_path, enabled, scanned_at
+		 FROM sources ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []Source{}
+	for rows.Next() {
+		var s Source
+		var enabled int
+		var scanned sql.NullString
+		if err := rows.Scan(&s.ID, &s.Title, &s.Kind, &s.RootPath, &enabled, &scanned); err != nil {
+			return nil, err
+		}
+		s.Enabled = enabled != 0
+		if scanned.Valid {
+			s.ScannedAt = &scanned.String
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+func (r *Repo) DeleteSource(ctx context.Context, id int64) error {
+	res, err := r.db.ExecContext(ctx, `DELETE FROM sources WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (r *Repo) MarkScanned(ctx context.Context, id int64) error {
+	_, err := r.db.ExecContext(ctx,
+		`UPDATE sources SET scanned_at = ? WHERE id = ?`, nowISO(), id)
+	return err
+}
+
+// ---------- works ----------
+
+func (r *Repo) UpsertWork(ctx context.Context, sourceID int64, relPath, title string) (int64, error) {
+	ts := nowISO()
+	_, err := r.db.ExecContext(ctx,
+		`INSERT INTO works (source_id, rel_path, title, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?)
+		 ON CONFLICT (source_id, rel_path) DO UPDATE SET
+		   updated_at = excluded.updated_at`,
+		sourceID, relPath, title, ts, ts)
+	if err != nil {
+		return 0, fmt.Errorf("upsert work %q: %w", relPath, err)
+	}
+
+	var id int64
+	err = r.db.QueryRowContext(ctx,
+		`SELECT id FROM works WHERE source_id = ? AND rel_path = ?`,
+		sourceID, relPath).Scan(&id)
+	return id, err
+}
+
+// ReplaceTracks 用新的音轨列表整体替换某作品下的音轨，并回写统计字段。
+// 扫描是幂等的：同一个目录重复扫不会产生重复音轨。
+func (r *Repo) ReplaceTracks(ctx context.Context, workID int64, tracks []Track) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.ExecContext(ctx, `DELETE FROM tracks WHERE work_id = ?`, workID); err != nil {
+		return fmt.Errorf("clear tracks: %w", err)
+	}
+
+	for _, t := range tracks {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO tracks (work_id, ordinal, title, file_path, byte_size, duration_ms)
+			 VALUES (?, ?, ?, ?, ?, ?)`,
+			workID, t.Ordinal, t.Title, t.FilePath, t.ByteSize, t.DurationMS,
+		); err != nil {
+			return fmt.Errorf("insert track %q: %w", t.FilePath, err)
+		}
+	}
+
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE works SET
+		   track_count = (SELECT COUNT(1) FROM tracks WHERE work_id = ?),
+		   total_ms    = (SELECT COALESCE(SUM(duration_ms), 0) FROM tracks WHERE work_id = ?),
+		   updated_at  = ?
+		 WHERE id = ?`,
+		workID, workID, nowISO(), workID,
+	); err != nil {
+		return fmt.Errorf("update work stats: %w", err)
+	}
+
+	return tx.Commit()
+}
+
+const workColumns = `id, source_id, rel_path, title, author, narrator, summary,
+                     cover_path, accent, track_count, total_ms`
+
+func scanWork(row interface{ Scan(...any) error }) (Work, error) {
+	var w Work
+	var cover, accent sql.NullString
+	err := row.Scan(&w.ID, &w.SourceID, &w.RelPath, &w.Title, &w.Author, &w.Narrator,
+		&w.Summary, &cover, &accent, &w.TrackCount, &w.TotalMS)
+	if err != nil {
+		return Work{}, err
+	}
+	if cover.Valid {
+		w.CoverPath = &cover.String
+	}
+	if accent.Valid {
+		w.Accent = &accent.String
+	}
+	return w, nil
+}
+
+func (r *Repo) GetWork(ctx context.Context, id int64) (Work, error) {
+	w, err := scanWork(r.db.QueryRowContext(ctx,
+		`SELECT `+workColumns+` FROM works WHERE id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Work{}, ErrNotFound
+	}
+	return w, err
+}
+
+func (r *Repo) ListWorks(ctx context.Context, query string, limit, offset int) ([]Work, int, error) {
+	where := ""
+	args := []any{}
+	if q := strings.TrimSpace(query); q != "" {
+		where = ` WHERE title LIKE ? OR author LIKE ? OR narrator LIKE ?`
+		like := "%" + q + "%"
+		args = append(args, like, like, like)
+	}
+
+	var total int
+	if err := r.db.QueryRowContext(ctx,
+		`SELECT COUNT(1) FROM works`+where, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+
+	args = append(args, limit, offset)
+	rows, err := r.db.QueryContext(ctx,
+		`SELECT `+workColumns+` FROM works`+where+` ORDER BY id DESC LIMIT ? OFFSET ?`, args...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+
+	out := []Work{}
+	for rows.Next() {
+		w, err := scanWork(rows)
+		if err != nil {
+			return nil, 0, err
+		}
+		out = append(out, w)
+	}
+	return out, total, rows.Err()
+}
+
+// ---------- tracks ----------
+
+func (r *Repo) ListTracks(ctx context.Context, workID int64) ([]Track, error) {
+	rows, err := r.db.QueryContext(ctx,
+		`SELECT id, work_id, ordinal, title, file_path, byte_size, duration_ms
+		 FROM tracks WHERE work_id = ? ORDER BY ordinal`, workID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []Track{}
+	for rows.Next() {
+		var t Track
+		if err := rows.Scan(&t.ID, &t.WorkID, &t.Ordinal, &t.Title,
+			&t.FilePath, &t.ByteSize, &t.DurationMS); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+func (r *Repo) GetTrack(ctx context.Context, id int64) (Track, error) {
+	var t Track
+	err := r.db.QueryRowContext(ctx,
+		`SELECT id, work_id, ordinal, title, file_path, byte_size, duration_ms
+		 FROM tracks WHERE id = ?`, id,
+	).Scan(&t.ID, &t.WorkID, &t.Ordinal, &t.Title, &t.FilePath, &t.ByteSize, &t.DurationMS)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Track{}, ErrNotFound
+	}
+	return t, err
+}

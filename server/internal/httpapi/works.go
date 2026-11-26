@@ -1,0 +1,118 @@
+package httpapi
+
+import (
+	"errors"
+	"net/http"
+
+	"croon/server/internal/catalog"
+)
+
+type workView struct {
+	ID         int64   `json:"id"`
+	SourceID   int64   `json:"source_id"`
+	Title      string  `json:"title"`
+	Author     string  `json:"author"`
+	Narrator   string  `json:"narrator"`
+	Summary    string  `json:"summary"`
+	CoverPath  *string `json:"cover_path"`
+	Accent     *string `json:"accent"`
+	TrackCount int     `json:"track_count"`
+	TotalMS    int64   `json:"total_ms"`
+}
+
+type trackView struct {
+	ID         int64  `json:"id"`
+	WorkID     int64  `json:"work_id"`
+	Ordinal    int    `json:"ordinal"`
+	Title      string `json:"title"`
+	DurationMS int64  `json:"duration_ms"`
+	ByteSize   int64  `json:"byte_size"`
+}
+
+func viewWork(w catalog.Work) workView {
+	return workView{
+		ID: w.ID, SourceID: w.SourceID, Title: w.Title,
+		Author: w.Author, Narrator: w.Narrator, Summary: w.Summary,
+		CoverPath: w.CoverPath, Accent: w.Accent,
+		TrackCount: w.TrackCount, TotalMS: w.TotalMS,
+	}
+}
+
+func viewTrack(t catalog.Track) trackView {
+	return trackView{
+		ID: t.ID, WorkID: t.WorkID, Ordinal: t.Ordinal,
+		Title: t.Title, DurationMS: t.DurationMS, ByteSize: t.ByteSize,
+	}
+}
+
+func (s *Server) listWorks(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query().Get("q")
+	limit := clamp(queryInt(r, "limit", 50), 1, 200)
+	offset := queryInt(r, "offset", 0)
+	if offset < 0 {
+		offset = 0
+	}
+
+	works, total, err := s.catalog.ListWorks(r.Context(), query, limit, offset)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "could not list works")
+		return
+	}
+
+	views := make([]workView, 0, len(works))
+	for _, item := range works {
+		views = append(views, viewWork(item))
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"works":  views,
+		"total":  total,
+		"limit":  limit,
+		"offset": offset,
+	})
+}
+
+func (s *Server) getWork(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+
+	work, err := s.catalog.GetWork(r.Context(), id)
+	if errors.Is(err, catalog.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "not_found", "work does not exist")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "could not load work")
+		return
+	}
+	writeJSON(w, http.StatusOK, viewWork(work))
+}
+
+func (s *Server) listWorkTracks(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+
+	if _, err := s.catalog.GetWork(r.Context(), id); errors.Is(err, catalog.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "not_found", "work does not exist")
+		return
+	} else if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "could not load work")
+		return
+	}
+
+	tracks, err := s.catalog.ListTracks(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "could not list tracks")
+		return
+	}
+
+	views := make([]trackView, 0, len(tracks))
+	for _, t := range tracks {
+		views = append(views, viewTrack(t))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"tracks": views})
+}

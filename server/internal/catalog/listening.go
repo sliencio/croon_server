@@ -1,0 +1,106 @@
+package catalog
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+)
+
+// ErrStale 表示客户端提交的 revision 落后于服务端已存的值。
+// 典型场景：两个设备同时听同一本书，慢的那个不该覆盖快的。
+var ErrStale = errors.New("stale revision")
+
+type Position struct {
+	TrackID   *int64
+	OffsetMS  int64
+	Revision  int64
+	Finished  bool
+	TouchedAt string
+}
+
+func (r *Repo) GetPosition(ctx context.Context, memberID, workID int64) (Position, bool, error) {
+	var p Position
+	var track sql.NullInt64
+	var finished int
+
+	err := r.db.QueryRowContext(ctx,
+		`SELECT track_id, offset_ms, revision, finished, touched_at
+		 FROM listening WHERE member_id = ? AND work_id = ?`,
+		memberID, workID,
+	).Scan(&track, &p.OffsetMS, &p.Revision, &finished, &p.TouchedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Position{}, false, nil
+	}
+	if err != nil {
+		return Position{}, false, err
+	}
+	if track.Valid {
+		v := track.Int64
+		p.TrackID = &v
+	}
+	p.Finished = finished != 0
+	return p, true, nil
+}
+
+// SavePosition 乐观并发：只有 expected 不小于已存 revision 才写入，写入后 revision+1。
+func (r *Repo) SavePosition(
+	ctx context.Context,
+	memberID, workID int64,
+	trackID *int64,
+	offsetMS, expected int64,
+	finished bool,
+) (Position, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Position{}, err
+	}
+	defer tx.Rollback()
+
+	var current int64
+	err = tx.QueryRowContext(ctx,
+		`SELECT revision FROM listening WHERE member_id = ? AND work_id = ?`,
+		memberID, workID).Scan(&current)
+
+	now := nowISO()
+
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO listening (member_id, work_id, track_id, offset_ms, revision, finished, touched_at)
+			 VALUES (?, ?, ?, ?, 1, ?, ?)`,
+			memberID, workID, trackID, offsetMS, flagInt(finished), now,
+		); err != nil {
+			return Position{}, err
+		}
+
+	case err != nil:
+		return Position{}, err
+
+	default:
+		if expected < current {
+			return Position{}, ErrStale
+		}
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE listening
+			 SET track_id = ?, offset_ms = ?, revision = ?, finished = ?, touched_at = ?
+			 WHERE member_id = ? AND work_id = ?`,
+			trackID, offsetMS, current+1, flagInt(finished), now, memberID, workID,
+		); err != nil {
+			return Position{}, err
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return Position{}, err
+	}
+
+	p, _, err := r.GetPosition(ctx, memberID, workID)
+	return p, err
+}
+
+func flagInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
