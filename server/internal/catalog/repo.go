@@ -36,17 +36,18 @@ type SourceSpec struct {
 }
 
 type Work struct {
-	ID         int64
-	SourceID   int64
-	RelPath    string
-	Title      string
-	Author     string
-	Narrator   string
-	Summary    string
-	CoverPath  *string
-	Accent     *string
-	TrackCount int
-	TotalMS    int64
+	ID           int64
+	SourceID     int64
+	RelPath      string
+	Title        string
+	Author       string
+	Narrator     string
+	Summary      string
+	CoverPath    *string
+	Accent       *string
+	CollectionID *int64
+	TrackCount   int
+	TotalMS      int64
 }
 
 type Track struct {
@@ -249,13 +250,14 @@ func (r *Repo) ReplaceTracks(ctx context.Context, workID int64, tracks []Track) 
 }
 
 const workColumns = `id, source_id, rel_path, title, author, narrator, summary,
-                     cover_path, accent, track_count, total_ms`
+                     cover_path, accent, collection_id, track_count, total_ms`
 
 func scanWork(row interface{ Scan(...any) error }) (Work, error) {
 	var w Work
 	var cover, accent sql.NullString
+	var collection sql.NullInt64
 	err := row.Scan(&w.ID, &w.SourceID, &w.RelPath, &w.Title, &w.Author, &w.Narrator,
-		&w.Summary, &cover, &accent, &w.TrackCount, &w.TotalMS)
+		&w.Summary, &cover, &accent, &collection, &w.TrackCount, &w.TotalMS)
 	if err != nil {
 		return Work{}, err
 	}
@@ -264,6 +266,10 @@ func scanWork(row interface{ Scan(...any) error }) (Work, error) {
 	}
 	if accent.Valid {
 		w.Accent = &accent.String
+	}
+	if collection.Valid {
+		v := collection.Int64
+		w.CollectionID = &v
 	}
 	return w, nil
 }

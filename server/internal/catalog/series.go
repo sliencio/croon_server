@@ -37,23 +37,44 @@ func (r *Repo) WorksInCollection(ctx context.Context, collectionID int64, limit,
 	return out, total, rows.Err()
 }
 
-// guessSeriesBase 从书名里猜系列名：取第一个数字或「第/卷/册/部」之前的部分。
+// seriesCutRune 判断这个字符是否通常标志着「分卷编号」或「副标题」的开始。
+func seriesCutRune(r rune) bool {
+	switch r {
+	case '第', '卷', '册', '部', '之', '：', ':', '（', '(', '【', '[', '·', '｜', '|', '　':
+		return true
+	}
+	return unicode.IsDigit(r)
+}
+
+// guessSeriesBase 从书名里猜系列名。
 //
-//	盗墓笔记1之七星鲁王宫   → 盗墓笔记
-//	盗墓笔记2之秦岭神树     → 盗墓笔记
-//	大奉打更人 - 头陀渊     → ""（没有分卷标记，不参与归组）
+//	盗墓笔记1之七星鲁王宫 - 周建龙  → 盗墓笔记
+//	盗墓笔记2之秦岭神树            → 盗墓笔记
+//	鬼吹灯之精绝古城               → 鬼吹灯
+//	三体（全三册）                 → 三体
+//	大奉打更人 - 头陀渊            → 大奉打更人
+//	第1部 开端                     → ""（开头就是编号，没有书名可提取）
 func guessSeriesBase(title string) string {
 	title = strings.TrimSpace(title)
 
+	// 「书名 - 演播者」这种写法，先把演播者部分去掉。
+	if idx := strings.LastIndex(title, " - "); idx > 0 {
+		title = strings.TrimSpace(title[:idx])
+	}
+
+	cut := len(title)
 	for i, r := range title {
-		if unicode.IsDigit(r) || r == '第' || r == '卷' || r == '册' || r == '部' {
-			base := strings.TrimSpace(title[:i])
-			base = strings.TrimRight(base, "-_ ·:：、")
-			if len([]rune(base)) >= 2 {
-				return base
-			}
-			return ""
+		if seriesCutRune(r) {
+			cut = i
+			break
 		}
+	}
+
+	base := strings.TrimSpace(title[:cut])
+	base = strings.TrimRight(base, "-_ ·、,，.。")
+
+	if len([]rune(base)) >= 2 {
+		return base
 	}
 	return ""
 }

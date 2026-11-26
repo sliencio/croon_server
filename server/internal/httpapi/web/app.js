@@ -299,15 +299,22 @@ async function loadSeries() {
   const root = $('#view-series');
   const data = await api('/collections');
 
+  const createRow = state.member.admin ? `
+    <div class="row" style="border:0;padding:0 0 16px">
+      <input id="new-collection" placeholder="系列名称" style="width:220px">
+      <button id="add-collection" class="primary">新建系列</button>
+      <span class="muted">作品详情页可以单独指定它属于哪个系列</span>
+    </div>` : '';
+
   if (!data.collections.length) {
-    root.innerHTML = `<p class="empty">还没有系列。${
-      state.member.admin ? '到「管理」里点一下「自动归组系列」。' : ''
-    }</p>`;
+    root.innerHTML = `${createRow}<p class="empty">还没有系列。</p>`;
+    bindSeriesCreate();
     showView('series');
     return;
   }
 
   root.innerHTML = `
+    ${createRow}
     <div class="grid">
       ${data.collections.map((c) => `
         <article class="card" data-collection="${c.id}" data-title="${esc(c.title)}">
@@ -325,7 +332,25 @@ async function loadSeries() {
     });
   });
 
+  bindSeriesCreate();
   showView('series');
+}
+
+function bindSeriesCreate() {
+  const btn = $('#add-collection');
+  if (!btn) return;
+
+  btn.addEventListener('click', async () => {
+    const title = $('#new-collection').value.trim();
+    if (!title) return;
+    try {
+      await api('/collections', { method: 'POST', body: { title } });
+      toast(`已创建系列「${title}」`);
+      await loadSeries();
+    } catch (ex) {
+      toast(ex.message);
+    }
+  });
 }
 
 async function openCollection(id, title) {
@@ -358,14 +383,22 @@ async function openWork(id) {
     const trackData = await api(`/works/${id}/tracks`);
     state.tracks = trackData.tracks;
 
-    renderDetail(detail);
+    // 管理员在详情页可以直接改系列，这里把可选系列一起拿下来。
+    let collections = [];
+    if (state.member.admin) {
+      try {
+        collections = (await api('/collections')).collections;
+      } catch (_) { /* 拿不到就先不给选，不影响播放 */ }
+    }
+
+    renderDetail(detail, collections);
     showView('detail');
   } catch (ex) {
     toast(ex.message);
   }
 }
 
-function renderDetail(detail) {
+function renderDetail(detail, collections = []) {
   const w = detail.work;
   const labels = (detail.labels || []).map((l) => `<span class="muted">#${esc(l)}</span>`).join(' ');
 
@@ -391,6 +424,14 @@ function renderDetail(detail) {
           <button class="primary" id="play-from-start">从头播放</button>
           ${state.position && state.position.track_id ? `<button id="play-resume">继续收听</button>` : ''}
           <button id="toggle-fav">${detail.favorite ? '取消收藏' : '收藏'}</button>
+          ${state.member.admin ? `
+            <span class="muted" style="align-self:center">系列</span>
+            <select id="series-select" style="min-width:150px">
+              <option value="">（无）</option>
+              ${collections.map((c) => `<option value="${c.id}"${c.id === w.collection_id ? ' selected' : ''}>${esc(c.title)}</option>`).join('')}
+              <option value="__new">＋ 新建系列…</option>
+            </select>
+            <button id="save-series">保存</button>` : ''}
         </div>
       </div>
     </div>
@@ -424,6 +465,38 @@ function renderDetail(detail) {
       toast(ex.message);
     }
   });
+
+  const saveSeries = $('#save-series');
+  if (saveSeries) {
+    saveSeries.addEventListener('click', async () => {
+      const value = $('#series-select').value;
+      try {
+        let collectionID = null;
+
+        if (value === '__new') {
+          const title = prompt('新系列名称');
+          if (!title || !title.trim()) return;
+          const created = await api('/collections', {
+            method: 'POST',
+            body: { title: title.trim() },
+          });
+          collectionID = created.id;
+        } else if (value !== '') {
+          collectionID = Number(value);
+        }
+
+        await api('/works/' + w.id, {
+          method: 'PATCH',
+          body: collectionID ? { collection_id: collectionID } : { clear_collection: true },
+        });
+
+        toast('系列已更新');
+        await openWork(w.id);
+      } catch (ex) {
+        toast(ex.message);
+      }
+    });
+  }
 
   $$('.track', root).forEach((row) => {
     row.addEventListener('click', (e) => {
