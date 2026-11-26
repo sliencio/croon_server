@@ -29,6 +29,7 @@ const (
 	strmPrefix = "strm:"
 
 	probeTimeout = 15 * time.Second
+	probeBatch   = 200
 )
 
 // Prober 抽象「读取音频时长」。没有 ffprobe 时用 NoopProber，时长留 0。
@@ -42,6 +43,8 @@ type Scanner struct {
 	workers  int
 	logger   *slog.Logger
 	vaultKey []byte
+	probeCh  chan struct{}
+	wg       sync.WaitGroup
 }
 
 func New(repo *catalog.Repo, prober Prober, workers int, logger *slog.Logger) *Scanner {
@@ -54,7 +57,13 @@ func New(repo *catalog.Repo, prober Prober, workers int, logger *slog.Logger) *S
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Scanner{repo: repo, prober: prober, workers: workers, logger: logger}
+	return &Scanner{
+		repo:    repo,
+		prober:  prober,
+		workers: workers,
+		logger:  logger,
+		probeCh: make(chan struct{}, 1),
+	}
 }
 
 // WithVaultKey 注入用于解密远程凭据的密钥。只有 webdav 源需要它。
@@ -76,15 +85,14 @@ type fileEntry struct {
 	ModTime int64 // UnixNano；远程文件为 0
 }
 
-// ScanSource 遍历媒体源根目录，把每个「直接包含音频文件的目录」当作一部作品，
-// 目录内的音频文件按自然序排成音轨。
+// ScanSource 只做索引：走目录、取 stat、比对指纹、落库。
+// 全程不读取音频内容，所以几千个文件也是毫秒级。
 //
-// 扫描是增量的：
-//   - 整目录指纹没变 → 直接跳过，不读库、不探测
-//   - 指纹变了 → 按文件路径增量同步音轨，只重新探测新增或大小/mtime 变化的文件
+// 时长由后台任务补（见 StartProbeWorker），播放不依赖它。
 //
-// 音轨行是更新而不是删了重插，所以 id 保持稳定，
-// listening / bookmarks / read_marks 对它的引用不会断。
+// 增量规则：
+//   - 整目录指纹没变 → 直接跳过
+//   - 指纹变了 → 按文件路径增量同步音轨，音轨 id 保持稳定
 func (s *Scanner) ScanSource(ctx context.Context, sourceID int64) (Result, error) {
 	src, err := s.repo.GetSource(ctx, sourceID)
 	if err != nil {
@@ -128,7 +136,7 @@ func (s *Scanner) ScanSource(ctx context.Context, sourceID int64) (Result, error
 
 		stamp := stampOf(entries)
 
-		workID, prevStamp, prevCount, found, err := s.repo.WorkMeta(ctx, src.ID, relDir)
+		_, prevStamp, prevCount, found, err := s.repo.WorkMeta(ctx, src.ID, relDir)
 		if err != nil {
 			return result, err
 		}
@@ -143,41 +151,13 @@ func (s *Scanner) ScanSource(ctx context.Context, sourceID int64) (Result, error
 			title = filepath.Base(relDir)
 		}
 
-		workID, err = s.repo.UpsertWork(ctx, src.ID, relDir, title)
+		workID, err := s.repo.UpsertWork(ctx, src.ID, relDir, title)
 		if err != nil {
 			return result, err
 		}
-
-		states, err := s.repo.TrackStates(ctx, workID)
-		if err != nil {
-			return result, err
-		}
-
-		// 只有新增或 size/mtime 变化的文件才值得再跑一次 ffprobe。
-		need := make([]string, 0, len(entries))
-		for _, e := range entries {
-			if isStrmFile(e.Path) {
-				continue // .strm 是文本指针，探测没意义
-			}
-			if st, ok := states[trackKey(e.Path)]; ok &&
-				st.ByteSize == e.Size && st.ModTime == e.ModTime && st.DurationMS > 0 {
-				continue
-			}
-			need = append(need, e.Path)
-		}
-		durations := s.probeAll(ctx, need)
 
 		tracks := make([]catalog.Track, 0, len(entries))
 		for i, e := range entries {
-			key := trackKey(e.Path)
-
-			dur := durations[e.Path]
-			if dur == 0 {
-				if st, ok := states[key]; ok && st.ByteSize == e.Size && st.ModTime == e.ModTime {
-					dur = st.DurationMS // 复用上次的结果
-				}
-			}
-
 			var size int64
 			if !isStrmFile(e.Path) {
 				size = e.Size // .strm 本身的字节数对用户没意义
@@ -186,9 +166,8 @@ func (s *Scanner) ScanSource(ctx context.Context, sourceID int64) (Result, error
 			tracks = append(tracks, catalog.Track{
 				Ordinal:     i + 1,
 				Title:       strings.TrimSuffix(filepath.Base(e.Path), filepath.Ext(e.Path)),
-				FilePath:    key,
+				FilePath:    trackKey(e.Path),
 				ByteSize:    size,
-				DurationMS:  dur,
 				SourceMTime: e.ModTime,
 			})
 		}
@@ -206,6 +185,9 @@ func (s *Scanner) ScanSource(ctx context.Context, sourceID int64) (Result, error
 		return result, err
 	}
 
+	// 索引完成，把时长探测丢给后台，立即返回。
+	s.scheduleProbe()
+
 	s.logger.Info("scan finished",
 		"source_id", src.ID,
 		"works", result.Works,
@@ -213,6 +195,86 @@ func (s *Scanner) ScanSource(ctx context.Context, sourceID int64) (Result, error
 		"skipped", result.Skipped,
 	)
 	return result, nil
+}
+
+// StartProbeWorker 启动后台探测协程。传进来的 ctx 应当长于单个请求。
+func (s *Scanner) StartProbeWorker(ctx context.Context) {
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-s.probeCh:
+				s.probePending(ctx)
+			}
+		}
+	}()
+}
+
+// Wait 等后台任务收尾。关停时要在关闭数据库之前调用，
+// 否则探测协程会撞上 "database is closed"。
+func (s *Scanner) Wait() {
+	s.wg.Wait()
+}
+
+func (s *Scanner) scheduleProbe() {
+	select {
+	case s.probeCh <- struct{}{}:
+	default: // 已经有待处理的探测任务，合并
+	}
+}
+
+// ProbeNow 同步跑一轮探测，仅供测试和手动触发使用。
+func (s *Scanner) ProbeNow(ctx context.Context) {
+	s.probePending(ctx)
+}
+
+func (s *Scanner) probePending(ctx context.Context) {
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+
+		refs, err := s.repo.TracksMissingDuration(ctx, probeBatch)
+		if err != nil {
+			s.logger.Warn("load pending probes failed", "err", err)
+			return
+		}
+		if len(refs) == 0 {
+			return
+		}
+
+		paths := make([]string, 0, len(refs))
+		for _, ref := range refs {
+			paths = append(paths, ref.FilePath)
+		}
+		durations := s.probeAll(ctx, paths)
+
+		works := map[int64]bool{}
+		for _, ref := range refs {
+			ms, ok := durations[ref.FilePath]
+			state := catalog.ProbeDone
+			if !ok {
+				// 探测失败的文件标记为跳过，避免后台任务无限重试。
+				state = catalog.ProbeSkipped
+			}
+			if err := s.repo.SetProbeResult(ctx, ref.TrackID, ms, state); err != nil {
+				s.logger.Warn("save probe result failed", "track_id", ref.TrackID, "err", err)
+				continue
+			}
+			works[ref.WorkID] = true
+		}
+
+		for workID := range works {
+			if err := s.repo.RecomputeWorkStats(ctx, workID); err != nil {
+				s.logger.Warn("recompute work stats failed", "work_id", workID, "err", err)
+			}
+		}
+
+		s.logger.Info("probe batch finished", "tracks", len(refs), "works", len(works))
+	}
 }
 
 func collectAudio(root string) ([]fileEntry, error) {
@@ -303,7 +365,7 @@ func (s *Scanner) probeAll(ctx context.Context, paths []string) map[string]int64
 			sem <- struct{}{}
 			defer func() { <-sem }()
 
-			// 单个文件探测加超时：挂载盘或损坏文件不能拖住整次扫描。
+			// 单个文件探测加超时：挂载盘或损坏文件不能拖住整批任务。
 			pctx, cancel := context.WithTimeout(ctx, probeTimeout)
 			defer cancel()
 

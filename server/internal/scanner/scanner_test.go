@@ -57,6 +57,8 @@ func TestScanGroupsDirectoriesIntoWorks(t *testing.T) {
 	if err != nil {
 		t.Fatalf("scan: %v", err)
 	}
+	// 时长由后台任务补，测试里同步跑一轮。
+	sc.ProbeNow(ctx)
 	if result.Works != 2 {
 		t.Errorf("works = %d, want 2", result.Works)
 	}

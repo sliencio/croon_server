@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // TrackState 是增量扫描时用来判断「这个文件有没有变」的最小信息。
@@ -57,10 +58,21 @@ func (r *Repo) TrackStates(ctx context.Context, workID int64) (map[string]TrackS
 	return out, rows.Err()
 }
 
+// existingTrack 是同步时需要的旧行快照。
+type existingTrack struct {
+	id         int64
+	size       int64
+	modTime    int64
+	probeState int
+}
+
 // SyncTracks 按 file_path 做增量同步：存在的更新、新的插入、消失的删除。
 //
 // 关键点是「更新」而不是「删了重插」——音轨 id 保持不变，
 // listening / bookmarks / read_marks 里对它的引用才不会断。
+//
+// 大小或 mtime 变了的文件会把 probe_state 重置为待探测，时长清零，
+// 由后台任务重新算。
 func (r *Repo) SyncTracks(ctx context.Context, workID int64, tracks []Track) error {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -68,19 +80,21 @@ func (r *Repo) SyncTracks(ctx context.Context, workID int64, tracks []Track) err
 	}
 	defer tx.Rollback()
 
-	existing := map[string]int64{}
-	rows, err := tx.QueryContext(ctx, `SELECT id, file_path FROM tracks WHERE work_id = ?`, workID)
+	existing := map[string]existingTrack{}
+	rows, err := tx.QueryContext(ctx,
+		`SELECT id, file_path, byte_size, source_mtime, probe_state
+		 FROM tracks WHERE work_id = ?`, workID)
 	if err != nil {
 		return fmt.Errorf("load existing tracks: %w", err)
 	}
 	for rows.Next() {
-		var id int64
 		var path string
-		if err := rows.Scan(&id, &path); err != nil {
+		var ex existingTrack
+		if err := rows.Scan(&ex.id, &path, &ex.size, &ex.modTime, &ex.probeState); err != nil {
 			rows.Close()
 			return err
 		}
-		existing[path] = id
+		existing[path] = ex
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
@@ -93,11 +107,11 @@ func (r *Repo) SyncTracks(ctx context.Context, workID int64, tracks []Track) err
 	}
 
 	// 1) 先删掉已经不存在的文件，腾出它们占着的 ordinal。
-	for path, id := range existing {
+	for path, ex := range existing {
 		if kept[path] {
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM tracks WHERE id = ?`, id); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM tracks WHERE id = ?`, ex.id); err != nil {
 			return fmt.Errorf("delete track %q: %w", path, err)
 		}
 		delete(existing, path)
@@ -115,24 +129,43 @@ func (r *Repo) SyncTracks(ctx context.Context, workID int64, tracks []Track) err
 
 	// 3) 按 file_path 更新或插入，保持已有行的 id 不变。
 	for _, t := range tracks {
-		if id, ok := existing[t.FilePath]; ok {
+		state := ProbePending
+		if unprobeable(t.FilePath) {
+			state = ProbeSkipped
+		}
+
+		ex, exists := existing[t.FilePath]
+		if !exists {
 			if _, err := tx.ExecContext(ctx,
-				`UPDATE tracks
-				 SET ordinal = ?, title = ?, byte_size = ?, duration_ms = ?, source_mtime = ?
-				 WHERE id = ?`,
-				t.Ordinal, t.Title, t.ByteSize, t.DurationMS, t.SourceMTime, id,
+				`INSERT INTO tracks (work_id, ordinal, title, file_path, byte_size, duration_ms, source_mtime, probe_state)
+				 VALUES (?, ?, ?, ?, ?, 0, ?, ?)`,
+				workID, t.Ordinal, t.Title, t.FilePath, t.ByteSize, t.SourceMTime, state,
+			); err != nil {
+				return fmt.Errorf("insert track %q: %w", t.FilePath, err)
+			}
+			continue
+		}
+
+		if ex.size == t.ByteSize && ex.modTime == t.SourceMTime {
+			// 文件没动：只更新展示字段，时长和探测状态原样保留。
+			if _, err := tx.ExecContext(ctx,
+				`UPDATE tracks SET ordinal = ?, title = ? WHERE id = ?`,
+				t.Ordinal, t.Title, ex.id,
 			); err != nil {
 				return fmt.Errorf("update track %q: %w", t.FilePath, err)
 			}
 			continue
 		}
 
+		// 文件变了：时长作废，重新排队探测。
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO tracks (work_id, ordinal, title, file_path, byte_size, duration_ms, source_mtime)
-			 VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			workID, t.Ordinal, t.Title, t.FilePath, t.ByteSize, t.DurationMS, t.SourceMTime,
+			`UPDATE tracks
+			 SET ordinal = ?, title = ?, byte_size = ?, source_mtime = ?,
+			     duration_ms = 0, probe_state = ?
+			 WHERE id = ?`,
+			t.Ordinal, t.Title, t.ByteSize, t.SourceMTime, state, ex.id,
 		); err != nil {
-			return fmt.Errorf("insert track %q: %w", t.FilePath, err)
+			return fmt.Errorf("update track %q: %w", t.FilePath, err)
 		}
 	}
 
@@ -149,3 +182,13 @@ func (r *Repo) SyncTracks(ctx context.Context, workID int64, tracks []Track) err
 
 	return tx.Commit()
 }
+
+// unprobeable 判断这类音轨是否根本没法本地探测时长。
+func unprobeable(filePath string) bool {
+	return strings.HasPrefix(filePath, remotePrefix) || strings.HasPrefix(filePath, strmPrefix)
+}
+
+const (
+	remotePrefix = "dav:"
+	strmPrefix   = "strm:"
+)
