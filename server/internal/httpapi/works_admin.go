@@ -65,6 +65,12 @@ func (s *Server) getWorkDetail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	p, _ := auth.FromContext(r.Context())
+	if !s.canAccessWork(r.Context(), p, workID) {
+		writeError(w, http.StatusNotFound, "not_found", "work does not exist")
+		return
+	}
+
 	work, err := s.catalog.GetWork(r.Context(), workID)
 	if errors.Is(err, catalog.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "not_found", "work does not exist")
@@ -74,8 +80,6 @@ func (s *Server) getWorkDetail(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal_error", "could not load work")
 		return
 	}
-
-	p, _ := auth.FromContext(r.Context())
 
 	labels, _ := s.catalog.LabelsForWork(r.Context(), workID)
 	labelNames := make([]string, 0, len(labels))

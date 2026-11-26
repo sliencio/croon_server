@@ -10,17 +10,21 @@ import (
 )
 
 type memberDetailView struct {
-	ID          int64  `json:"id"`
-	Handle      string `json:"handle"`
-	DisplayName string `json:"display_name"`
-	Admin       bool   `json:"admin"`
-	CreatedAt   string `json:"created_at"`
+	ID             int64   `json:"id"`
+	Handle         string  `json:"handle"`
+	DisplayName    string  `json:"display_name"`
+	Admin          bool    `json:"admin"`
+	AllowedSources []int64 `json:"allowed_sources"`
+	CreatedAt      string  `json:"created_at"`
 }
 
-func viewDetail(d account.Detail) memberDetailView {
+func viewDetail(d account.Detail, sources []int64) memberDetailView {
+	if sources == nil {
+		sources = []int64{}
+	}
 	return memberDetailView{
 		ID: d.ID, Handle: d.Handle, DisplayName: d.DisplayName,
-		Admin: d.Admin, CreatedAt: d.CreatedAt,
+		Admin: d.Admin, AllowedSources: sources, CreatedAt: d.CreatedAt,
 	}
 }
 
@@ -32,17 +36,19 @@ func (s *Server) listMembers(w http.ResponseWriter, r *http.Request) {
 	}
 	views := make([]memberDetailView, 0, len(list))
 	for _, d := range list {
-		views = append(views, viewDetail(d))
+		sources, _ := s.members.AllowedSources(r.Context(), d.ID)
+		views = append(views, viewDetail(d, sources))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"members": views})
 }
 
 func (s *Server) createMember(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Handle      string `json:"handle"`
-		Secret      string `json:"secret"`
-		DisplayName string `json:"display_name"`
-		Admin       bool   `json:"admin"`
+		Handle         string  `json:"handle"`
+		Secret         string  `json:"secret"`
+		DisplayName    string  `json:"display_name"`
+		Admin          bool    `json:"admin"`
+		AllowedSources []int64 `json:"allowed_sources"`
 	}
 	if !decodeJSON(w, r, &body) {
 		return
@@ -68,6 +74,14 @@ func (s *Server) createMember(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "handle_taken", "this handle is already in use")
 		return
 	}
+
+	if len(body.AllowedSources) > 0 {
+		if err := s.members.SetAllowedSources(r.Context(), m.ID, body.AllowedSources); err != nil {
+			writeError(w, http.StatusInternalServerError, "internal_error", "could not save permissions")
+			return
+		}
+	}
+
 	writeJSON(w, http.StatusCreated, viewOf(m))
 
 	s.emit(r.Context(), "member.created", map[string]any{
@@ -91,9 +105,10 @@ func (s *Server) patchMember(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var body struct {
-		DisplayName *string `json:"display_name"`
-		Secret      *string `json:"secret"`
-		Admin       *bool   `json:"admin"`
+		DisplayName    *string  `json:"display_name"`
+		Secret         *string  `json:"secret"`
+		Admin          *bool    `json:"admin"`
+		AllowedSources *[]int64 `json:"allowed_sources"`
 	}
 	if !decodeJSON(w, r, &body) {
 		return
@@ -127,6 +142,12 @@ func (s *Server) patchMember(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.Admin != nil {
 		if err := s.members.SetAdmin(r.Context(), id, *body.Admin); err != nil {
+			writeMemberError(w, err)
+			return
+		}
+	}
+	if body.AllowedSources != nil {
+		if err := s.members.SetAllowedSources(r.Context(), id, *body.AllowedSources); err != nil {
 			writeMemberError(w, err)
 			return
 		}

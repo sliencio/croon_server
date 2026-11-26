@@ -133,6 +133,7 @@ func New(opts Options) http.Handler {
 	mux.HandleFunc("DELETE /favorites/{id}", s.requireAuth(s.removeFavorite))
 	mux.HandleFunc("GET /recent", s.requireAuth(s.listRecent))
 	mux.HandleFunc("DELETE /recent", s.requireAuth(s.clearRecent))
+	mux.HandleFunc("GET /history/summary", s.requireAuth(s.historySummary))
 
 	// --- 统计 ---
 	mux.HandleFunc("GET /stats", s.requireAuth(s.stats))
