@@ -74,6 +74,11 @@ input:focus, select:focus { border-color: var(--accent); }
 .muted { color: var(--muted); }
 .hidden { display: none !important; }
 
+/* hidden 属性必须压过下面所有 display 声明。
+   作者样式表优先于浏览器默认的 [hidden] 规则，不加这条的话
+   .login / #shell / .player / .row 即使标了 hidden 也照样显示。 */
+[hidden] { display: none !important; }
+
 /* ---------- 登录 ---------- */
 
 .login {
