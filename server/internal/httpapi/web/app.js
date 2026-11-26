@@ -7,6 +7,9 @@ const state = {
   token: localStorage.getItem('croon.token') || '',
   member: null,
   works: [],
+  collections: [],
+  editMode: false,
+  selected: new Set(),
   current: null,
   tracks: [],
   index: 0,
@@ -137,7 +140,7 @@ $('#logout').addEventListener('click', logout);
 /* ---------- 视图切换 ---------- */
 
 function showView(name) {
-  for (const view of ['shelf', 'series', 'favorites', 'playlists', 'recent', 'detail', 'admin']) {
+  for (const view of ['shelf', 'favorites', 'playlists', 'recent', 'detail', 'admin']) {
     $('#view-' + view).hidden = view !== name;
   }
   $$('#nav button').forEach((b) => b.classList.toggle('active', b.dataset.view === name));
@@ -148,7 +151,6 @@ $$('#nav button').forEach((btn) => {
   btn.addEventListener('click', () => {
     const view = btn.dataset.view;
     if (view === 'shelf') loadShelf();
-    if (view === 'series') loadSeries();
     if (view === 'favorites') loadFavorites();
     if (view === 'playlists') loadPlaylists();
     if (view === 'recent') loadRecent();
@@ -166,13 +168,14 @@ function coverHTML(work, className = 'cover') {
   return `<div class="${className}">${initial}</div>`;
 }
 
-function cardHTML(work, progress) {
+function cardHTML(work, progress, selectable = false) {
   const pct = progress && work.total_ms > 0
     ? Math.min(100, Math.round((progress.offset_ms / work.total_ms) * 100))
     : 0;
 
   return `
-    <article class="card" data-id="${work.id}">
+    <article class="card${selectable ? ' selectable' : ''}" data-id="${work.id}">
+      ${selectable ? `<input type="checkbox" class="pick" data-pick="${work.id}">` : ''}
       ${coverHTML(work)}
       <div class="card-body">
         <div class="card-title" title="${esc(work.title)}">${esc(work.title)}</div>
@@ -182,21 +185,219 @@ function cardHTML(work, progress) {
     </article>`;
 }
 
-function bindCards(root) {
-  $$('.card', root).forEach((card) => {
+function bindCards(root, { selectable = false } = {}) {
+  $$('.card[data-id]', root).forEach((card) => {
+    if (selectable) {
+      card.addEventListener('click', () => {
+        const pick = card.querySelector('.pick');
+        if (pick) {
+          pick.checked = !pick.checked;
+          syncSelection();
+        }
+      });
+      return;
+    }
     card.addEventListener('click', () => openWork(Number(card.dataset.id)));
   });
 }
 
 async function loadShelf() {
-  const data = await api('/works?limit=120');
+  const [data, colData] = await Promise.all([
+    api('/works?limit=500'),
+    api('/collections').catch(() => ({ collections: [] })),
+  ]);
+
   state.works = data.works;
+  state.collections = colData.collections;
+  state.editMode = false;
+  state.selected = new Set();
+
+  renderShelf();
+  showView('shelf');
+}
+
+// groupShelf 把作品按系列分开：属于系列的归到系列卡片，其余单列。
+function groupShelf() {
+  const bySeries = new Map();
+  for (const c of state.collections) {
+    bySeries.set(c.id, { collection: c, works: [] });
+  }
+
+  const loose = [];
+  for (const w of state.works) {
+    const group = w.collection_id ? bySeries.get(w.collection_id) : null;
+    if (group) group.works.push(w);
+    else loose.push(w);
+  }
+
+  return {
+    series: [...bySeries.values()].filter((g) => g.works.length > 0),
+    loose,
+  };
+}
+
+function seriesCardHTML(group) {
+  const first = group.works[0];
+  const count = group.works.length;
+
+  const cover = first.cover_path
+    ? `<img src="/works/${first.id}/cover?token=${encodeURIComponent(state.token)}" alt="">`
+    : esc((group.collection.title || '?').slice(0, 1));
+
+  return `
+    <article class="card series-card" data-series="${group.collection.id}">
+      <div class="cover series-cover">
+        ${cover}
+        <span class="series-badge">${count} 部</span>
+      </div>
+      <div class="card-body">
+        <div class="card-title" title="${esc(group.collection.title)}">${esc(group.collection.title)}</div>
+        <div class="card-meta">系列</div>
+      </div>
+    </article>`;
+}
+
+function shelfBarHTML() {
+  if (!state.member.admin) return '';
+
+  if (!state.editMode) {
+    return `<div class="shelf-bar"><button id="toggle-edit" class="ghost">编辑</button></div>`;
+  }
+
+  return `<div class="shelf-bar">
+    <button id="toggle-edit" class="ghost">完成</button>
+    <span class="muted" id="sel-count">已选 0 部</span>
+    <input id="series-name" placeholder="系列名称" style="width:150px">
+    <button id="assign-series" class="primary">归入系列</button>
+    <button id="remove-series">移出系列</button>
+    <button id="auto-group" class="ghost">自动归组</button>
+  </div>`;
+}
+
+function renderShelf() {
+  const root = $('#view-shelf');
+  const { series, loose } = groupShelf();
+
+  const seriesBlock = series.length
+    ? `<h2 class="section-title">系列</h2>
+       <div class="grid">${series.map((g) => seriesCardHTML(g)).join('')}</div>`
+    : '';
+
+  const bookBlock = loose.length
+    ? `<h2 class="section-title">单本</h2>
+       <div class="grid">${loose.map((w) => cardHTML(w, null, state.editMode)).join('')}</div>`
+    : '';
+
+  const empty = !series.length && !loose.length
+    ? '<p class="empty">书库是空的。到「管理」里添加媒体源并扫描。</p>'
+    : '';
+
+  root.innerHTML = `${shelfBarHTML()}${seriesBlock}${bookBlock}${empty}`;
+
+  bindShelfBar(root);
+  bindCards(root, { selectable: state.editMode });
+
+  $$('[data-series]', root).forEach((card) => {
+    card.addEventListener('click', () => openSeries(Number(card.dataset.series)));
+  });
+}
+
+function bindShelfBar(root) {
+  const toggle = $('#toggle-edit', root);
+  if (toggle) {
+    toggle.addEventListener('click', () => {
+      state.editMode = !state.editMode;
+      state.selected = new Set();
+      renderShelf();
+    });
+  }
+
+  const assign = $('#assign-series', root);
+  if (assign) assign.addEventListener('click', assignToSeries);
+
+  const remove = $('#remove-series', root);
+  if (remove) remove.addEventListener('click', removeFromSeries);
+
+  const auto = $('#auto-group', root);
+  if (auto) {
+    auto.addEventListener('click', async () => {
+      auto.disabled = true;
+      try {
+        const r = await api('/collections/auto-group', { method: 'POST' });
+        toast(`已归入 ${r.works} 部作品，新建 ${r.collections} 个系列`);
+        await loadShelf();
+      } catch (ex) {
+        toast(ex.message);
+        auto.disabled = false;
+      }
+    });
+  }
+}
+
+function syncSelection() {
+  const picked = $$('.pick').filter((el) => el.checked);
+  state.selected = new Set(picked.map((el) => Number(el.dataset.pick)));
+
+  const label = $('#sel-count');
+  if (label) label.textContent = `已选 ${state.selected.size} 部`;
+}
+
+async function assignToSeries() {
+  const name = $('#series-name').value.trim();
+  const ids = [...state.selected];
+
+  if (!name) return toast('先填系列名称');
+  if (!ids.length) return toast('先勾选作品');
+
+  try {
+    let collectionID = (state.collections.find((c) => c.title === name) || {}).id;
+    if (!collectionID) {
+      const created = await api('/collections', { method: 'POST', body: { title: name } });
+      collectionID = created.id;
+    }
+
+    for (const id of ids) {
+      await api('/works/' + id, { method: 'PATCH', body: { collection_id: collectionID } });
+    }
+
+    toast(`已把 ${ids.length} 部归入「${name}」`);
+    await loadShelf();
+  } catch (ex) {
+    toast(ex.message);
+  }
+}
+
+async function removeFromSeries() {
+  const ids = [...state.selected];
+  if (!ids.length) return toast('先勾选作品');
+
+  try {
+    for (const id of ids) {
+      await api('/works/' + id, { method: 'PATCH', body: { clear_collection: true } });
+    }
+    toast(`已把 ${ids.length} 部移出系列`);
+    await loadShelf();
+  } catch (ex) {
+    toast(ex.message);
+  }
+}
+
+async function openSeries(id) {
+  const collection = state.collections.find((c) => c.id === id);
+  const data = await api(`/collections/${id}/works?limit=200`);
 
   const root = $('#view-shelf');
-  root.innerHTML = data.works.length
-    ? `<div class="grid">${data.works.map((w) => cardHTML(w)).join('')}</div>`
-    : `<p class="empty">书库是空的。到「管理」里添加一个媒体源，然后扫描。</p>`;
+  root.innerHTML = `
+    <div class="row" style="border:0;padding:0 0 14px">
+      <button id="back-shelf" class="ghost">← 书架</button>
+      <strong style="font-size:16px">${esc(collection ? collection.title : '')}</strong>
+      <span class="muted">${data.total} 部</span>
+    </div>
+    ${data.works.length
+      ? `<div class="grid">${data.works.map((w) => cardHTML(w)).join('')}</div>`
+      : '<p class="empty">这个系列下还没有作品</p>'}`;
 
+  $('#back-shelf').addEventListener('click', loadShelf);
   bindCards(root);
   showView('shelf');
 }
@@ -291,85 +492,6 @@ async function openPlaylist(id) {
   } catch (ex) {
     toast(ex.message);
   }
-}
-
-/* ---------- 系列 ---------- */
-
-async function loadSeries() {
-  const root = $('#view-series');
-  const data = await api('/collections');
-
-  const createRow = state.member.admin ? `
-    <div class="row" style="border:0;padding:0 0 16px">
-      <input id="new-collection" placeholder="系列名称" style="width:220px">
-      <button id="add-collection" class="primary">新建系列</button>
-      <span class="muted">作品详情页可以单独指定它属于哪个系列</span>
-    </div>` : '';
-
-  if (!data.collections.length) {
-    root.innerHTML = `${createRow}<p class="empty">还没有系列。</p>`;
-    bindSeriesCreate();
-    showView('series');
-    return;
-  }
-
-  root.innerHTML = `
-    ${createRow}
-    <div class="grid">
-      ${data.collections.map((c) => `
-        <article class="card" data-collection="${c.id}" data-title="${esc(c.title)}">
-          <div class="cover">${esc((c.title || '?').slice(0, 1))}</div>
-          <div class="card-body">
-            <div class="card-title">${esc(c.title)}</div>
-            <div class="card-meta">${c.work_count} 部</div>
-          </div>
-        </article>`).join('')}
-    </div>`;
-
-  $$('[data-collection]', root).forEach((card) => {
-    card.addEventListener('click', () => {
-      openCollection(Number(card.dataset.collection), card.dataset.title);
-    });
-  });
-
-  bindSeriesCreate();
-  showView('series');
-}
-
-function bindSeriesCreate() {
-  const btn = $('#add-collection');
-  if (!btn) return;
-
-  btn.addEventListener('click', async () => {
-    const title = $('#new-collection').value.trim();
-    if (!title) return;
-    try {
-      await api('/collections', { method: 'POST', body: { title } });
-      toast(`已创建系列「${title}」`);
-      await loadSeries();
-    } catch (ex) {
-      toast(ex.message);
-    }
-  });
-}
-
-async function openCollection(id, title) {
-  const root = $('#view-series');
-  const data = await api(`/collections/${id}/works?limit=200`);
-
-  root.innerHTML = `
-    <div class="row" style="border:0;padding:6px 0 14px">
-      <button id="back-series" class="ghost">← 系列</button>
-      <strong style="font-size:16px">${esc(title || '')}</strong>
-      <span class="muted">${data.total} 部</span>
-    </div>
-    ${data.works.length
-      ? `<div class="grid">${data.works.map((w) => cardHTML(w)).join('')}</div>`
-      : '<p class="empty">这个系列下还没有作品</p>'}`;
-
-  $('#back-series').addEventListener('click', loadSeries);
-  bindCards(root);
-  showView('series');
 }
 
 /* ---------- 详情 ---------- */
@@ -813,14 +935,6 @@ async function loadAdmin() {
       </div>
     </div>
 
-    <div class="panel">
-      <h2>系列</h2>
-      <div class="row">
-        <span class="grow muted">按书名前缀把分卷作品归到一起：盗墓笔记1、盗墓笔记2 → 盗墓笔记</span>
-        <button id="auto-group">自动归组系列</button>
-      </div>
-    </div>
-
     ${state.member.admin ? `
     <div class="panel">
       <h2>用户</h2>
@@ -908,22 +1022,6 @@ async function loadAdmin() {
         toast('已添加，点「扫描」开始索引');
         await loadAdmin();
       } catch (ex) { toast(ex.message); }
-    });
-  }
-
-  const autoGroup = $('#auto-group');
-  if (autoGroup) {
-    autoGroup.addEventListener('click', async () => {
-      autoGroup.disabled = true;
-      try {
-        const r = await api('/collections/auto-group', { method: 'POST' });
-        toast(`已归入 ${r.works} 部作品，新建 ${r.collections} 个系列`);
-        await loadAdmin();
-      } catch (ex) {
-        toast(ex.message);
-      } finally {
-        autoGroup.disabled = false;
-      }
     });
   }
 
