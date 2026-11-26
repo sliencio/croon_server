@@ -1,0 +1,600 @@
+'use strict';
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+
+const state = {
+  token: localStorage.getItem('croon.token') || '',
+  member: null,
+  works: [],
+  current: null,
+  tracks: [],
+  index: 0,
+  position: null,
+  saveTimer: null,
+  seeking: false,
+};
+
+/* ---------- 工具 ---------- */
+
+function esc(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[c]));
+}
+
+function fmtDur(ms) {
+  if (!ms || ms < 0) return '--:--';
+  const total = Math.floor(ms / 1000);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const pad = (n) => String(n).padStart(2, '0');
+  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+}
+
+let toastTimer = null;
+function toast(msg) {
+  const el = $('#toast');
+  el.textContent = msg;
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.hidden = true; }, 2600);
+}
+
+/* ---------- 请求 ---------- */
+
+async function api(path, opts = {}) {
+  const headers = Object.assign({}, opts.headers);
+  if (state.token) headers.Authorization = 'Bearer ' + state.token;
+
+  let body = opts.body;
+  if (body && !(body instanceof FormData)) {
+    headers['Content-Type'] = 'application/json';
+    body = JSON.stringify(body);
+  }
+
+  const res = await fetch(path, { method: opts.method || 'GET', headers, body });
+
+  if (res.status === 401) {
+    logout();
+    throw new Error('登录已过期');
+  }
+  if (!res.ok) {
+    let msg = `请求失败 (${res.status})`;
+    try {
+      const data = await res.json();
+      if (data && data.error && data.error.message) msg = data.error.message;
+    } catch (_) { /* 非 JSON 响应 */ }
+    throw new Error(msg);
+  }
+  if (res.status === 204) return null;
+
+  const type = res.headers.get('content-type') || '';
+  return type.includes('json') ? res.json() : res.text();
+}
+
+/* ---------- 登录 ---------- */
+
+function showLogin() {
+  $('#shell').hidden = true;
+  $('#player').hidden = true;
+  $('#login-view').hidden = false;
+  $('#handle').focus();
+}
+
+function logout() {
+  state.token = '';
+  state.member = null;
+  state.current = null;
+  state.tracks = [];
+  localStorage.removeItem('croon.token');
+  stopSaving();
+  $('#audio').pause();
+  $('#audio').removeAttribute('src');
+  showLogin();
+}
+
+async function bootstrap() {
+  if (!state.token) return showLogin();
+
+  try {
+    state.member = await api('/me');
+  } catch (_) {
+    return logout();
+  }
+
+  $('#login-view').hidden = true;
+  $('#shell').hidden = false;
+  $('#me-name').textContent = state.member.display_name || state.member.handle;
+  $('#nav-admin').hidden = !state.member.admin;
+
+  await loadShelf();
+  loadStats();
+}
+
+$('#login-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const err = $('#login-error');
+  err.textContent = '';
+
+  try {
+    const data = await api('/session', {
+      method: 'POST',
+      body: { handle: $('#handle').value.trim(), secret: $('#secret').value },
+    });
+    state.token = data.token;
+    localStorage.setItem('croon.token', data.token);
+    $('#secret').value = '';
+    await bootstrap();
+  } catch (ex) {
+    err.textContent = ex.message;
+  }
+});
+
+$('#logout').addEventListener('click', logout);
+
+/* ---------- 视图切换 ---------- */
+
+function showView(name) {
+  for (const view of ['shelf', 'favorites', 'recent', 'detail', 'admin']) {
+    $('#view-' + view).hidden = view !== name;
+  }
+  $$('#nav button').forEach((b) => b.classList.toggle('active', b.dataset.view === name));
+  state.view = name;
+}
+
+$$('#nav button').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const view = btn.dataset.view;
+    if (view === 'shelf') loadShelf();
+    if (view === 'favorites') loadFavorites();
+    if (view === 'recent') loadRecent();
+    if (view === 'admin') loadAdmin();
+  });
+});
+
+/* ---------- 书架 / 收藏 / 最近 ---------- */
+
+function coverHTML(work, className = 'cover') {
+  if (work.cover_path) {
+    return `<div class="${className}"><img src="/works/${work.id}/cover?token=${encodeURIComponent(state.token)}" alt=""></div>`;
+  }
+  const initial = esc((work.title || '?').slice(0, 1));
+  return `<div class="${className}">${initial}</div>`;
+}
+
+function cardHTML(work, progress) {
+  const pct = progress && work.total_ms > 0
+    ? Math.min(100, Math.round((progress.offset_ms / work.total_ms) * 100))
+    : 0;
+
+  return `
+    <article class="card" data-id="${work.id}">
+      ${coverHTML(work)}
+      <div class="card-body">
+        <div class="card-title" title="${esc(work.title)}">${esc(work.title)}</div>
+        <div class="card-meta">${esc(work.author || '未知作者')} · ${work.track_count} 章</div>
+        ${pct > 0 ? `<div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>` : ''}
+      </div>
+    </article>`;
+}
+
+function bindCards(root) {
+  $$('.card', root).forEach((card) => {
+    card.addEventListener('click', () => openWork(Number(card.dataset.id)));
+  });
+}
+
+async function loadShelf() {
+  const data = await api('/works?limit=120');
+  state.works = data.works;
+
+  const root = $('#view-shelf');
+  root.innerHTML = data.works.length
+    ? `<div class="grid">${data.works.map((w) => cardHTML(w)).join('')}</div>`
+    : `<p class="empty">书库是空的。到「管理」里添加一个媒体源，然后扫描。</p>`;
+
+  bindCards(root);
+  showView('shelf');
+}
+
+async function loadFavorites() {
+  const data = await api('/favorites?limit=120');
+  const root = $('#view-favorites');
+  root.innerHTML = data.works.length
+    ? `<div class="grid">${data.works.map((w) => cardHTML(w)).join('')}</div>`
+    : `<p class="empty">还没有收藏。</p>`;
+
+  bindCards(root);
+  showView('favorites');
+}
+
+async function loadRecent() {
+  const data = await api('/recent?limit=60');
+  const root = $('#view-recent');
+
+  root.innerHTML = data.items.length
+    ? `<div class="grid">${data.items.map((item) => {
+        const w = item.work;
+        const trackCount = w.track_count || 1;
+        const approxTotal = w.total_ms || 0;
+        return cardHTML(w, { offset_ms: item.position.offset_ms, total_ms: approxTotal || trackCount });
+      }).join('')}</div>`
+    : `<p class="empty">还没有收听记录。</p>`;
+
+  bindCards(root);
+  showView('recent');
+}
+
+/* ---------- 详情 ---------- */
+
+async function openWork(id) {
+  try {
+    const detail = await api('/works/' + id);
+    state.current = detail.work;
+    state.position = detail.position;
+
+    const trackData = await api(`/works/${id}/tracks`);
+    state.tracks = trackData.tracks;
+
+    renderDetail(detail);
+    showView('detail');
+  } catch (ex) {
+    toast(ex.message);
+  }
+}
+
+function renderDetail(detail) {
+  const w = detail.work;
+  const labels = (detail.labels || []).map((l) => `<span class="muted">#${esc(l)}</span>`).join(' ');
+
+  const tracksHTML = state.tracks.map((t, i) => `
+    <div class="track" data-i="${i}">
+      <span class="track-idx">${t.ordinal}</span>
+      <span class="track-title">${esc(t.title)}</span>
+      <span class="track-dur">${fmtDur(t.duration_ms)}</span>
+      <button class="ghost" data-play="${i}">播放</button>
+    </div>`).join('');
+
+  const root = $('#view-detail');
+  root.innerHTML = `
+    <div class="detail-head">
+      ${coverHTML(w)}
+      <div>
+        <h1 class="detail-title">${esc(w.title)}</h1>
+        <p class="muted">${esc(w.author || '未知作者')}${w.narrator ? ' · 演播 ' + esc(w.narrator) : ''}</p>
+        <p class="muted">${w.track_count} 章 · ${fmtDur(w.total_ms)}</p>
+        ${labels ? `<p>${labels}</p>` : ''}
+        ${w.summary ? `<p>${esc(w.summary)}</p>` : ''}
+        <div class="detail-actions">
+          <button class="primary" id="play-from-start">从头播放</button>
+          ${state.position && state.position.track_id ? `<button id="play-resume">继续收听</button>` : ''}
+          <button id="toggle-fav">${detail.favorite ? '取消收藏' : '收藏'}</button>
+        </div>
+      </div>
+    </div>
+    <div class="panel" style="padding:0;overflow:hidden">${tracksHTML || '<p class="empty">这部作品还没有音轨</p>'}</div>
+  `;
+
+  $('#play-from-start').addEventListener('click', () => startPlayback(0, 0));
+
+  const resumeBtn = $('#play-resume');
+  if (resumeBtn) {
+    resumeBtn.addEventListener('click', () => {
+      const pos = state.position;
+      const idx = state.tracks.findIndex((t) => t.id === pos.track_id);
+      startPlayback(idx >= 0 ? idx : 0, pos.offset_ms || 0);
+    });
+  }
+
+  $('#toggle-fav').addEventListener('click', async () => {
+    try {
+      if (detail.favorite) {
+        await api('/favorites/' + w.id, { method: 'DELETE' });
+        detail.favorite = false;
+        toast('已取消收藏');
+      } else {
+        await api('/favorites/' + w.id, { method: 'PUT' });
+        detail.favorite = true;
+        toast('已收藏');
+      }
+      renderDetail(detail);
+    } catch (ex) {
+      toast(ex.message);
+    }
+  });
+
+  $$('.track', root).forEach((row) => {
+    row.addEventListener('click', (e) => {
+      const i = Number(row.dataset.i);
+      startPlayback(i, 0);
+      e.stopPropagation();
+    });
+  });
+}
+
+/* ---------- 播放 ---------- */
+
+const audio = $('#audio');
+
+function startPlayback(index, offsetMs) {
+  if (!state.tracks[index]) return;
+
+  state.index = index;
+  const track = state.tracks[index];
+
+  audio.src = `/tracks/${track.id}/audio?token=${encodeURIComponent(state.token)}`;
+  audio.currentTime = Math.max(0, (offsetMs || 0) / 1000);
+  audio.play().catch((ex) => toast('无法播放：' + ex.message));
+
+  $('#player').hidden = false;
+  $('#p-title').textContent = state.current ? state.current.title : '';
+  $('#p-chapter').textContent = `第 ${track.ordinal} 章 · ${track.title}`;
+  $('#p-dur').textContent = fmtDur(track.duration_ms);
+
+  highlightTrack(index);
+  startSaving();
+}
+
+function highlightTrack(index) {
+  $$('.track').forEach((row, i) => row.classList.toggle('playing', i === index));
+}
+
+function startSaving() {
+  stopSaving();
+  state.saveTimer = setInterval(savePosition, 5000);
+}
+
+function stopSaving() {
+  if (state.saveTimer) {
+    clearInterval(state.saveTimer);
+    state.saveTimer = null;
+  }
+}
+
+async function savePosition(finished = false) {
+  if (!state.current) return;
+  const track = state.tracks[state.index];
+  if (!track) return;
+
+  const offset = Math.max(0, Math.floor(audio.currentTime * 1000));
+
+  try {
+    const res = await fetch(`/works/${state.current.id}/position`, {
+      method: 'PUT',
+      headers: {
+        Authorization: 'Bearer ' + state.token,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        track_id: track.id,
+        offset_ms: offset,
+        revision: state.position ? state.position.revision : 0,
+        finished,
+      }),
+    });
+
+    if (res.status === 409) {
+      const data = await res.json();
+      state.position = data.current;
+      toast('另一台设备更新了进度，已同步');
+      return;
+    }
+    if (res.ok) state.position = await res.json();
+  } catch (_) {
+    /* 网络抖动时静默失败，下次心跳会重试 */
+  }
+}
+
+$('#p-toggle').addEventListener('click', () => {
+  if (audio.paused) audio.play();
+  else audio.pause();
+});
+
+$('#p-prev').addEventListener('click', () => {
+  if (state.index > 0) startPlayback(state.index - 1, 0);
+});
+
+$('#p-next').addEventListener('click', () => {
+  if (state.index < state.tracks.length - 1) startPlayback(state.index + 1, 0);
+});
+
+audio.addEventListener('play', () => { $('#p-toggle').textContent = '⏸'; });
+audio.addEventListener('pause', () => {
+  $('#p-toggle').textContent = '▶';
+  savePosition();
+});
+
+audio.addEventListener('timeupdate', () => {
+  if (state.seeking) return;
+  const dur = audio.duration || 0;
+  if (!dur) return;
+  $('#p-cur').textContent = fmtDur(audio.currentTime * 1000);
+  $('#p-dur').textContent = fmtDur(dur * 1000);
+  $('#p-seek').value = String(Math.round((audio.currentTime / dur) * 1000));
+});
+
+$('#p-seek').addEventListener('input', () => { state.seeking = true; });
+$('#p-seek').addEventListener('change', () => {
+  const dur = audio.duration || 0;
+  if (dur) audio.currentTime = (Number($('#p-seek').value) / 1000) * dur;
+  state.seeking = false;
+  savePosition();
+});
+
+audio.addEventListener('ended', () => {
+  savePosition(true);
+  if (state.index < state.tracks.length - 1) startPlayback(state.index + 1, 0);
+});
+
+$('#p-rate').addEventListener('change', () => {
+  audio.playbackRate = Number($('#p-rate').value);
+});
+
+window.addEventListener('beforeunload', () => {
+  if (state.current) navigator.sendBeacon
+    ? savePosition()
+    : null;
+});
+
+/* ---------- 搜索 ---------- */
+
+let searchTimer = null;
+$('#search').addEventListener('input', () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(async () => {
+    const q = $('#search').value.trim();
+    if (!q) return loadShelf();
+
+    const data = await api('/works?limit=120&q=' + encodeURIComponent(q));
+    const root = $('#view-shelf');
+    root.innerHTML = data.works.length
+      ? `<div class="grid">${data.works.map((w) => cardHTML(w)).join('')}</div>`
+      : `<p class="empty">没有匹配「${esc(q)}」的作品。</p>`;
+    bindCards(root);
+    showView('shelf');
+  }, 260);
+});
+
+/* ---------- 统计 ---------- */
+
+async function loadStats() {
+  try {
+    const s = await api('/stats');
+    $('#stats-line').textContent =
+      `${s.works} 部作品 · ${s.tracks} 章 · ${(s.total_bytes / 1048576).toFixed(0)} MB`;
+  } catch (_) { /* 非管理员也能读，失败就算了 */ }
+}
+
+/* ---------- 管理 ---------- */
+
+async function loadAdmin() {
+  const root = $('#view-admin');
+  root.innerHTML = '<p class="empty">加载中…</p>';
+
+  const [sources, members, stats] = await Promise.all([
+    api('/library/sources'),
+    state.member.admin ? api('/members') : Promise.resolve({ members: [] }),
+    api('/stats'),
+  ]);
+
+  const sourceRows = sources.sources.map((s) => `
+    <div class="row">
+      <span class="grow"><strong>${esc(s.title)}</strong><br>
+        <span class="muted">${esc(s.root_path)}</span></span>
+      <span class="muted">${s.scanned_at ? '已扫描 ' + esc(s.scanned_at.slice(0, 10)) : '未扫描'}</span>
+      <button data-scan="${s.id}">扫描</button>
+      <button data-del-source="${s.id}" class="ghost">删除</button>
+    </div>`).join('');
+
+  const memberRows = members.members.map((m) => `
+    <div class="row">
+      <span class="grow">${esc(m.handle)} <span class="muted">${esc(m.display_name || '')}</span></span>
+      <span class="muted">${m.admin ? '管理员' : '普通用户'}</span>
+    </div>`).join('');
+
+  root.innerHTML = `
+    <div class="panel">
+      <h2>概况</h2>
+      <div class="kv">
+        <div><strong>${stats.works}</strong><span>作品</span></div>
+        <div><strong>${stats.tracks}</strong><span>音轨</span></div>
+        <div><strong>${stats.members}</strong><span>用户</span></div>
+        <div><strong>${fmtDur(stats.total_ms)}</strong><span>总时长</span></div>
+        <div><strong>${(stats.total_bytes / 1048576).toFixed(0)} MB</strong><span>占用</span></div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>媒体源</h2>
+      ${sourceRows || '<p class="empty">还没有媒体源</p>'}
+      <div class="row" style="margin-top:12px">
+        <input id="new-source-title" placeholder="名称" style="width:140px">
+        <input id="new-source-path" placeholder="/path/to/audiobooks" class="grow">
+        <button id="add-source" class="primary">添加</button>
+      </div>
+    </div>
+
+    ${state.member.admin ? `
+    <div class="panel">
+      <h2>用户</h2>
+      ${memberRows || '<p class="empty">没有用户</p>'}
+      <div class="row" style="margin-top:12px">
+        <input id="new-member-handle" placeholder="账号" style="width:120px">
+        <input id="new-member-secret" type="password" placeholder="密码" style="width:140px">
+        <button id="add-member">添加用户</button>
+      </div>
+    </div>` : ''}
+  `;
+
+  $$('[data-scan]', root).forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      btn.textContent = '扫描中…';
+      try {
+        const r = await api(`/library/sources/${btn.dataset.scan}/scan`, { method: 'POST' });
+        toast(`扫描完成：${r.works} 部作品 / ${r.tracks} 章`);
+        await loadShelf();
+        await loadAdmin();
+      } catch (ex) {
+        toast(ex.message);
+        btn.disabled = false;
+        btn.textContent = '扫描';
+      }
+    });
+  });
+
+  $$('[data-del-source]', root).forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (!confirm('删除媒体源会连同它下面的作品一起删除，确认？')) return;
+      try {
+        await api('/library/sources/' + btn.dataset.delSource, { method: 'DELETE' });
+        await loadAdmin();
+      } catch (ex) { toast(ex.message); }
+    });
+  });
+
+  const addSource = $('#add-source');
+  if (addSource) {
+    addSource.addEventListener('click', async () => {
+      try {
+        await api('/library/sources', {
+          method: 'POST',
+          body: {
+            title: $('#new-source-title').value.trim() || '媒体库',
+            root_path: $('#new-source-path').value.trim(),
+          },
+        });
+        toast('已添加，点「扫描」开始索引');
+        await loadAdmin();
+      } catch (ex) { toast(ex.message); }
+    });
+  }
+
+  const addMember = $('#add-member');
+  if (addMember) {
+    addMember.addEventListener('click', async () => {
+      try {
+        await api('/members', {
+          method: 'POST',
+          body: {
+            handle: $('#new-member-handle').value.trim(),
+            secret: $('#new-member-secret').value,
+          },
+        });
+        toast('用户已创建');
+        await loadAdmin();
+      } catch (ex) { toast(ex.message); }
+    });
+  }
+
+  showView('admin');
+}
+
+/* ---------- 启动 ---------- */
+
+bootstrap().catch((ex) => {
+  console.error(ex);
+  showLogin();
+});

@@ -54,8 +54,14 @@ func main() {
 	scan := scanner.New(catalog.NewRepo(db), prober, cfg.ScanWorkers, logger)
 
 	srv := &http.Server{
-		Addr:              cfg.Addr,
-		Handler:           httpapi.New(db, tok, scan),
+		Addr: cfg.Addr,
+		Handler: httpapi.New(httpapi.Options{
+			DB:          db,
+			Tokens:      tok,
+			Scanner:     scan,
+			DataDir:     cfg.DataDir,
+			AllowSignup: cfg.AllowSignup,
+		}),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		// 注意：不设 WriteTimeout —— 音频流是长连接，写超时会掐断播放。

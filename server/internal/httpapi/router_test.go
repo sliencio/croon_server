@@ -28,6 +28,11 @@ type harness struct {
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
+	return newHarnessWith(t, true)
+}
+
+func newHarnessWith(t *testing.T, allowSignup bool) *harness {
+	t.Helper()
 
 	db, err := store.Open(t.TempDir())
 	if err != nil {
@@ -36,7 +41,13 @@ func newHarness(t *testing.T) *harness {
 	cat := catalog.NewRepo(db)
 	sc := scanner.New(cat, scanner.NoopProber{}, 2, nil)
 	tok := auth.NewTokenizer([]byte("test-secret"), time.Hour)
-	srv := httptest.NewServer(httpapi.New(db, tok, sc))
+	srv := httptest.NewServer(httpapi.New(httpapi.Options{
+		DB:          db,
+		Tokens:      tok,
+		Scanner:     sc,
+		DataDir:     t.TempDir(),
+		AllowSignup: allowSignup,
+	}))
 	t.Cleanup(func() {
 		srv.Close()
 		db.Close()
