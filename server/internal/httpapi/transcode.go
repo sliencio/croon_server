@@ -4,7 +4,6 @@ import (
 	"errors"
 	"net/http"
 	"os"
-	"strings"
 
 	"croon/server/internal/catalog"
 )
@@ -31,13 +30,14 @@ func (s *Server) transcodeTrack(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal_error", "could not load track")
 		return
 	}
-	if strings.HasPrefix(track.FilePath, remotePrefix) {
+	input, ok := s.transcodableInput(track)
+	if !ok {
 		writeError(w, http.StatusNotImplemented, "transcode_unavailable",
-			"transcoding is only supported for local sources")
+			"transcoding is only supported for local sources and .strm targets")
 		return
 	}
 
-	path, err := s.hls.EnsureFile(r.Context(), trackID, track.FilePath)
+	path, err := s.hls.EnsureFile(r.Context(), trackID, input)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "transcode_failed", err.Error())
 		return

@@ -38,7 +38,7 @@ sudo ../deploy/install.sh bin/croon-server-linux-amd64
 
 ## 功能
 
-- **媒体源**：本地目录 + WebDAV（Alist/PikPak 类），多源，扫描幂等
+- **媒体源**：本地目录 + WebDAV（Alist/PikPak 类）+ `.strm` 指针文件，多源，扫描幂等
 - **书架 / 搜索 / 收藏 / 书单 / 最近收听**
 - **播放**：HTTP Range 直出；浏览器放不了的格式自动转码（整段 AAC 或 HLS）
 - **进度**：revision 乐观并发，多设备不互相覆盖，SSE 实时推送
@@ -79,6 +79,22 @@ sudo ../deploy/install.sh bin/croon-server-linux-amd64
 | POST | `/library/sources/{id}/scan` | 管理员 | 返回 `{works, tracks}` |
 
 WebDAV 口令用 AES-GCM 加密后入库，密钥在数据目录的 `secret.key`。
+
+### `.strm` 指针文件
+
+媒体目录里放 `01.strm`，内容写目标地址即可，扫描时会当成一个音轨：
+
+```
+https://cdn.example.com/audio/01.mp3
+```
+
+- 跳过空行和 `#` 开头的注释行，取第一行有效内容
+- `http(s)://` 走服务端代理（保住 Range，拖进度可用）
+- `file://` 或本地路径直接读；相对路径相对 `.strm` 所在目录解析
+- **每次播放都重新读文件**，所以链接过期了直接改 `.strm` 内容，不用重新扫描
+- 扫描时不探测时长（避免为了读时长去连外网），显示为 0
+
+转码也支持 `.strm`：指向本地文件或 http 地址都能直接交给 ffmpeg。
 
 ### 作品
 
