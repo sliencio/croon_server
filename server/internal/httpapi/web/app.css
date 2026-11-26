@@ -374,6 +374,17 @@ main {
 .track.editing { grid-template-columns: 22px 52px 1fr auto auto; }
 .track.read .track-title { color: var(--muted); }
 .track.read .track-idx { color: var(--accent); }
+.read-tag {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 0 6px;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--accent);
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  vertical-align: middle;
+}
 
 /* 编辑模式：卡片左上角出现勾选框 */
 .card.selectable { position: relative; }

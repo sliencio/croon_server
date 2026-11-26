@@ -256,11 +256,31 @@ function bindListRows(root) {
 async function resumeItem(item) {
   await openWork(item.work.id);
 
-  const pos = item.position;
-  if (!pos || !pos.track_id) return;
+  const pos = item.position || {};
+  const next = pickResume(pos.track_id, pos.offset_ms || 0);
+  startPlayback(next.index, next.offset);
+}
 
-  const idx = state.tracks.findIndex((t) => t.id === pos.track_id);
-  startPlayback(idx >= 0 ? idx : 0, pos.offset_ms || 0);
+// pickResume 决定「继续收听」从哪一章开始。
+// 上次听的那章没读完就原地续上；已经标记已读的话，跳到后面的第一个未读章节，
+// 后面都读完了就往前找，整本都读完则从头开始。
+function pickResume(savedTrackID, savedOffset) {
+  if (!state.tracks.length) return { index: 0, offset: 0 };
+
+  const idx = state.tracks.findIndex((t) => t.id === savedTrackID);
+  if (idx < 0) return { index: 0, offset: 0 };
+
+  if (!state.readMarks.has(state.tracks[idx].id)) {
+    return { index: idx, offset: savedOffset || 0 };
+  }
+
+  for (let i = idx + 1; i < state.tracks.length; i++) {
+    if (!state.readMarks.has(state.tracks[i].id)) return { index: i, offset: 0 };
+  }
+  for (let i = idx - 1; i >= 0; i--) {
+    if (!state.readMarks.has(state.tracks[i].id)) return { index: i, offset: 0 };
+  }
+  return { index: 0, offset: 0 };
 }
 
 /* ---------- 书架 / 收藏 / 最近 ---------- */
@@ -641,8 +661,8 @@ function renderDetail(detail, collections = []) {
     return `
       <div class="track${read ? ' read' : ''}${state.chapterEdit ? ' editing' : ''}" data-i="${i}">
         ${state.chapterEdit ? `<input type="checkbox" class="pick-ch" data-ch="${t.id}"${read ? ' checked' : ''}>` : ''}
-        <span class="track-idx">${read ? '✓' : t.ordinal}</span>
-        <span class="track-title">${esc(t.title)}</span>
+        <span class="track-idx">${t.ordinal}</span>
+        <span class="track-title">${esc(t.title)}${read ? '<span class="read-tag">已读</span>' : ''}</span>
         <span class="track-dur">${fmtDur(t.duration_ms)}</span>
         <button class="ghost" data-play="${i}">播放</button>
       </div>`;
@@ -695,9 +715,9 @@ function renderDetail(detail, collections = []) {
   const resumeBtn = $('#play-resume');
   if (resumeBtn) {
     resumeBtn.addEventListener('click', () => {
-      const pos = state.position;
-      const idx = state.tracks.findIndex((t) => t.id === pos.track_id);
-      startPlayback(idx >= 0 ? idx : 0, pos.offset_ms || 0);
+      const pos = state.position || {};
+      const next = pickResume(pos.track_id, pos.offset_ms || 0);
+      startPlayback(next.index, next.offset);
     });
   }
 
