@@ -67,7 +67,7 @@ func TestBookLayoutMergesPartFolders(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list tracks: %v", err)
 	}
-	want := []string{"001-400/001", "001-400/002", "401-800/001"}
+	want := []string{"001", "002", "001"}
 	if len(tracks) != len(want) {
 		t.Fatalf("tracks = %d, want %d", len(tracks), len(want))
 	}

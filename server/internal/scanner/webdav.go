@@ -109,7 +109,7 @@ func (s *Scanner) scanWebDAV(ctx context.Context, src catalog.Source) (Result, e
 		for i, e := range entries {
 			tracks = append(tracks, catalog.Track{
 				Ordinal:  i + 1,
-				Title:    remoteTrackTitle(dir, e.Path),
+				Title:    remoteTrackTitle(e.Path),
 				FilePath: remotePrefix + e.Path,
 				ByteSize: e.Size,
 			})
@@ -145,11 +145,8 @@ func (s *Scanner) scanWebDAV(ctx context.Context, src catalog.Source) (Result, e
 	return result, nil
 }
 
-// remoteTrackTitle 去掉作品目录前缀，只留章节自身的相对路径。
-func remoteTrackTitle(workKey, filePath string) string {
-	rel := filePath
-	if workKey != "." {
-		rel = strings.TrimPrefix(rel, workKey+"/")
-	}
-	return strings.TrimSuffix(rel, path.Ext(rel))
+// remoteTrackTitle 只取文件名（去扩展名），与本地源保持一致。
+func remoteTrackTitle(filePath string) string {
+	base := path.Base(filePath)
+	return strings.TrimSuffix(base, path.Ext(base))
 }

@@ -3,6 +3,7 @@ package httpapi
 import (
 	"errors"
 	"net/http"
+	"strings"
 
 	"croon/server/internal/auth"
 	"croon/server/internal/catalog"
@@ -43,8 +44,29 @@ func viewWork(w catalog.Work) workView {
 func viewTrack(t catalog.Track) trackView {
 	return trackView{
 		ID: t.ID, WorkID: t.WorkID, Ordinal: t.Ordinal,
-		Title: t.Title, DurationMS: t.DurationMS, ByteSize: t.ByteSize,
+		Title: displayTrackTitle(t.FilePath, t.Title),
+		DurationMS: t.DurationMS, ByteSize: t.ByteSize,
 	}
+}
+
+// displayTrackTitle 取文件名（去扩展名）作为章节标题。
+// 扫描时可能把分卷目录前缀一起存进了 title（如 "001-400/001"），
+// 界面上只需要文件名，所以这里从 file_path 重新算，不用重扫数据库。
+func displayTrackTitle(filePath, fallback string) string {
+	name := filePath
+	name = strings.TrimPrefix(name, "strm:")
+	name = strings.TrimPrefix(name, "dav:")
+
+	if idx := strings.LastIndexAny(name, `/\`); idx >= 0 {
+		name = name[idx+1:]
+	}
+	if idx := strings.LastIndex(name, "."); idx > 0 {
+		name = name[:idx]
+	}
+	if name == "" {
+		return fallback
+	}
+	return name
 }
 
 func (s *Server) listWorks(w http.ResponseWriter, r *http.Request) {

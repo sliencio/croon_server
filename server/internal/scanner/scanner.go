@@ -191,7 +191,7 @@ func (s *Scanner) ScanSource(ctx context.Context, sourceID int64) (Result, error
 
 			tracks = append(tracks, catalog.Track{
 				Ordinal:     i + 1,
-				Title:       trackTitle(root, relDir, e.Path),
+				Title:       trackTitle(e.Path),
 				FilePath:    trackKey(e.Path),
 				ByteSize:    size,
 				SourceMTime: e.ModTime,
@@ -461,14 +461,11 @@ func relTo(root, filePath string) string {
 	return filepath.ToSlash(rel)
 }
 
-// trackTitle 去掉作品目录前缀，只留章节自身的相对路径。
-// dir 模式下退化成文件名；book 模式下会带上级目录，例如 "001-400/001"。
-func trackTitle(root, workKey, filePath string) string {
-	rel := relTo(root, filePath)
-	if workKey != "." {
-		rel = strings.TrimPrefix(rel, filepath.ToSlash(workKey)+"/")
-	}
-	return strings.TrimSuffix(rel, filepath.Ext(rel))
+// trackTitle 只取文件名（去扩展名）。分卷目录前缀不放进标题，
+// 否则章节列表里会显示成 "001-400/001"。
+func trackTitle(filePath string) string {
+	base := filepath.Base(filePath)
+	return strings.TrimSuffix(base, filepath.Ext(base))
 }
 
 // trackKey 把文件路径映射成入库的 file_path 形式。
