@@ -14,9 +14,9 @@ type ProbeRef struct {
 
 // 探测状态取值。
 const (
-	ProbePending  = 0 // 还没探测过
-	ProbeDone     = 1 // 探测成功
-	ProbeSkipped  = 2 // 不需要探测（.strm 指针、WebDAV 远程、或探测失败）
+	ProbePending = 0 // 还没探测过
+	ProbeDone    = 1 // 探测成功
+	ProbeSkipped = 2 // 不需要探测（.strm 指针、WebDAV 远程、或探测失败）
 )
 
 // TracksMissingDuration 取一批待探测的音轨。

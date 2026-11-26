@@ -372,3 +372,41 @@ func (s *Server) deleteCollection(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
+
+// listCollectionWorks 返回某个系列下的作品，界面上「点开系列再展开」用的就是它。
+func (s *Server) listCollectionWorks(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+
+	limit := clamp(queryInt(r, "limit", 100), 1, 200)
+	offset := clamp(queryInt(r, "offset", 0), 0, 1<<20)
+
+	works, total, err := s.catalog.WorksInCollection(r.Context(), id, limit, offset)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "could not list collection works")
+		return
+	}
+
+	views := make([]workView, 0, len(works))
+	for _, item := range works {
+		views = append(views, viewWork(item))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"works": views, "total": total, "limit": limit, "offset": offset,
+	})
+}
+
+// autoGroupSeries 按书名前缀把作品归进系列。
+func (s *Server) autoGroupSeries(w http.ResponseWriter, r *http.Request) {
+	created, assigned, err := s.catalog.AutoGroupSeries(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "could not group series")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int{
+		"collections": created,
+		"works":       assigned,
+	})
+}

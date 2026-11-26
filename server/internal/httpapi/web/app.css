@@ -282,6 +282,12 @@ main {
 .row:last-child { border-bottom: 0; }
 .row .grow { flex: 1; min-width: 120px; }
 
+/* 每个媒体源一块：行本身不画分隔线，由外层统一画，进度条紧贴在该行下面 */
+.source-item { border-bottom: 1px solid var(--line); }
+.source-item:last-of-type { border-bottom: 0; }
+.source-item .row { border-bottom: 0; }
+.scan-line { padding-top: 0; padding-bottom: 14px; }
+
 .kv { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 14px; }
 .kv div { display: grid; gap: 2px; }
 .kv strong { font-size: 20px; font-variant-numeric: tabular-nums; }
