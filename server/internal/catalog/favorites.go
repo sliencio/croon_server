@@ -1,0 +1,141 @@
+package catalog
+
+import (
+	"context"
+	"database/sql"
+)
+
+// workColumnsAliased 与 workColumns 同序，用于 JOIN 场景。
+const workColumnsAliased = `w.id, w.source_id, w.rel_path, w.title, w.author, w.narrator,
+                            w.summary, w.cover_path, w.accent, w.track_count, w.total_ms`
+
+func scanAliasedWork(rows *sql.Rows, dest *Work, tail ...any) error {
+	var cover, accent sql.NullString
+	targets := []any{
+		&dest.ID, &dest.SourceID, &dest.RelPath, &dest.Title, &dest.Author, &dest.Narrator,
+		&dest.Summary, &cover, &accent, &dest.TrackCount, &dest.TotalMS,
+	}
+	targets = append(targets, tail...)
+	if err := rows.Scan(targets...); err != nil {
+		return err
+	}
+	if cover.Valid {
+		dest.CoverPath = &cover.String
+	}
+	if accent.Valid {
+		dest.Accent = &accent.String
+	}
+	return nil
+}
+
+type Favored struct {
+	Work  Work
+	FavAt string
+}
+
+func (r *Repo) AddFavorite(ctx context.Context, memberID, workID int64) error {
+	_, err := r.db.ExecContext(ctx,
+		`INSERT INTO favorites (member_id, work_id, created_at)
+		 VALUES (?, ?, ?)
+		 ON CONFLICT (member_id, work_id) DO NOTHING`,
+		memberID, workID, nowISO())
+	return err
+}
+
+func (r *Repo) RemoveFavorite(ctx context.Context, memberID, workID int64) error {
+	_, err := r.db.ExecContext(ctx,
+		`DELETE FROM favorites WHERE member_id = ? AND work_id = ?`,
+		memberID, workID)
+	return err
+}
+
+func (r *Repo) IsFavorite(ctx context.Context, memberID, workID int64) (bool, error) {
+	var n int
+	err := r.db.QueryRowContext(ctx,
+		`SELECT COUNT(1) FROM favorites WHERE member_id = ? AND work_id = ?`,
+		memberID, workID).Scan(&n)
+	return n > 0, err
+}
+
+func (r *Repo) ListFavorites(ctx context.Context, memberID int64, limit, offset int) ([]Favored, int, error) {
+	var total int
+	if err := r.db.QueryRowContext(ctx,
+		`SELECT COUNT(1) FROM favorites WHERE member_id = ?`, memberID).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+
+	rows, err := r.db.QueryContext(ctx,
+		`SELECT `+workColumnsAliased+`, f.created_at
+		 FROM favorites f
+		 JOIN works w ON w.id = f.work_id
+		 WHERE f.member_id = ?
+		 ORDER BY f.created_at DESC
+		 LIMIT ? OFFSET ?`,
+		memberID, limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+
+	out := []Favored{}
+	for rows.Next() {
+		var fav Favored
+		if err := scanAliasedWork(rows, &fav.Work, &fav.FavAt); err != nil {
+			return nil, 0, err
+		}
+		out = append(out, fav)
+	}
+	return out, total, rows.Err()
+}
+
+type Recent struct {
+	Work     Work
+	Position Position
+}
+
+func (r *Repo) ListRecent(ctx context.Context, memberID int64, limit, offset int) ([]Recent, int, error) {
+	var total int
+	if err := r.db.QueryRowContext(ctx,
+		`SELECT COUNT(1) FROM listening WHERE member_id = ?`, memberID).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+
+	rows, err := r.db.QueryContext(ctx,
+		`SELECT `+workColumnsAliased+`,
+		        l.track_id, l.offset_ms, l.revision, l.finished, l.touched_at
+		 FROM listening l
+		 JOIN works w ON w.id = l.work_id
+		 WHERE l.member_id = ?
+		 ORDER BY l.touched_at DESC
+		 LIMIT ? OFFSET ?`,
+		memberID, limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+
+	out := []Recent{}
+	for rows.Next() {
+		var item Recent
+		var track sql.NullInt64
+		var finished int
+
+		if err := scanAliasedWork(rows, &item.Work,
+			&track, &item.Position.OffsetMS, &item.Position.Revision,
+			&finished, &item.Position.TouchedAt); err != nil {
+			return nil, 0, err
+		}
+		if track.Valid {
+			v := track.Int64
+			item.Position.TrackID = &v
+		}
+		item.Position.Finished = finished != 0
+		out = append(out, item)
+	}
+	return out, total, rows.Err()
+}
+
+func (r *Repo) ClearRecent(ctx context.Context, memberID int64) error {
+	_, err := r.db.ExecContext(ctx, `DELETE FROM listening WHERE member_id = ?`, memberID)
+	return err
+}

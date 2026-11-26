@@ -231,20 +231,26 @@ func (r *Repo) ListWorks(ctx context.Context, query string, limit, offset int) (
 	where := ""
 	args := []any{}
 	if q := strings.TrimSpace(query); q != "" {
-		where = ` WHERE title LIKE ? OR author LIKE ? OR narrator LIKE ?`
+		// 标题 / 作者 / 演播者 / 标签名 任一命中即可。
+		where = ` WHERE (w.title LIKE ? OR w.author LIKE ? OR w.narrator LIKE ?
+		   OR EXISTS (
+		     SELECT 1 FROM work_labels wl
+		     JOIN labels l ON l.id = wl.label_id
+		     WHERE wl.work_id = w.id AND l.name LIKE ?
+		   ))`
 		like := "%" + q + "%"
-		args = append(args, like, like, like)
+		args = append(args, like, like, like, like)
 	}
 
 	var total int
 	if err := r.db.QueryRowContext(ctx,
-		`SELECT COUNT(1) FROM works`+where, args...).Scan(&total); err != nil {
+		`SELECT COUNT(1) FROM works w`+where, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 
 	args = append(args, limit, offset)
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT `+workColumns+` FROM works`+where+` ORDER BY id DESC LIMIT ? OFFSET ?`, args...)
+		`SELECT `+workColumnsAliased+` FROM works w`+where+` ORDER BY w.id DESC LIMIT ? OFFSET ?`, args...)
 	if err != nil {
 		return nil, 0, err
 	}

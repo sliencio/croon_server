@@ -35,7 +35,15 @@ func TestOpenIsIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first open: %v", err)
 	}
+	var afterFirst int
+	if err := first.QueryRow(`SELECT COUNT(1) FROM schema_migrations`).Scan(&afterFirst); err != nil {
+		t.Fatalf("count after first open: %v", err)
+	}
 	first.Close()
+
+	if afterFirst == 0 {
+		t.Fatal("no migrations were applied")
+	}
 
 	second, err := store.Open(dir)
 	if err != nil {
@@ -43,11 +51,11 @@ func TestOpenIsIdempotent(t *testing.T) {
 	}
 	defer second.Close()
 
-	var applied int
-	if err := second.QueryRow(`SELECT COUNT(1) FROM schema_migrations`).Scan(&applied); err != nil {
-		t.Fatalf("count migrations: %v", err)
+	var afterSecond int
+	if err := second.QueryRow(`SELECT COUNT(1) FROM schema_migrations`).Scan(&afterSecond); err != nil {
+		t.Fatalf("count after second open: %v", err)
 	}
-	if applied != 1 {
-		t.Fatalf("expected 1 applied migration, got %d", applied)
+	if afterSecond != afterFirst {
+		t.Fatalf("migrations re-applied on reopen: %d -> %d", afterFirst, afterSecond)
 	}
 }

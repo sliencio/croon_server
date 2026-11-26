@@ -13,6 +13,7 @@ type Config struct {
 	DataDir     string
 	JWTSecret   string
 	ScanWorkers int
+	AllowSignup bool
 }
 
 func FromEnv() Config {
@@ -21,6 +22,8 @@ func FromEnv() Config {
 		DataDir:     env("CROON_DATA_DIR", "./data"),
 		JWTSecret:   env("CROON_JWT_SECRET", ""),
 		ScanWorkers: 4,
+		AllowSignup: os.Getenv("CROON_ALLOW_SIGNUP") == "1" ||
+			os.Getenv("CROON_ALLOW_SIGNUP") == "true",
 	}
 	if v := os.Getenv("CROON_SCAN_WORKERS"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 && n <= 64 {

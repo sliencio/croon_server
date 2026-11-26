@@ -9,6 +9,7 @@ import (
 
 	"croon/server/internal/auth"
 	"croon/server/internal/catalog"
+	"croon/server/internal/events"
 )
 
 var audioMIME = map[string]string{
@@ -150,6 +151,12 @@ func (s *Server) putPosition(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal_error", "could not save position")
 		return
 	}
+
+	// 推给该成员的其他设备（同一账号多端同时在线时用得上）。
+	s.events.Publish(p.MemberID, events.Event{
+		Type: "position",
+		Data: map[string]any{"work_id": workID, "position": viewPosition(pos)},
+	})
 
 	writeJSON(w, http.StatusOK, viewPosition(pos))
 }

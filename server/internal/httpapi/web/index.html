@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>有声书</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+
+<section id="login-view" class="login">
+  <form id="login-form" autocomplete="on">
+    <h1>有声书</h1>
+    <p class="muted">自托管 · 自己的文件，自己的播放器</p>
+    <input id="handle" placeholder="账号" autocomplete="username" required>
+    <input id="secret" type="password" placeholder="密码" autocomplete="current-password" required>
+    <button type="submit">登录</button>
+    <p id="login-error" class="error" role="alert"></p>
+  </form>
+</section>
+
+<div id="shell" hidden>
+  <aside class="sidebar">
+    <div class="brand">有声书</div>
+    <nav id="nav">
+      <button data-view="shelf" class="active">书架</button>
+      <button data-view="favorites">收藏</button>
+      <button data-view="recent">最近</button>
+      <button data-view="admin" id="nav-admin" hidden>管理</button>
+    </nav>
+    <div class="me">
+      <span id="me-name" class="muted"></span>
+      <button id="logout" class="ghost">退出</button>
+    </div>
+  </aside>
+
+  <main>
+    <header class="topbar">
+      <input id="search" placeholder="搜索书名 / 作者 / 演播者 / 标签">
+      <span id="stats-line" class="muted"></span>
+    </header>
+
+    <section id="view-shelf" class="view"></section>
+    <section id="view-favorites" class="view" hidden></section>
+    <section id="view-recent" class="view" hidden></section>
+    <section id="view-detail" class="view" hidden></section>
+    <section id="view-admin" class="view" hidden></section>
+
+    <div id="toast" class="toast" hidden></div>
+  </main>
+</div>
+
+<div id="player" class="player" hidden>
+  <div class="player-meta">
+    <strong id="p-title">—</strong>
+    <span id="p-chapter" class="muted"></span>
+  </div>
+
+  <div class="player-controls">
+    <button id="p-prev" title="上一章">⏮</button>
+    <button id="p-toggle" title="播放/暂停">▶</button>
+    <button id="p-next" title="下一章">⏭</button>
+  </div>
+
+  <div class="player-seek">
+    <span id="p-cur">0:00</span>
+    <input id="p-seek" type="range" min="0" max="1000" value="0" step="1">
+    <span id="p-dur">0:00</span>
+  </div>
+
+  <select id="p-rate" title="倍速">
+    <option value="0.75">0.75×</option>
+    <option value="1" selected>1×</option>
+    <option value="1.25">1.25×</option>
+    <option value="1.5">1.5×</option>
+    <option value="2">2×</option>
+  </select>
+
+  <audio id="audio" preload="metadata"></audio>
+</div>
+
+<script src="/app.js"></script>
+</body>
+</html>
