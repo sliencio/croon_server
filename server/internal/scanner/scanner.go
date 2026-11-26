@@ -45,6 +45,21 @@ type Scanner struct {
 	vaultKey []byte
 	probeCh  chan struct{}
 	wg       sync.WaitGroup
+
+	statusMu sync.Mutex
+	status   map[int64]ScanStatus
+	probe    ScanStatus
+}
+
+// ScanStatus 是给界面看的扫描进度。
+type ScanStatus struct {
+	Active    bool   `json:"active"`
+	Phase     string `json:"phase"` // idle | index | probe | done
+	Processed int    `json:"processed"`
+	Total     int    `json:"total"`
+	Works     int    `json:"works"`
+	Tracks    int    `json:"tracks"`
+	Error     string `json:"error,omitempty"`
 }
 
 func New(repo *catalog.Repo, prober Prober, workers int, logger *slog.Logger) *Scanner {
@@ -63,6 +78,7 @@ func New(repo *catalog.Repo, prober Prober, workers int, logger *slog.Logger) *S
 		workers: workers,
 		logger:  logger,
 		probeCh: make(chan struct{}, 1),
+		status:  map[int64]ScanStatus{},
 	}
 }
 
@@ -126,12 +142,22 @@ func (s *Scanner) ScanSource(ctx context.Context, sourceID int64) (Result, error
 		return Result{}, err
 	}
 
+	// book 模式：源根下的一级目录各算一部作品，内部再分卷也不会被切开。
+	if src.Layout == "book" {
+		groups = regroupByTop(groups)
+	}
+
+	s.updateStatus(sourceID, func(st *ScanStatus) {
+		*st = ScanStatus{Active: true, Phase: "index", Total: len(groups)}
+	})
+
 	var result Result
 	for relDir, entries := range groups {
 		result.Works++
 
+		// 按相对源根的路径排序：001-400/001 → 401-800/001 才能接上。
 		sort.Slice(entries, func(i, j int) bool {
-			return naturalLess(filepath.Base(entries[i].Path), filepath.Base(entries[j].Path))
+			return naturalLess(relTo(root, entries[i].Path), relTo(root, entries[j].Path))
 		})
 
 		stamp := stampOf(entries)
@@ -165,7 +191,7 @@ func (s *Scanner) ScanSource(ctx context.Context, sourceID int64) (Result, error
 
 			tracks = append(tracks, catalog.Track{
 				Ordinal:     i + 1,
-				Title:       strings.TrimSuffix(filepath.Base(e.Path), filepath.Ext(e.Path)),
+				Title:       trackTitle(root, relDir, e.Path),
 				FilePath:    trackKey(e.Path),
 				ByteSize:    size,
 				SourceMTime: e.ModTime,
@@ -179,11 +205,34 @@ func (s *Scanner) ScanSource(ctx context.Context, sourceID int64) (Result, error
 			return result, err
 		}
 		result.Tracks += len(tracks)
+
+		s.updateStatus(sourceID, func(st *ScanStatus) {
+			st.Processed = result.Works
+			st.Works = result.Works
+			st.Tracks = result.Tracks
+		})
 	}
 
 	if err := s.repo.MarkScanned(ctx, src.ID); err != nil {
 		return result, err
 	}
+
+	// 切换分组方式或删目录后，库里可能残留上次的作品，一并清掉。
+	keep := make([]string, 0, len(groups))
+	for relDir := range groups {
+		keep = append(keep, relDir)
+	}
+	if err := s.repo.DeleteStaleWorks(ctx, src.ID, keep); err != nil {
+		s.logger.Warn("delete stale works failed", "source_id", src.ID, "err", err)
+	}
+
+	s.updateStatus(sourceID, func(st *ScanStatus) {
+		st.Active = false
+		st.Phase = "done"
+		st.Processed = st.Total
+		st.Works = result.Works
+		st.Tracks = result.Tracks
+	})
 
 	// 索引完成，把时长探测丢给后台，立即返回。
 	s.scheduleProbe()
@@ -226,12 +275,53 @@ func (s *Scanner) scheduleProbe() {
 	}
 }
 
+// Status 返回某个源当前的扫描进度。探测是全局任务，会被合并进来。
+func (s *Scanner) Status(sourceID int64) ScanStatus {
+	s.statusMu.Lock()
+	defer s.statusMu.Unlock()
+
+	st := s.status[sourceID]
+	if st.Phase == "" {
+		st = ScanStatus{Phase: "idle"}
+	}
+	if s.probe.Active {
+		st.Active = true
+		st.Phase = "probe"
+		st.Processed = s.probe.Processed
+		st.Total = s.probe.Total
+	}
+	return st
+}
+
+func (s *Scanner) updateStatus(sourceID int64, mutate func(*ScanStatus)) {
+	s.statusMu.Lock()
+	defer s.statusMu.Unlock()
+	st := s.status[sourceID]
+	mutate(&st)
+	s.status[sourceID] = st
+}
+
 // ProbeNow 同步跑一轮探测，仅供测试和手动触发使用。
 func (s *Scanner) ProbeNow(ctx context.Context) {
 	s.probePending(ctx)
 }
 
 func (s *Scanner) probePending(ctx context.Context) {
+	total, err := s.repo.CountPendingProbes(ctx)
+	if err != nil {
+		s.logger.Warn("count pending probes failed", "err", err)
+		return
+	}
+	if total == 0 {
+		return
+	}
+
+	done := 0
+	s.setProbe(ScanStatus{Active: true, Phase: "probe", Total: total})
+	defer func() {
+		s.setProbe(ScanStatus{Active: false, Phase: "done", Processed: done, Total: total})
+	}()
+
 	for {
 		if ctx.Err() != nil {
 			return
@@ -274,7 +364,16 @@ func (s *Scanner) probePending(ctx context.Context) {
 		}
 
 		s.logger.Info("probe batch finished", "tracks", len(refs), "works", len(works))
+
+		done += len(refs)
+		s.setProbe(ScanStatus{Active: true, Phase: "probe", Processed: done, Total: total})
 	}
+}
+
+func (s *Scanner) setProbe(st ScanStatus) {
+	s.statusMu.Lock()
+	s.probe = st
+	s.statusMu.Unlock()
 }
 
 func collectAudio(root string) ([]fileEntry, error) {
@@ -338,6 +437,38 @@ func stampOf(entries []fileEntry) string {
 
 func isStrmFile(path string) bool {
 	return strings.ToLower(filepath.Ext(path)) == strmExt
+}
+
+// regroupByTop 把「按目录分组」改成「按源根下的一级目录分组」。
+// 分卷目录（001-400、401-800…）因此会合并进同一部作品。
+func regroupByTop(groups map[string][]fileEntry) map[string][]fileEntry {
+	out := map[string][]fileEntry{}
+	for relDir, entries := range groups {
+		key := "."
+		if relDir != "." {
+			key = strings.SplitN(filepath.ToSlash(relDir), "/", 2)[0]
+		}
+		out[key] = append(out[key], entries...)
+	}
+	return out
+}
+
+func relTo(root, filePath string) string {
+	rel, err := filepath.Rel(root, filePath)
+	if err != nil {
+		return filePath
+	}
+	return filepath.ToSlash(rel)
+}
+
+// trackTitle 去掉作品目录前缀，只留章节自身的相对路径。
+// dir 模式下退化成文件名；book 模式下会带上级目录，例如 "001-400/001"。
+func trackTitle(root, workKey, filePath string) string {
+	rel := relTo(root, filePath)
+	if workKey != "." {
+		rel = strings.TrimPrefix(rel, filepath.ToSlash(workKey)+"/")
+	}
+	return strings.TrimSuffix(rel, filepath.Ext(rel))
 }
 
 // trackKey 把文件路径映射成入库的 file_path 形式。

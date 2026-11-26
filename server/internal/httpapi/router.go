@@ -84,6 +84,7 @@ func New(opts Options) http.Handler {
 	mux.HandleFunc("POST /library/sources", s.requireAuth(requireAdmin(s.createSource)))
 	mux.HandleFunc("DELETE /library/sources/{id}", s.requireAuth(requireAdmin(s.deleteSource)))
 	mux.HandleFunc("POST /library/sources/{id}/scan", s.requireAuth(requireAdmin(s.scanSource)))
+	mux.HandleFunc("GET /library/sources/{id}/scan", s.requireAuth(s.scanStatus))
 
 	// --- 作品 ---
 	mux.HandleFunc("GET /works", s.requireAuth(s.listWorks))

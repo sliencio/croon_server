@@ -16,11 +16,23 @@ var ErrNotFound = errors.New("not found")
 type Source struct {
 	ID        int64
 	Title     string
-	Kind      string
+	Kind      string // local | webdav（传输方式）
+	Media     string // "" 普通音频；strm 以 .strm 指针为主
 	RootPath  string
 	Config    string
+	Layout    string
 	Enabled   bool
 	ScannedAt *string
+}
+
+// SourceSpec 是创建媒体源需要的全部字段。
+// Kind 可以直接写 strm，落库时会拆成 kind=local + media=strm。
+type SourceSpec struct {
+	Title    string
+	Kind     string // local | strm | webdav
+	RootPath string
+	Config   string
+	Layout   string // dir | book
 }
 
 type Work struct {
@@ -63,14 +75,29 @@ func nowISO() string {
 
 // ---------- sources ----------
 
-func (r *Repo) CreateSource(ctx context.Context, title, kind, rootPath, configJSON string) (Source, error) {
+func (r *Repo) CreateSource(ctx context.Context, spec SourceSpec) (Source, error) {
+	configJSON := spec.Config
 	if configJSON == "" {
 		configJSON = "{}"
 	}
+	layout := spec.Layout
+	if layout != "dir" && layout != "book" {
+		layout = "book"
+	}
+
+	// sources.kind 有 CHECK 约束，只允许 local / webdav。
+	// STRM 源本质就是本地目录，用 media 列区分。
+	kind := spec.Kind
+	media := ""
+	if kind == "strm" {
+		kind = "local"
+		media = "strm"
+	}
+
 	res, err := r.db.ExecContext(ctx,
-		`INSERT INTO sources (title, kind, root_path, config, enabled, created_at)
-		 VALUES (?, ?, ?, ?, 1, ?)`,
-		title, kind, rootPath, configJSON, nowISO())
+		`INSERT INTO sources (title, kind, root_path, config, layout, media, enabled, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?, 1, ?)`,
+		spec.Title, kind, spec.RootPath, configJSON, layout, media, nowISO())
 	if err != nil {
 		return Source{}, fmt.Errorf("insert source: %w", err)
 	}
@@ -86,9 +113,9 @@ func (r *Repo) GetSource(ctx context.Context, id int64) (Source, error) {
 	var enabled int
 	var scanned sql.NullString
 	err := r.db.QueryRowContext(ctx,
-		`SELECT id, title, kind, root_path, config, enabled, scanned_at
+		`SELECT id, title, kind, media, root_path, config, layout, enabled, scanned_at
 		 FROM sources WHERE id = ?`, id,
-	).Scan(&s.ID, &s.Title, &s.Kind, &s.RootPath, &s.Config, &enabled, &scanned)
+	).Scan(&s.ID, &s.Title, &s.Kind, &s.Media, &s.RootPath, &s.Config, &s.Layout, &enabled, &scanned)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Source{}, ErrNotFound
 	}
@@ -104,7 +131,7 @@ func (r *Repo) GetSource(ctx context.Context, id int64) (Source, error) {
 
 func (r *Repo) ListSources(ctx context.Context) ([]Source, error) {
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT id, title, kind, root_path, config, enabled, scanned_at
+		`SELECT id, title, kind, media, root_path, config, layout, enabled, scanned_at
 		 FROM sources ORDER BY id`)
 	if err != nil {
 		return nil, err
@@ -116,7 +143,7 @@ func (r *Repo) ListSources(ctx context.Context) ([]Source, error) {
 		var s Source
 		var enabled int
 		var scanned sql.NullString
-		if err := rows.Scan(&s.ID, &s.Title, &s.Kind, &s.RootPath, &s.Config, &enabled, &scanned); err != nil {
+		if err := rows.Scan(&s.ID, &s.Title, &s.Kind, &s.Media, &s.RootPath, &s.Config, &s.Layout, &enabled, &scanned); err != nil {
 			return nil, err
 		}
 		s.Enabled = enabled != 0
@@ -126,6 +153,23 @@ func (r *Repo) ListSources(ctx context.Context) ([]Source, error) {
 		out = append(out, s)
 	}
 	return out, rows.Err()
+}
+
+// SetSourceLayout 切换作品切分方式。下次扫描会按新模式重新分组，
+// 并把旧模式下产生的作品当作过期数据清掉。
+func (r *Repo) SetSourceLayout(ctx context.Context, id int64, layout string) error {
+	if layout != "dir" && layout != "book" {
+		return fmt.Errorf("layout must be dir or book")
+	}
+	res, err := r.db.ExecContext(ctx,
+		`UPDATE sources SET layout = ? WHERE id = ?`, layout, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (r *Repo) DeleteSource(ctx context.Context, id int64) error {

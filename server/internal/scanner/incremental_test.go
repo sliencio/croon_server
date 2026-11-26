@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"croon/server/internal/catalog"
 	"croon/server/internal/scanner"
 )
 
@@ -37,7 +38,7 @@ func TestRescanSkipsUnchangedWork(t *testing.T) {
 	writeFile(t, filepath.Join(root, "book", "02.mp3"))
 
 	repo := newRepo(t)
-	src, err := repo.CreateSource(ctx, "库", "local", root, "{}")
+	src, err := repo.CreateSource(ctx, catalog.SourceSpec{Title: "库", Kind: "local", RootPath: root})
 	if err != nil {
 		t.Fatalf("create source: %v", err)
 	}
@@ -81,7 +82,7 @@ func TestRescanPreservesTrackIDs(t *testing.T) {
 	writeFile(t, filepath.Join(root, "book", "02.mp3"))
 
 	repo := newRepo(t)
-	src, err := repo.CreateSource(ctx, "库", "local", root, "{}")
+	src, err := repo.CreateSource(ctx, catalog.SourceSpec{Title: "库", Kind: "local", RootPath: root})
 	if err != nil {
 		t.Fatalf("create source: %v", err)
 	}
@@ -134,7 +135,7 @@ func TestIncrementalRemoveDropsTrack(t *testing.T) {
 	writeFile(t, filepath.Join(root, "book", "02.mp3"))
 
 	repo := newRepo(t)
-	src, err := repo.CreateSource(ctx, "库", "local", root, "{}")
+	src, err := repo.CreateSource(ctx, catalog.SourceSpec{Title: "库", Kind: "local", RootPath: root})
 	if err != nil {
 		t.Fatalf("create source: %v", err)
 	}
@@ -172,7 +173,7 @@ func TestChangedFileIsReprobed(t *testing.T) {
 	writeFile(t, file)
 
 	repo := newRepo(t)
-	src, err := repo.CreateSource(ctx, "库", "local", root, "{}")
+	src, err := repo.CreateSource(ctx, catalog.SourceSpec{Title: "库", Kind: "local", RootPath: root})
 	if err != nil {
 		t.Fatalf("create source: %v", err)
 	}

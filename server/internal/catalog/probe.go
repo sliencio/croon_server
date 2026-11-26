@@ -40,6 +40,14 @@ func (r *Repo) TracksMissingDuration(ctx context.Context, limit int) ([]ProbeRef
 	return out, rows.Err()
 }
 
+// CountPendingProbes 返回还有多少音轨等着探测时长。
+func (r *Repo) CountPendingProbes(ctx context.Context) (int, error) {
+	var n int
+	err := r.db.QueryRowContext(ctx,
+		`SELECT COUNT(1) FROM tracks WHERE probe_state = 0`).Scan(&n)
+	return n, err
+}
+
 func (r *Repo) SetProbeResult(ctx context.Context, trackID, durationMS int64, state int) error {
 	_, err := r.db.ExecContext(ctx,
 		`UPDATE tracks SET duration_ms = ?, probe_state = ? WHERE id = ?`,

@@ -71,13 +71,16 @@ func (s *Scanner) scanWebDAV(ctx context.Context, src catalog.Source) (Result, e
 		dir := path.Dir(f.Path)
 		groups[dir] = append(groups[dir], f)
 	}
+	if src.Layout == "book" {
+		groups = regroupByTop(groups)
+	}
 
 	var result Result
 	for dir, entries := range groups {
 		result.Works++
 
 		sort.Slice(entries, func(i, j int) bool {
-			return naturalLess(path.Base(entries[i].Path), path.Base(entries[j].Path))
+			return naturalLess(entries[i].Path, entries[j].Path)
 		})
 
 		stamp := stampOf(entries)
@@ -106,7 +109,7 @@ func (s *Scanner) scanWebDAV(ctx context.Context, src catalog.Source) (Result, e
 		for i, e := range entries {
 			tracks = append(tracks, catalog.Track{
 				Ordinal:  i + 1,
-				Title:    strings.TrimSuffix(path.Base(e.Path), path.Ext(e.Path)),
+				Title:    remoteTrackTitle(dir, e.Path),
 				FilePath: remotePrefix + e.Path,
 				ByteSize: e.Size,
 			})
@@ -125,6 +128,14 @@ func (s *Scanner) scanWebDAV(ctx context.Context, src catalog.Source) (Result, e
 		return result, err
 	}
 
+	keep := make([]string, 0, len(groups))
+	for dir := range groups {
+		keep = append(keep, dir)
+	}
+	if err := s.repo.DeleteStaleWorks(ctx, src.ID, keep); err != nil {
+		s.logger.Warn("delete stale works failed", "source_id", src.ID, "err", err)
+	}
+
 	s.logger.Info("webdav scan finished",
 		"source_id", src.ID,
 		"works", result.Works,
@@ -132,4 +143,13 @@ func (s *Scanner) scanWebDAV(ctx context.Context, src catalog.Source) (Result, e
 		"skipped", result.Skipped,
 	)
 	return result, nil
+}
+
+// remoteTrackTitle 去掉作品目录前缀，只留章节自身的相对路径。
+func remoteTrackTitle(workKey, filePath string) string {
+	rel := filePath
+	if workKey != "." {
+		rel = strings.TrimPrefix(rel, workKey+"/")
+	}
+	return strings.TrimSuffix(rel, path.Ext(rel))
 }
