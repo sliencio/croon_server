@@ -10,6 +10,7 @@ import (
 // 有意不引入配置文件：单二进制部署时 env 已经够用，也少一层解析。
 type Config struct {
 	Addr        string
+	Socket      string // 非空时额外监听一个 unix socket（fnOS 网关用）
 	DataDir     string
 	JWTSecret   string
 	ScanWorkers int
@@ -19,6 +20,7 @@ type Config struct {
 func FromEnv() Config {
 	c := Config{
 		Addr:        env("CROON_ADDR", "0.0.0.0:8080"),
+		Socket:      strings.TrimSpace(os.Getenv("CROON_SOCKET")),
 		DataDir:     env("CROON_DATA_DIR", "./data"),
 		JWTSecret:   env("CROON_JWT_SECRET", ""),
 		ScanWorkers: 4,

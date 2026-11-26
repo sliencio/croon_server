@@ -1,0 +1,14 @@
+{
+    ".url": {
+        "croon-server.main": {
+            "title": "${entry.title}",
+            "icon": "images/icon-{0}.png",
+            "type": "url",
+            "protocol": "",
+            "gatewaySocket": "croon-server.sock",
+            "gatewayPrefix": "/app/croon-server",
+            "url": "/app/croon-server/",
+            "allUsers": true
+        }
+    }
+}
