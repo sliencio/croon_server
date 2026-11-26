@@ -7,13 +7,14 @@ import (
 
 // workColumnsAliased 与 workColumns 同序，用于 JOIN 场景。
 const workColumnsAliased = `w.id, w.source_id, w.rel_path, w.title, w.author, w.narrator,
-                            w.summary, w.cover_path, w.accent, w.track_count, w.total_ms`
+                            w.summary, w.cover_path, w.accent, w.collection_id, w.track_count, w.total_ms`
 
 func scanAliasedWork(rows *sql.Rows, dest *Work, tail ...any) error {
 	var cover, accent sql.NullString
+	var collection sql.NullInt64
 	targets := []any{
 		&dest.ID, &dest.SourceID, &dest.RelPath, &dest.Title, &dest.Author, &dest.Narrator,
-		&dest.Summary, &cover, &accent, &dest.TrackCount, &dest.TotalMS,
+		&dest.Summary, &cover, &accent, &collection, &dest.TrackCount, &dest.TotalMS,
 	}
 	targets = append(targets, tail...)
 	if err := rows.Scan(targets...); err != nil {
@@ -24,6 +25,10 @@ func scanAliasedWork(rows *sql.Rows, dest *Work, tail ...any) error {
 	}
 	if accent.Valid {
 		dest.Accent = &accent.String
+	}
+	if collection.Valid {
+		v := collection.Int64
+		dest.CollectionID = &v
 	}
 	return nil
 }

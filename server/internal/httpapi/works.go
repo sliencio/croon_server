@@ -8,16 +8,17 @@ import (
 )
 
 type workView struct {
-	ID         int64   `json:"id"`
-	SourceID   int64   `json:"source_id"`
-	Title      string  `json:"title"`
-	Author     string  `json:"author"`
-	Narrator   string  `json:"narrator"`
-	Summary    string  `json:"summary"`
-	CoverPath  *string `json:"cover_path"`
-	Accent     *string `json:"accent"`
-	TrackCount int     `json:"track_count"`
-	TotalMS    int64   `json:"total_ms"`
+	ID           int64   `json:"id"`
+	SourceID     int64   `json:"source_id"`
+	Title        string  `json:"title"`
+	Author       string  `json:"author"`
+	Narrator     string  `json:"narrator"`
+	Summary      string  `json:"summary"`
+	CoverPath    *string `json:"cover_path"`
+	Accent       *string `json:"accent"`
+	CollectionID *int64  `json:"collection_id"`
+	TrackCount   int     `json:"track_count"`
+	TotalMS      int64   `json:"total_ms"`
 }
 
 type trackView struct {
@@ -33,7 +34,7 @@ func viewWork(w catalog.Work) workView {
 	return workView{
 		ID: w.ID, SourceID: w.SourceID, Title: w.Title,
 		Author: w.Author, Narrator: w.Narrator, Summary: w.Summary,
-		CoverPath: w.CoverPath, Accent: w.Accent,
+		CoverPath: w.CoverPath, Accent: w.Accent, CollectionID: w.CollectionID,
 		TrackCount: w.TrackCount, TotalMS: w.TotalMS,
 	}
 }
