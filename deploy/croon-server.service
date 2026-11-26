@@ -1,0 +1,31 @@
+[Unit]
+Description=Croon audiobook server
+Documentation=https://github.com/sliencio/croon_server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=croon
+Group=croon
+WorkingDirectory=/var/lib/croon
+
+# 这些都可以被 /etc/croon/croon.env 覆盖
+Environment=CROON_ADDR=0.0.0.0:8080
+Environment=CROON_DATA_DIR=/var/lib/croon
+Environment=CROON_ALLOW_SIGNUP=0
+EnvironmentFile=-/etc/croon/croon.env
+
+ExecStart=/usr/local/bin/croon-server
+Restart=on-failure
+RestartSec=3
+
+# 加固：只允许写数据目录和媒体目录
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/croon
+
+[Install]
+WantedBy=multi-user.target

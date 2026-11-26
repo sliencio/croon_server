@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"croon/server/internal/catalog"
+	"croon/server/internal/dav"
 )
 
 type sourceView struct {
@@ -45,6 +46,9 @@ func (s *Server) createSource(w http.ResponseWriter, r *http.Request) {
 		Title    string `json:"title"`
 		Kind     string `json:"kind"`
 		RootPath string `json:"root_path"`
+		URL      string `json:"url"`
+		Username string `json:"username"`
+		Password string `json:"password"`
 	}
 	if !decodeJSON(w, r, &body) {
 		return
@@ -52,36 +56,65 @@ func (s *Server) createSource(w http.ResponseWriter, r *http.Request) {
 
 	body.Title = strings.TrimSpace(body.Title)
 	body.RootPath = strings.TrimSpace(body.RootPath)
+	body.URL = strings.TrimSpace(body.URL)
 	if body.Kind == "" {
 		body.Kind = "local"
 	}
-	if body.Title == "" || body.RootPath == "" {
-		writeError(w, http.StatusBadRequest, "bad_request", "title and root_path are required")
-		return
-	}
-	if body.Kind != "local" {
-		// WebDAV 计划在 M4；现在明确拒绝，别让客户端以为能用。
-		writeError(w, http.StatusNotImplemented, "kind_not_supported", "only local sources are supported for now")
+	if body.Title == "" {
+		writeError(w, http.StatusBadRequest, "bad_request", "title is required")
 		return
 	}
 
-	abs, err := filepath.Abs(body.RootPath)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_root", "could not resolve root_path")
-		return
-	}
-	info, err := os.Stat(abs)
-	if err != nil || !info.IsDir() {
-		writeError(w, http.StatusBadRequest, "invalid_root", "root_path must be an existing directory")
-		return
-	}
+	switch body.Kind {
+	case "local":
+		if body.RootPath == "" {
+			writeError(w, http.StatusBadRequest, "bad_request", "root_path is required")
+			return
+		}
+		abs, err := filepath.Abs(body.RootPath)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_root", "could not resolve root_path")
+			return
+		}
+		info, err := os.Stat(abs)
+		if err != nil || !info.IsDir() {
+			writeError(w, http.StatusBadRequest, "invalid_root", "root_path must be an existing directory")
+			return
+		}
 
-	src, err := s.catalog.CreateSource(r.Context(), body.Title, body.Kind, abs)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", "could not create source")
-		return
+		src, err := s.catalog.CreateSource(r.Context(), body.Title, "local", abs, "{}")
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "internal_error", "could not create source")
+			return
+		}
+		writeJSON(w, http.StatusCreated, viewSource(src))
+
+	case "webdav":
+		if body.URL == "" {
+			writeError(w, http.StatusBadRequest, "bad_request", "url is required for webdav sources")
+			return
+		}
+		if len(s.vaultKey) == 0 {
+			writeError(w, http.StatusInternalServerError, "vault_unavailable", "server cannot encrypt credentials")
+			return
+		}
+
+		configJSON, err := dav.StoreConfig(body.URL, body.Username, body.Password, s.vaultKey)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "internal_error", "could not store credentials")
+			return
+		}
+
+		src, err := s.catalog.CreateSource(r.Context(), body.Title, "webdav", body.URL, configJSON)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "internal_error", "could not create source")
+			return
+		}
+		writeJSON(w, http.StatusCreated, viewSource(src))
+
+	default:
+		writeError(w, http.StatusBadRequest, "kind_not_supported", "kind must be local or webdav")
 	}
-	writeJSON(w, http.StatusCreated, viewSource(src))
 }
 
 func (s *Server) deleteSource(w http.ResponseWriter, r *http.Request) {
@@ -121,5 +154,11 @@ func (s *Server) scanSource(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]int{
 		"works":  result.Works,
 		"tracks": result.Tracks,
+	})
+
+	s.emit(r.Context(), "library.scanned", map[string]any{
+		"source_id": id,
+		"works":     result.Works,
+		"tracks":    result.Tracks,
 	})
 }

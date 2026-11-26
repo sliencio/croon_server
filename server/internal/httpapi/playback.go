@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -9,8 +10,12 @@ import (
 
 	"croon/server/internal/auth"
 	"croon/server/internal/catalog"
+	"croon/server/internal/dav"
 	"croon/server/internal/events"
 )
+
+// remotePrefix 与 scanner 里的约定一致：dav: 开头的 file_path 表示远程文件。
+const remotePrefix = "dav:"
 
 var audioMIME = map[string]string{
 	".mp3":  "audio/mpeg",
@@ -35,13 +40,18 @@ func (s *Server) streamTrack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	track, err := s.catalog.GetTrack(r.Context(), id)
+	track, source, err := s.catalog.GetTrackWithSource(r.Context(), id)
 	if errors.Is(err, catalog.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "not_found", "track does not exist")
 		return
 	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "could not load track")
+		return
+	}
+
+	if strings.HasPrefix(track.FilePath, remotePrefix) {
+		s.streamRemote(w, r, track, source)
 		return
 	}
 
@@ -65,6 +75,59 @@ func (s *Server) streamTrack(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Accept-Ranges", "bytes")
 
 	http.ServeContent(w, r, filepath.Base(track.FilePath), info.ModTime(), f)
+}
+
+// streamRemote 把客户端的 Range 原样转发给远端，再把响应流式回吐。
+// 这样既支持拖动进度，也不会把整个文件缓存在服务端。
+func (s *Server) streamRemote(w http.ResponseWriter, r *http.Request, track catalog.Track, source catalog.Source) {
+	if len(s.vaultKey) == 0 {
+		writeError(w, http.StatusInternalServerError, "vault_unavailable", "server cannot decrypt remote credentials")
+		return
+	}
+
+	cfg, password, err := dav.LoadConfig(source.Config, s.vaultKey)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "remote_config", "invalid remote source configuration")
+		return
+	}
+	client, err := dav.New(cfg, password)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "remote_config", "could not build webdav client")
+		return
+	}
+
+	rel := strings.TrimPrefix(track.FilePath, remotePrefix)
+	resp, err := client.Get(r.Context(), rel, r.Header.Get("Range"))
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "remote_error", "could not reach the remote source")
+		return
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode >= 400 {
+		// 远端把状态码原样转出去，客户端才知道是 404 还是 401。
+		w.WriteHeader(resp.StatusCode)
+		return
+	}
+
+	for _, header := range []string{
+		"Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "Last-Modified", "ETag",
+	} {
+		if v := resp.Header.Get(header); v != "" {
+			w.Header().Set(header, v)
+		}
+	}
+	if w.Header().Get("Content-Type") == "" {
+		if mime, ok := audioMIME[strings.ToLower(filepath.Ext(rel))]; ok {
+			w.Header().Set("Content-Type", mime)
+		}
+	}
+	if w.Header().Get("Accept-Ranges") == "" {
+		w.Header().Set("Accept-Ranges", "bytes")
+	}
+
+	w.WriteHeader(resp.StatusCode)
+	_, _ = io.Copy(w, resp.Body)
 }
 
 type positionView struct {

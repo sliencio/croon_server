@@ -45,6 +45,7 @@ func newHarnessWith(t *testing.T, allowSignup bool) *harness {
 		DB:          db,
 		Tokens:      tok,
 		Scanner:     sc,
+		VaultKey:    bytes.Repeat([]byte{7}, 32),
 		DataDir:     t.TempDir(),
 		AllowSignup: allowSignup,
 	}))

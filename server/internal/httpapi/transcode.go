@@ -1,0 +1,64 @@
+package httpapi
+
+import (
+	"errors"
+	"net/http"
+	"os"
+	"strings"
+
+	"croon/server/internal/catalog"
+)
+
+// transcodeTrack 把音轨整段转成 AAC 后用 Range 提供。
+// 这是给浏览器原生播不了的格式准备的兜底路径。
+func (s *Server) transcodeTrack(w http.ResponseWriter, r *http.Request) {
+	if s.hls == nil {
+		writeError(w, http.StatusNotImplemented, "transcode_unavailable", "transcoding is not enabled on this server")
+		return
+	}
+
+	trackID, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+
+	track, _, err := s.catalog.GetTrackWithSource(r.Context(), trackID)
+	if errors.Is(err, catalog.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "not_found", "track does not exist")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "could not load track")
+		return
+	}
+	if strings.HasPrefix(track.FilePath, remotePrefix) {
+		writeError(w, http.StatusNotImplemented, "transcode_unavailable",
+			"transcoding is only supported for local sources")
+		return
+	}
+
+	path, err := s.hls.EnsureFile(r.Context(), trackID, track.FilePath)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "transcode_failed", err.Error())
+		return
+	}
+
+	f, err := os.Open(path)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "could not open transcoded file")
+		return
+	}
+	defer f.Close()
+
+	info, err := f.Stat()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "could not stat transcoded file")
+		return
+	}
+
+	w.Header().Set("Content-Type", "audio/mp4")
+	w.Header().Set("Accept-Ranges", "bytes")
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+
+	http.ServeContent(w, r, track.Title+".m4a", info.ModTime(), f)
+}

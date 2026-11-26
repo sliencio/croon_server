@@ -1,20 +1,26 @@
 package httpapi
 
 import (
+	"context"
 	"net/http"
 
 	"croon/server/internal/account"
 	"croon/server/internal/auth"
 	"croon/server/internal/catalog"
 	"croon/server/internal/events"
+	"croon/server/internal/hls"
 	"croon/server/internal/scanner"
 	"croon/server/internal/store"
+	"croon/server/internal/webhook"
 )
 
 type Options struct {
 	DB          *store.DB
 	Tokens      *auth.Tokenizer
 	Scanner     *scanner.Scanner
+	Hooks       *webhook.Dispatcher
+	HLS         *hls.Manager
+	VaultKey    []byte
 	DataDir     string
 	AllowSignup bool
 }
@@ -26,8 +32,19 @@ type Server struct {
 	scanner     *scanner.Scanner
 	tok         *auth.Tokenizer
 	events      *events.Hub
+	hooks       *webhook.Dispatcher
+	hls         *hls.Manager
+	vaultKey    []byte
 	dataDir     string
 	allowSignup bool
+}
+
+// emit 是 webhook 的安全包装：测试里没挂派发器时什么都不做。
+func (s *Server) emit(ctx context.Context, event string, payload any) {
+	if s.hooks == nil {
+		return
+	}
+	s.hooks.Emit(ctx, event, payload)
 }
 
 func New(opts Options) http.Handler {
@@ -38,6 +55,9 @@ func New(opts Options) http.Handler {
 		scanner:     opts.Scanner,
 		tok:         opts.Tokens,
 		events:      events.NewHub(),
+		hooks:       opts.Hooks,
+		hls:         opts.HLS,
+		vaultKey:    opts.VaultKey,
 		dataDir:     opts.DataDir,
 		allowSignup: opts.AllowSignup,
 	}
@@ -114,10 +134,40 @@ func New(opts Options) http.Handler {
 	// --- 统计 ---
 	mux.HandleFunc("GET /stats", s.requireAuth(s.stats))
 
+	// --- 书单 ---
+	mux.HandleFunc("GET /playlists", s.requireAuth(s.listPlaylists))
+	mux.HandleFunc("POST /playlists", s.requireAuth(s.createPlaylist))
+	mux.HandleFunc("GET /playlists/{id}", s.requireAuth(s.getPlaylist))
+	mux.HandleFunc("PATCH /playlists/{id}", s.requireAuth(s.patchPlaylist))
+	mux.HandleFunc("DELETE /playlists/{id}", s.requireAuth(s.deletePlaylist))
+	mux.HandleFunc("PUT /playlists/{id}/items/{work}", s.requireAuth(s.addPlaylistItem))
+	mux.HandleFunc("DELETE /playlists/{id}/items/{work}", s.requireAuth(s.removePlaylistItem))
+
+	// --- Webhook ---
+	mux.HandleFunc("GET /webhooks", s.requireAuth(requireAdmin(s.listWebhooks)))
+	mux.HandleFunc("POST /webhooks", s.requireAuth(requireAdmin(s.createWebhook)))
+	mux.HandleFunc("DELETE /webhooks/{id}", s.requireAuth(requireAdmin(s.deleteWebhook)))
+	mux.HandleFunc("POST /webhooks/{id}/test", s.requireAuth(requireAdmin(s.testWebhook)))
+
+	// --- 运维 ---
+	mux.HandleFunc("GET /admin/backup", s.requireAuth(requireAdmin(s.backupAll)))
+
+	// --- 插件与刮削 ---
+	mux.HandleFunc("GET /plugins", s.requireAuth(requireAdmin(s.listPlugins)))
+	mux.HandleFunc("POST /plugins", s.requireAuth(requireAdmin(s.createPlugin)))
+	mux.HandleFunc("DELETE /plugins/{id}", s.requireAuth(requireAdmin(s.deletePlugin)))
+	mux.HandleFunc("POST /works/{id}/scrape", s.requireAuth(requireAdmin(s.scrapeWork)))
+	mux.HandleFunc("POST /works/{id}/scrape/apply", s.requireAuth(requireAdmin(s.applyScrape)))
+
 	// --- 长连接：音频与事件流 ---
 	// 都额外接受 ?token=，因为播放器和 EventSource 都不方便加请求头。
 	mux.HandleFunc("GET /tracks/{id}/audio", s.requireAudioAuth(s.streamTrack))
 	mux.HandleFunc("GET /events", s.requireAudioAuth(s.streamEvents))
+
+	// 服务端转码：浏览器放不了的格式走这条。
+	mux.HandleFunc("GET /tracks/{id}/hls/playlist.m3u8", s.requireAudioAuth(s.hlsPlaylist))
+	mux.HandleFunc("GET /tracks/{id}/hls/{segment}", s.requireAudioAuth(s.hlsSegment))
+	mux.HandleFunc("GET /tracks/{id}/transcode", s.requireAudioAuth(s.transcodeTrack))
 
 	// --- 内嵌 Web 界面 ---
 	// 放在最后：更具体的路由优先匹配，这里兜底静态资源。

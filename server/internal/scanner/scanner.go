@@ -27,10 +27,11 @@ type Prober interface {
 }
 
 type Scanner struct {
-	repo    *catalog.Repo
-	prober  Prober
-	workers int
-	logger  *slog.Logger
+	repo     *catalog.Repo
+	prober   Prober
+	workers  int
+	logger   *slog.Logger
+	vaultKey []byte
 }
 
 func New(repo *catalog.Repo, prober Prober, workers int, logger *slog.Logger) *Scanner {
@@ -46,6 +47,12 @@ func New(repo *catalog.Repo, prober Prober, workers int, logger *slog.Logger) *S
 	return &Scanner{repo: repo, prober: prober, workers: workers, logger: logger}
 }
 
+// WithVaultKey 注入用于解密远程凭据的密钥。只有 webdav 源需要它。
+func (s *Scanner) WithVaultKey(key []byte) *Scanner {
+	s.vaultKey = key
+	return s
+}
+
 type Result struct {
 	Works  int
 	Tracks int
@@ -57,6 +64,10 @@ func (s *Scanner) ScanSource(ctx context.Context, sourceID int64) (Result, error
 	src, err := s.repo.GetSource(ctx, sourceID)
 	if err != nil {
 		return Result{}, err
+	}
+
+	if src.Kind == "webdav" {
+		return s.scanWebDAV(ctx, src)
 	}
 
 	root, err := filepath.Abs(src.RootPath)

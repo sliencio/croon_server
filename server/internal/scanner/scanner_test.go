@@ -47,7 +47,7 @@ func TestScanGroupsDirectoriesIntoWorks(t *testing.T) {
 	writeFile(t, filepath.Join(root, "notes.txt"))
 
 	repo := newRepo(t)
-	src, err := repo.CreateSource(ctx, "我的库", "local", root)
+	src, err := repo.CreateSource(ctx, "我的库", "local", root, "{}")
 	if err != nil {
 		t.Fatalf("create source: %v", err)
 	}
@@ -110,7 +110,7 @@ func TestScanIsIdempotent(t *testing.T) {
 	writeFile(t, filepath.Join(root, "solo", "02.mp3"))
 
 	repo := newRepo(t)
-	src, err := repo.CreateSource(ctx, "库", "local", root)
+	src, err := repo.CreateSource(ctx, "库", "local", root, "{}")
 	if err != nil {
 		t.Fatalf("create source: %v", err)
 	}
@@ -145,7 +145,7 @@ func TestScanRootFilesBecomeSourceTitledWork(t *testing.T) {
 	writeFile(t, filepath.Join(root, "02.mp3"))
 
 	repo := newRepo(t)
-	src, err := repo.CreateSource(ctx, "单本有声书", "local", root)
+	src, err := repo.CreateSource(ctx, "单本有声书", "local", root, "{}")
 	if err != nil {
 		t.Fatalf("create source: %v", err)
 	}
@@ -170,7 +170,7 @@ func TestScanRootFilesBecomeSourceTitledWork(t *testing.T) {
 func TestScanMissingRootFails(t *testing.T) {
 	ctx := context.Background()
 	repo := newRepo(t)
-	src, err := repo.CreateSource(ctx, "不存在", "local", filepath.Join(t.TempDir(), "nope"))
+	src, err := repo.CreateSource(ctx, "不存在", "local", filepath.Join(t.TempDir(), "nope"), "{}")
 	if err != nil {
 		t.Fatalf("create source: %v", err)
 	}

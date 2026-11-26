@@ -18,6 +18,7 @@ type Source struct {
 	Title     string
 	Kind      string
 	RootPath  string
+	Config    string
 	Enabled   bool
 	ScannedAt *string
 }
@@ -60,11 +61,14 @@ func nowISO() string {
 
 // ---------- sources ----------
 
-func (r *Repo) CreateSource(ctx context.Context, title, kind, rootPath string) (Source, error) {
+func (r *Repo) CreateSource(ctx context.Context, title, kind, rootPath, configJSON string) (Source, error) {
+	if configJSON == "" {
+		configJSON = "{}"
+	}
 	res, err := r.db.ExecContext(ctx,
-		`INSERT INTO sources (title, kind, root_path, enabled, created_at)
-		 VALUES (?, ?, ?, 1, ?)`,
-		title, kind, rootPath, nowISO())
+		`INSERT INTO sources (title, kind, root_path, config, enabled, created_at)
+		 VALUES (?, ?, ?, ?, 1, ?)`,
+		title, kind, rootPath, configJSON, nowISO())
 	if err != nil {
 		return Source{}, fmt.Errorf("insert source: %w", err)
 	}
@@ -80,9 +84,9 @@ func (r *Repo) GetSource(ctx context.Context, id int64) (Source, error) {
 	var enabled int
 	var scanned sql.NullString
 	err := r.db.QueryRowContext(ctx,
-		`SELECT id, title, kind, root_path, enabled, scanned_at
+		`SELECT id, title, kind, root_path, config, enabled, scanned_at
 		 FROM sources WHERE id = ?`, id,
-	).Scan(&s.ID, &s.Title, &s.Kind, &s.RootPath, &enabled, &scanned)
+	).Scan(&s.ID, &s.Title, &s.Kind, &s.RootPath, &s.Config, &enabled, &scanned)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Source{}, ErrNotFound
 	}
@@ -98,7 +102,7 @@ func (r *Repo) GetSource(ctx context.Context, id int64) (Source, error) {
 
 func (r *Repo) ListSources(ctx context.Context) ([]Source, error) {
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT id, title, kind, root_path, enabled, scanned_at
+		`SELECT id, title, kind, root_path, config, enabled, scanned_at
 		 FROM sources ORDER BY id`)
 	if err != nil {
 		return nil, err
@@ -110,7 +114,7 @@ func (r *Repo) ListSources(ctx context.Context) ([]Source, error) {
 		var s Source
 		var enabled int
 		var scanned sql.NullString
-		if err := rows.Scan(&s.ID, &s.Title, &s.Kind, &s.RootPath, &enabled, &scanned); err != nil {
+		if err := rows.Scan(&s.ID, &s.Title, &s.Kind, &s.RootPath, &s.Config, &enabled, &scanned); err != nil {
 			return nil, err
 		}
 		s.Enabled = enabled != 0
@@ -300,4 +304,33 @@ func (r *Repo) GetTrack(ctx context.Context, id int64) (Track, error) {
 		return Track{}, ErrNotFound
 	}
 	return t, err
+}
+
+// GetTrackWithSource 连音轨所属的媒体源一起取出来，远程流需要源的地址和凭据。
+func (r *Repo) GetTrackWithSource(ctx context.Context, id int64) (Track, Source, error) {
+	var t Track
+	var s Source
+	var enabled int
+	var scanned sql.NullString
+
+	err := r.db.QueryRowContext(ctx,
+		`SELECT t.id, t.work_id, t.ordinal, t.title, t.file_path, t.byte_size, t.duration_ms,
+		        s.id, s.title, s.kind, s.root_path, s.config, s.enabled, s.scanned_at
+		 FROM tracks t
+		 JOIN works w   ON w.id = t.work_id
+		 JOIN sources s ON s.id = w.source_id
+		 WHERE t.id = ?`, id,
+	).Scan(&t.ID, &t.WorkID, &t.Ordinal, &t.Title, &t.FilePath, &t.ByteSize, &t.DurationMS,
+		&s.ID, &s.Title, &s.Kind, &s.RootPath, &s.Config, &enabled, &scanned)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Track{}, Source{}, ErrNotFound
+	}
+	if err != nil {
+		return Track{}, Source{}, err
+	}
+	s.Enabled = enabled != 0
+	if scanned.Valid {
+		s.ScannedAt = &scanned.String
+	}
+	return t, s, nil
 }

@@ -137,7 +137,7 @@ $('#logout').addEventListener('click', logout);
 /* ---------- 视图切换 ---------- */
 
 function showView(name) {
-  for (const view of ['shelf', 'favorites', 'recent', 'detail', 'admin']) {
+  for (const view of ['shelf', 'favorites', 'playlists', 'recent', 'detail', 'admin']) {
     $('#view-' + view).hidden = view !== name;
   }
   $$('#nav button').forEach((b) => b.classList.toggle('active', b.dataset.view === name));
@@ -149,6 +149,7 @@ $$('#nav button').forEach((btn) => {
     const view = btn.dataset.view;
     if (view === 'shelf') loadShelf();
     if (view === 'favorites') loadFavorites();
+    if (view === 'playlists') loadPlaylists();
     if (view === 'recent') loadRecent();
     if (view === 'admin') loadAdmin();
   });
@@ -225,6 +226,70 @@ async function loadRecent() {
 
   bindCards(root);
   showView('recent');
+}
+
+async function loadPlaylists() {
+  const root = $('#view-playlists');
+  const data = await api('/playlists');
+
+  const rows = data.playlists.map((pl) => `
+    <div class="row">
+      <span class="grow"><strong>${esc(pl.title)}</strong>
+        <span class="muted"> ${pl.item_count} 部</span></span>
+      <button data-open="${pl.id}">打开</button>
+      <button data-drop="${pl.id}" class="ghost">删除</button>
+    </div>`).join('');
+
+  root.innerHTML = `
+    <div class="panel">
+      <h2>我的书单</h2>
+      ${rows || '<p class="empty">还没有书单，先建一个</p>'}
+      <div class="row" style="margin-top:12px">
+        <input id="new-playlist" placeholder="书单名称" class="grow">
+        <button id="add-playlist" class="primary">新建</button>
+      </div>
+    </div>
+    <div id="playlist-content"></div>
+  `;
+
+  $('#add-playlist').addEventListener('click', async () => {
+    const title = $('#new-playlist').value.trim();
+    if (!title) return;
+    try {
+      await api('/playlists', { method: 'POST', body: { title } });
+      toast('书单已创建');
+      await loadPlaylists();
+    } catch (ex) { toast(ex.message); }
+  });
+
+  $$('[data-drop]', root).forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (!confirm('删除这个书单？')) return;
+      try {
+        await api('/playlists/' + btn.dataset.drop, { method: 'DELETE' });
+        await loadPlaylists();
+      } catch (ex) { toast(ex.message); }
+    });
+  });
+
+  $$('[data-open]', root).forEach((btn) => {
+    btn.addEventListener('click', () => openPlaylist(Number(btn.dataset.open)));
+  });
+
+  showView('playlists');
+}
+
+async function openPlaylist(id) {
+  try {
+    const data = await api('/playlists/' + id);
+    const box = $('#playlist-content');
+    box.innerHTML = data.works.length
+      ? `<div class="grid">${data.works.map((w) => cardHTML(w)).join('')}</div>`
+      : `<p class="empty">这个书单还是空的。</p>`;
+    bindCards(box);
+  } catch (ex) {
+    toast(ex.message);
+  }
 }
 
 /* ---------- 详情 ---------- */
@@ -323,10 +388,9 @@ function startPlayback(index, offsetMs) {
 
   state.index = index;
   const track = state.tracks[index];
+  const resumeAt = Math.max(0, (offsetMs || 0) / 1000);
 
-  audio.src = `/tracks/${track.id}/audio?token=${encodeURIComponent(state.token)}`;
-  audio.currentTime = Math.max(0, (offsetMs || 0) / 1000);
-  audio.play().catch((ex) => toast('无法播放：' + ex.message));
+  loadTrackSource(track, resumeAt, false);
 
   $('#player').hidden = false;
   $('#p-title').textContent = state.current ? state.current.title : '';
@@ -335,6 +399,35 @@ function startPlayback(index, offsetMs) {
 
   highlightTrack(index);
   startSaving();
+}
+
+// loadTrackSource 先走原文件直出；浏览器解不了就自动切到服务端转码。
+function loadTrackSource(track, resumeAt, transcoded) {
+  const token = encodeURIComponent(state.token);
+  const url = transcoded
+    ? `/tracks/${track.id}/transcode?token=${token}`
+    : `/tracks/${track.id}/audio?token=${token}`;
+
+  audio.onerror = null;
+  if (!transcoded) {
+    audio.onerror = () => {
+      audio.onerror = null;
+      toast('当前格式浏览器放不了，正在服务端转码，稍等一下…');
+      loadTrackSource(track, resumeAt, true);
+    };
+  }
+
+  audio.src = url;
+
+  if (resumeAt > 0) {
+    const seek = () => {
+      audio.removeEventListener('loadedmetadata', seek);
+      try { audio.currentTime = resumeAt; } catch (_) { /* 元数据没好就先算了 */ }
+    };
+    audio.addEventListener('loadedmetadata', seek);
+  }
+
+  audio.play().catch(() => { /* 被自动播放策略拦了，等用户点播放 */ });
 }
 
 function highlightTrack(index) {
@@ -510,8 +603,18 @@ async function loadAdmin() {
       <h2>媒体源</h2>
       ${sourceRows || '<p class="empty">还没有媒体源</p>'}
       <div class="row" style="margin-top:12px">
-        <input id="new-source-title" placeholder="名称" style="width:140px">
-        <input id="new-source-path" placeholder="/path/to/audiobooks" class="grow">
+        <input id="new-source-title" placeholder="名称" style="width:130px">
+        <select id="new-source-kind">
+          <option value="local">本地目录</option>
+          <option value="webdav">WebDAV</option>
+        </select>
+        <input id="new-source-target" placeholder="/path/to/audiobooks" class="grow">
+      </div>
+      <div class="row" id="webdav-extra" hidden>
+        <input id="new-source-user" placeholder="用户名（可选）" style="width:150px">
+        <input id="new-source-pass" type="password" placeholder="密码（可选）" style="width:150px">
+      </div>
+      <div class="row">
         <button id="add-source" class="primary">添加</button>
       </div>
     </div>
@@ -555,17 +658,37 @@ async function loadAdmin() {
     });
   });
 
+  const kindSelect = $('#new-source-kind');
+  if (kindSelect) {
+    kindSelect.addEventListener('change', () => {
+      const isRemote = kindSelect.value === 'webdav';
+      $('#webdav-extra').hidden = !isRemote;
+      $('#new-source-target').placeholder = isRemote
+        ? 'https://dav.example.com/books'
+        : '/path/to/audiobooks';
+    });
+  }
+
   const addSource = $('#add-source');
   if (addSource) {
     addSource.addEventListener('click', async () => {
+      const kind = $('#new-source-kind').value;
+      const target = $('#new-source-target').value.trim();
+      const payload = {
+        title: $('#new-source-title').value.trim() || '媒体库',
+        kind,
+      };
+
+      if (kind === 'webdav') {
+        payload.url = target;
+        payload.username = $('#new-source-user').value.trim();
+        payload.password = $('#new-source-pass').value;
+      } else {
+        payload.root_path = target;
+      }
+
       try {
-        await api('/library/sources', {
-          method: 'POST',
-          body: {
-            title: $('#new-source-title').value.trim() || '媒体库',
-            root_path: $('#new-source-path').value.trim(),
-          },
-        });
+        await api('/library/sources', { method: 'POST', body: payload });
         toast('已添加，点「扫描」开始索引');
         await loadAdmin();
       } catch (ex) { toast(ex.message); }

@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -86,18 +87,53 @@ func TestCreateSourceRejectsMissingRoot(t *testing.T) {
 	}
 }
 
-func TestCreateSourceRejectsWebDAVForNow(t *testing.T) {
+func TestCreateWebDAVSourceEncryptsCredential(t *testing.T) {
 	h := newHarness(t)
 	admin := h.seedAdmin(t, "admin", "pw")
 	token := h.tokenFor(t, admin)
 
 	resp := h.doJSON(t, http.MethodPost, "/library/sources", map[string]string{
-		"title":     "远程",
-		"kind":      "webdav",
-		"root_path": t.TempDir(),
+		"title":    "远程库",
+		"kind":     "webdav",
+		"url":      "https://dav.example.com/books",
+		"username": "reader",
+		"password": "super-secret-password",
 	}, token)
-	if resp.StatusCode != http.StatusNotImplemented {
-		t.Fatalf("status = %d, want 501", resp.StatusCode)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("status = %d, want 201", resp.StatusCode)
+	}
+	src := decode[struct {
+		ID   int64  `json:"id"`
+		Kind string `json:"kind"`
+	}](t, resp)
+	if src.Kind != "webdav" {
+		t.Fatalf("kind = %q, want webdav", src.Kind)
+	}
+
+	// 库里存的必须是密文，不能出现明文口令。
+	var cfg string
+	if err := h.db.QueryRow(`SELECT config FROM sources WHERE id = ?`, src.ID).Scan(&cfg); err != nil {
+		t.Fatalf("read config: %v", err)
+	}
+	if strings.Contains(cfg, "super-secret-password") {
+		t.Fatalf("password stored in plaintext: %s", cfg)
+	}
+	if !strings.Contains(cfg, "password_enc") {
+		t.Fatalf("config missing encrypted field: %s", cfg)
+	}
+}
+
+func TestCreateWebDAVSourceRequiresURL(t *testing.T) {
+	h := newHarness(t)
+	admin := h.seedAdmin(t, "admin", "pw")
+	token := h.tokenFor(t, admin)
+
+	resp := h.doJSON(t, http.MethodPost, "/library/sources", map[string]string{
+		"title": "缺地址",
+		"kind":  "webdav",
+	}, token)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", resp.StatusCode)
 	}
 }
 
