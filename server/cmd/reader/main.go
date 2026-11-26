@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -100,19 +101,21 @@ func main() {
 	hlsManager := hls.NewManager(cfg.DataDir, logger)
 	hlsManager.StartGC(dispatchCtx)
 
+	handler := httpapi.New(httpapi.Options{
+		DB:          db,
+		Tokens:      tok,
+		Scanner:     scan,
+		Hooks:       hooks,
+		HLS:         hlsManager,
+		Logs:        logBuf,
+		VaultKey:    vaultKey,
+		DataDir:     cfg.DataDir,
+		AllowSignup: cfg.AllowSignup,
+	})
+
 	srv := &http.Server{
-		Addr: cfg.Addr,
-		Handler: httpapi.New(httpapi.Options{
-			DB:          db,
-			Tokens:      tok,
-			Scanner:     scan,
-			Hooks:       hooks,
-			HLS:         hlsManager,
-			Logs:        logBuf,
-			VaultKey:    vaultKey,
-			DataDir:     cfg.DataDir,
-			AllowSignup: cfg.AllowSignup,
-		}),
+		Addr:              cfg.Addr,
+		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		// 注意：不设 WriteTimeout —— 音频流是长连接，写超时会掐断播放。
@@ -125,6 +128,33 @@ func main() {
 			errCh <- err
 		}
 	}()
+
+	// fnOS 应用通过 unix socket 网关访问界面，配了 CROON_SOCKET 就多监听一个。
+	var socketSrv *http.Server
+	if cfg.Socket != "" {
+		_ = os.Remove(cfg.Socket)
+
+		ln, err := net.Listen("unix", cfg.Socket)
+		if err != nil {
+			logger.Error("listen unix socket", "path", cfg.Socket, "err", err)
+			os.Exit(1)
+		}
+		if err := os.Chmod(cfg.Socket, 0o666); err != nil {
+			logger.Warn("chmod unix socket failed", "path", cfg.Socket, "err", err)
+		}
+
+		socketSrv = &http.Server{
+			Handler:           handler,
+			ReadHeaderTimeout: 10 * time.Second,
+			IdleTimeout:       120 * time.Second,
+		}
+		go func() {
+			logger.Info("unix socket listening", "path", cfg.Socket)
+			if err := socketSrv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				logger.Error("unix socket server exited", "err", err)
+			}
+		}()
+	}
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
@@ -141,6 +171,10 @@ func main() {
 	defer cancel()
 	if err := srv.Shutdown(ctx); err != nil {
 		logger.Error("graceful shutdown failed", "err", err)
+	}
+	if socketSrv != nil {
+		_ = socketSrv.Shutdown(ctx)
+		_ = os.Remove(cfg.Socket)
 	}
 
 	// 先通知后台任务退出，等它们收尾，最后才由 defer 关闭数据库。

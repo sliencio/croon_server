@@ -1,0 +1,3 @@
+# fnpack 构建时才会生成的中间产物
+*.fpk
+app/server/

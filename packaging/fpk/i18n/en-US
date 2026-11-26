@@ -5,6 +5,9 @@ distributor="Croon"
 distributorUrl="https://github.com/sliencio/croon_server"
 desc="<b>Croon</b> is a self-hosted audiobook server. Point it at your own audio files or a WebDAV share and keep your position in sync across devices.<br/>Supports local folders, WebDAV and .strm pointer files."
 
+[entry]
+title="Croon"
+
 [install]
 stepTitle="Configuration"
 portLabel="Port"
