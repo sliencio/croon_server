@@ -311,6 +311,68 @@ main {
 .list-row:last-child { border-bottom: 0; }
 .list-row:hover strong { color: var(--accent); }
 
+/* 弹窗 */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, .55);
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  z-index: 60;
+}
+.modal {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 22px;
+  width: min(540px, 100%);
+  max-height: 86vh;
+  overflow: auto;
+}
+
+.form-grid { display: grid; gap: 12px; }
+.form-grid label {
+  display: grid;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.form-grid input, .form-grid select { padding: 8px 10px; }
+
+/* 媒体源多选：做成可点的胶囊，比原生多选框好看也好点 */
+.check-list { display: flex; flex-wrap: wrap; gap: 8px; }
+.check-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  padding: 6px 13px;
+  font-size: 13px;
+  cursor: pointer;
+  user-select: none;
+}
+.check-item input { accent-color: var(--accent); margin: 0; }
+.check-item:has(input:checked) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* 章节编辑条 */
+.chapter-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.track .pick-ch { accent-color: var(--accent); }
+.track.read .track-title { color: var(--muted); }
+.track.read .track-idx { color: var(--accent); }
+
 /* 编辑模式：卡片左上角出现勾选框 */
 .card.selectable { position: relative; }
 .card.selectable:hover { border-color: var(--muted); }

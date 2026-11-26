@@ -12,6 +12,9 @@ const state = {
   selected: new Set(),
   current: null,
   tracks: [],
+  readMarks: new Set(),
+  chapterEdit: false,
+  detailCollections: [],
   index: 0,
   position: null,
   saveTimer: null,
@@ -609,6 +612,10 @@ async function openWork(id) {
     const trackData = await api(`/works/${id}/tracks`);
     state.tracks = trackData.tracks;
 
+    const readData = await api(`/works/${id}/read-marks`).catch(() => ({ track_ids: [] }));
+    state.readMarks = new Set(readData.track_ids || []);
+    state.chapterEdit = false;
+
     // 管理员在详情页可以直接改系列，这里把可选系列一起拿下来。
     let collections = [];
     if (state.member.admin) {
@@ -616,6 +623,7 @@ async function openWork(id) {
         collections = (await api('/collections')).collections;
       } catch (_) { /* 拿不到就先不给选，不影响播放 */ }
     }
+    state.detailCollections = collections;
 
     renderDetail(detail, collections);
     showView('detail');
@@ -628,13 +636,28 @@ function renderDetail(detail, collections = []) {
   const w = detail.work;
   const labels = (detail.labels || []).map((l) => `<span class="muted">#${esc(l)}</span>`).join(' ');
 
-  const tracksHTML = state.tracks.map((t, i) => `
-    <div class="track" data-i="${i}">
-      <span class="track-idx">${t.ordinal}</span>
-      <span class="track-title">${esc(t.title)}</span>
-      <span class="track-dur">${fmtDur(t.duration_ms)}</span>
-      <button class="ghost" data-play="${i}">播放</button>
-    </div>`).join('');
+  const tracksHTML = state.tracks.map((t, i) => {
+    const read = state.readMarks.has(t.id);
+    return `
+      <div class="track${read ? ' read' : ''}" data-i="${i}">
+        ${state.chapterEdit ? `<input type="checkbox" class="pick-ch" data-ch="${t.id}"${read ? ' checked' : ''}>` : ''}
+        <span class="track-idx">${read ? '✓' : t.ordinal}</span>
+        <span class="track-title">${esc(t.title)}</span>
+        <span class="track-dur">${fmtDur(t.duration_ms)}</span>
+        <button class="ghost" data-play="${i}">播放</button>
+      </div>`;
+  }).join('');
+
+  const chapterBar = `
+    <div class="chapter-bar">
+      <button id="toggle-chapter-edit" class="ghost">${state.chapterEdit ? '完成' : '编辑'}</button>
+      ${state.chapterEdit ? `
+        <span class="muted" id="ch-count">已选 0 章</span>
+        <button id="mark-read">标记已读</button>
+        <button id="mark-unread">取消已读</button>
+        <button id="select-all-chapters" class="ghost">全选</button>
+      ` : `<span class="muted">${state.readMarks.size} / ${state.tracks.length} 章已读</span>`}
+    </div>`;
 
   const root = $('#view-detail');
   root.innerHTML = `
@@ -661,7 +684,10 @@ function renderDetail(detail, collections = []) {
         </div>
       </div>
     </div>
-    <div class="panel" style="padding:0;overflow:hidden">${tracksHTML || '<p class="empty">这部作品还没有音轨</p>'}</div>
+    <div class="panel" style="padding:0;overflow:hidden">
+      ${chapterBar}
+      ${tracksHTML || '<p class="empty">这部作品还没有音轨</p>'}
+    </div>
   `;
 
   $('#play-from-start').addEventListener('click', () => startPlayback(0, 0));
@@ -726,11 +752,74 @@ function renderDetail(detail, collections = []) {
 
   $$('.track', root).forEach((row) => {
     row.addEventListener('click', (e) => {
-      const i = Number(row.dataset.i);
-      startPlayback(i, 0);
+      if (state.chapterEdit) {
+        const box = row.querySelector('.pick-ch');
+        if (box) {
+          box.checked = !box.checked;
+          syncChapterCount();
+        }
+        e.stopPropagation();
+        return;
+      }
+      startPlayback(Number(row.dataset.i), 0);
       e.stopPropagation();
     });
   });
+
+  bindChapterBar(root, detail);
+}
+
+function syncChapterCount() {
+  const picked = $$('.pick-ch').filter((b) => b.checked).length;
+  const label = $('#ch-count');
+  if (label) label.textContent = `已选 ${picked} 章`;
+}
+
+function bindChapterBar(root, detail) {
+  const toggle = $('#toggle-chapter-edit', root);
+  if (toggle) {
+    toggle.addEventListener('click', () => {
+      state.chapterEdit = !state.chapterEdit;
+      renderDetail(detail, state.detailCollections || []);
+    });
+  }
+
+  const markRead = $('#mark-read', root);
+  if (markRead) markRead.addEventListener('click', () => setChaptersRead(detail, true));
+
+  const markUnread = $('#mark-unread', root);
+  if (markUnread) markUnread.addEventListener('click', () => setChaptersRead(detail, false));
+
+  const selectAll = $('#select-all-chapters', root);
+  if (selectAll) {
+    selectAll.addEventListener('click', () => {
+      const boxes = $$('.pick-ch', root);
+      const allChecked = boxes.length > 0 && boxes.every((b) => b.checked);
+      boxes.forEach((b) => { b.checked = !allChecked; });
+      syncChapterCount();
+    });
+  }
+
+  $$('.pick-ch', root).forEach((b) => b.addEventListener('change', syncChapterCount));
+  syncChapterCount();
+}
+
+async function setChaptersRead(detail, read) {
+  const ids = $$('.pick-ch').filter((b) => b.checked).map((b) => Number(b.dataset.ch));
+  if (!ids.length) return toast('先勾选章节');
+
+  try {
+    await Promise.all(ids.map((id) => api(
+      `/works/${detail.work.id}/read-marks/${id}`,
+      { method: read ? 'PUT' : 'DELETE' },
+    )));
+
+    ids.forEach((id) => (read ? state.readMarks.add(id) : state.readMarks.delete(id)));
+    toast(read ? `已标记 ${ids.length} 章为已读` : `已取消 ${ids.length} 章的已读`);
+    renderDetail(detail, state.detailCollections || []);
+  } catch (ex) {
+    toast(ex.message);
+  }
 }
 
 /* ---------- 播放 ---------- */
@@ -1010,6 +1099,7 @@ async function loadAdmin() {
         <span class="grow">${esc(m.handle)} <span class="muted">${esc(m.display_name || '')}</span></span>
         <span class="muted">${access}</span>
         <span class="muted">${m.admin ? '管理员' : '普通用户'}</span>
+        <button data-edit-member="${m.id}">编辑</button>
       </div>`;
   }).join('');
 
@@ -1063,14 +1153,17 @@ async function loadAdmin() {
           <option value="user">普通用户</option>
           <option value="admin">管理员</option>
         </select>
-        <select id="new-member-sources" multiple style="min-width:150px;height:62px">
-          ${sources.sources.map((s) => `<option value="${s.id}">${esc(s.title)}</option>`).join('')}
-        </select>
-        <button id="add-member">添加用户</button>
+        <button id="add-member" class="primary">添加用户</button>
       </div>
-      <p class="muted" style="font-size:12px;margin:6px 0 0">
-        媒体源多选，留空表示可访问全部；管理员不受限制
-      </p>
+      <div style="margin-top:10px">
+        <span class="muted" style="font-size:12px">可访问的媒体源（不选 = 全部，管理员不受限制）</span>
+        <div class="check-list" id="new-member-sources" style="margin-top:8px">
+          ${sources.sources.map((s) => `
+            <label class="check-item">
+              <input type="checkbox" value="${s.id}"><span>${esc(s.title)}</span>
+            </label>`).join('') || '<span class="muted">还没有媒体源</span>'}
+        </div>
+      </div>
     </div>` : ''}
   `;
 
@@ -1155,9 +1248,7 @@ async function loadAdmin() {
   const addMember = $('#add-member');
   if (addMember) {
     addMember.addEventListener('click', async () => {
-      const picked = $$('#new-member-sources option')
-        .filter((opt) => opt.selected)
-        .map((opt) => Number(opt.value));
+      const picked = $$('#new-member-sources input:checked').map((i) => Number(i.value));
 
       try {
         await api('/members', {
@@ -1176,7 +1267,93 @@ async function loadAdmin() {
     });
   }
 
+  $$('[data-edit-member]', root).forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const member = members.members.find((m) => m.id === Number(btn.dataset.editMember));
+      if (member) openMemberEditor(member, sources);
+    });
+  });
+
   showView('admin');
+}
+
+/* ---------- 弹窗 ---------- */
+
+function showModal(html, onMount) {
+  const back = document.createElement('div');
+  back.className = 'modal-backdrop';
+  back.innerHTML = `<div class="modal">${html}</div>`;
+  document.body.appendChild(back);
+
+  back.addEventListener('click', (e) => {
+    if (e.target === back) back.remove();
+  });
+
+  onMount(back);
+  return back;
+}
+
+function openMemberEditor(member, sources) {
+  const list = sources.sources || [];
+  const selected = member.allowed_sources || [];
+
+  const sourceItems = list.map((s) => `
+    <label class="check-item">
+      <input type="checkbox" value="${s.id}"${selected.includes(s.id) ? ' checked' : ''}>
+      <span>${esc(s.title)}</span>
+    </label>`).join('') || '<span class="muted">还没有媒体源</span>';
+
+  showModal(`
+    <h3 style="margin:0 0 18px">编辑用户 ${esc(member.handle)}</h3>
+
+    <div class="form-grid">
+      <label>显示名
+        <input id="ed-name" value="${esc(member.display_name || '')}">
+      </label>
+      <label>新密码（留空表示不修改）
+        <input id="ed-secret" type="password" placeholder="••••••">
+      </label>
+      <label>角色
+        <select id="ed-role">
+          <option value="user"${member.admin ? '' : ' selected'}>普通用户</option>
+          <option value="admin"${member.admin ? ' selected' : ''}>管理员</option>
+        </select>
+      </label>
+    </div>
+
+    <p class="muted" style="margin:16px 0 8px;font-size:12px">可访问的媒体源（不勾选 = 全部）</p>
+    <div class="check-list">${sourceItems}</div>
+
+    <div class="row" style="border:0;justify-content:flex-end;margin-top:20px">
+      <button type="button" data-cancel class="ghost">取消</button>
+      <button type="button" data-save class="primary">保存</button>
+    </div>
+  `, (el) => {
+    el.querySelector('[data-cancel]').addEventListener('click', () => el.remove());
+
+    el.querySelector('[data-save]').addEventListener('click', async () => {
+      const picked = Array.from(el.querySelectorAll('.check-item input:checked'))
+        .map((i) => Number(i.value));
+
+      const body = {
+        display_name: el.querySelector('#ed-name').value.trim(),
+        admin: el.querySelector('#ed-role').value === 'admin',
+        allowed_sources: picked,
+      };
+
+      const secret = el.querySelector('#ed-secret').value;
+      if (secret) body.secret = secret;
+
+      try {
+        await api('/members/' + member.id, { method: 'PATCH', body });
+        toast('已保存');
+        el.remove();
+        await loadAdmin();
+      } catch (ex) {
+        toast(ex.message);
+      }
+    });
+  });
 }
 
 /* ---------- 启动 ---------- */
