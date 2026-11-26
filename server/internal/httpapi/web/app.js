@@ -144,10 +144,10 @@ $('#logout').addEventListener('click', logout);
 /* ---------- 视图切换 ---------- */
 
 function showView(name) {
-  for (const view of ['home', 'shelf', 'favorites', 'playlists', 'recent', 'detail', 'admin']) {
+  for (const view of ['home', 'shelf', 'favorites', 'playlists', 'recent', 'detail', 'logs', 'admin']) {
     $('#view-' + view).hidden = view !== name;
   }
-  if (name !== 'admin') stopLogFollow();
+  if (name !== 'logs') stopLogFollow();
 
   $$('#nav button').forEach((b) => b.classList.toggle('active', b.dataset.view === name));
   state.view = name;
@@ -1198,20 +1198,11 @@ async function loadAdmin() {
     </div>` : ''}
 
     <div class="panel">
-      <h2>系统日志</h2>
-      <div class="row" style="border:0;padding:0 0 10px">
-        <select id="log-level">
-          <option value="info" selected>info 及以上</option>
-          <option value="warn">warn 及以上</option>
-          <option value="error">error</option>
-          <option value="debug">debug</option>
-        </select>
-        <button id="load-logs">刷新</button>
-        <label class="check-item" style="margin-left:auto">
-          <input type="checkbox" id="log-follow" checked><span>自动刷新</span>
-        </label>
+      <h2>运维</h2>
+      <div class="row">
+        <span class="grow muted">查看最近的运行日志，排查扫描、播放、WebDAV 之类的问题</span>
+        <button id="open-logs" class="primary">查看系统日志</button>
       </div>
-      <pre class="log-view" id="log-view">加载中…</pre>
     </div>
   `;
 
@@ -1322,12 +1313,43 @@ async function loadAdmin() {
     });
   });
 
-  bindLogs(root);
+  const openLogs = $('#open-logs', root);
+  if (openLogs) openLogs.addEventListener('click', loadLogs);
 
   showView('admin');
 }
 
 /* ---------- 系统日志 ---------- */
+
+function loadLogs() {
+  const root = $('#view-logs');
+
+  root.innerHTML = `
+    <div class="row" style="border:0;padding:0 0 12px">
+      <button id="back-admin" class="ghost">← 管理</button>
+      <strong style="font-size:16px">系统日志</strong>
+      <select id="log-level">
+        <option value="info" selected>info 及以上</option>
+        <option value="warn">warn 及以上</option>
+        <option value="error">error</option>
+        <option value="debug">debug</option>
+      </select>
+      <button id="load-logs">刷新</button>
+      <label class="check-item" style="margin-left:auto">
+        <input type="checkbox" id="log-follow" checked><span>自动刷新</span>
+      </label>
+    </div>
+    <pre class="log-view log-view-full" id="log-view">加载中…</pre>
+  `;
+
+  $('#back-admin', root).addEventListener('click', () => {
+    stopLogFollow();
+    loadAdmin();
+  });
+
+  bindLogs(root);
+  showView('logs');
+}
 
 function stopLogFollow() {
   if (state.logTimer) {

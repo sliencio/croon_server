@@ -400,6 +400,12 @@ main {
   white-space: pre-wrap;
   word-break: break-all;
 }
+/* 独立页面里铺满可视区域 */
+.log-view-full {
+  max-height: none;
+  height: calc(100vh - 200px);
+  min-height: 320px;
+}
 
 /* 编辑模式：卡片左上角出现勾选框 */
 .card.selectable { position: relative; }
