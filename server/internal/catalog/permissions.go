@@ -79,6 +79,25 @@ func (r *Repo) WorkSourceID(ctx context.Context, workID int64) (int64, error) {
 	return id, err
 }
 
+// sourceClause 生成「 AND w.source_id IN (?, ...)」这样的过滤片段。
+// ids 为 nil 表示不限制；空切片表示一个都看不到。
+func sourceClause(ids []int64) (string, []any) {
+	if ids == nil {
+		return "", nil
+	}
+	if len(ids) == 0 {
+		return " AND 1 = 0", nil
+	}
+
+	placeholders := make([]string, len(ids))
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		placeholders[i] = "?"
+		args[i] = id
+	}
+	return " AND w.source_id IN (" + strings.Join(placeholders, ", ") + ")", args
+}
+
 // HistorySummary 是「我的历史」页顶部的汇总。
 type HistorySummary struct {
 	Books      int   `json:"books"`

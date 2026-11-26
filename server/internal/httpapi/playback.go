@@ -278,6 +278,11 @@ func (s *Server) getPosition(w http.ResponseWriter, r *http.Request) {
 	}
 
 	p, _ := auth.FromContext(r.Context())
+	if !s.canAccessWork(r.Context(), p, workID) {
+		writeError(w, http.StatusNotFound, "not_found", "work does not exist")
+		return
+	}
+
 	pos, found, err := s.catalog.GetPosition(r.Context(), p.MemberID, workID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "could not load position")
@@ -316,6 +321,11 @@ func (s *Server) putPosition(w http.ResponseWriter, r *http.Request) {
 	}
 
 	p, _ := auth.FromContext(r.Context())
+	if !s.canAccessWork(r.Context(), p, workID) {
+		writeError(w, http.StatusNotFound, "not_found", "work does not exist")
+		return
+	}
+
 	pos, err := s.catalog.SavePosition(
 		r.Context(), p.MemberID, workID,
 		body.TrackID, body.OffsetMS, body.Revision, body.Finished,

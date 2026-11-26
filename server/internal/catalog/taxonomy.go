@@ -116,10 +116,13 @@ type Collection struct {
 	WorkCount int
 }
 
-func (r *Repo) ListCollections(ctx context.Context) ([]Collection, error) {
+func (r *Repo) ListCollections(ctx context.Context, sourceIDs []int64) ([]Collection, error) {
+	clause, filterArgs := sourceClause(sourceIDs)
+
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT c.id, c.title, (SELECT COUNT(1) FROM works w WHERE w.collection_id = c.id)
-		 FROM collections c ORDER BY c.title`)
+		`SELECT c.id, c.title,
+		        (SELECT COUNT(1) FROM works w WHERE w.collection_id = c.id`+clause+`)
+		 FROM collections c ORDER BY c.title`, filterArgs...)
 	if err != nil {
 		return nil, err
 	}
