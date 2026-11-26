@@ -15,5 +15,12 @@ func (s *Server) serveWeb() http.Handler {
 	if err != nil {
 		panic("embedded web assets are missing: " + err.Error())
 	}
-	return http.FileServer(http.FS(sub))
+	fileServer := http.FileServer(http.FS(sub))
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// 前端随二进制一起发布，禁用强缓存，升级重启后立刻生效，
+		// 免得用户看到的是上一版界面。
+		w.Header().Set("Cache-Control", "no-cache")
+		fileServer.ServeHTTP(w, r)
+	})
 }
