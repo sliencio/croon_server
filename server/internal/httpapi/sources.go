@@ -152,8 +152,9 @@ func (s *Server) scanSource(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, map[string]int{
-		"works":  result.Works,
-		"tracks": result.Tracks,
+		"works":   result.Works,
+		"tracks":  result.Tracks,
+		"skipped": result.Skipped,
 	})
 
 	s.emit(r.Context(), "library.scanned", map[string]any{

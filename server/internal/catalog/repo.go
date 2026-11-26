@@ -45,6 +45,8 @@ type Track struct {
 	FilePath   string
 	ByteSize   int64
 	DurationMS int64
+	// SourceMTime 是源文件的修改时间（UnixNano），增量扫描靠它判断文件有没有变。
+	SourceMTime int64
 }
 
 type Repo struct {
