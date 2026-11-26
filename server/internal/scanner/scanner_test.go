@@ -1,0 +1,182 @@
+package scanner_test
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"croon/server/internal/catalog"
+	"croon/server/internal/scanner"
+	"croon/server/internal/store"
+)
+
+type fixedProber struct{ d time.Duration }
+
+func (p fixedProber) Duration(context.Context, string) (time.Duration, error) { return p.d, nil }
+
+func writeFile(t *testing.T, path string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(path, []byte("fake-audio"), 0o644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+}
+
+func newRepo(t *testing.T) *catalog.Repo {
+	t.Helper()
+	db, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { db.Close() })
+	return catalog.NewRepo(db)
+}
+
+func TestScanGroupsDirectoriesIntoWorks(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+
+	writeFile(t, filepath.Join(root, "book-a", "第10章.mp3"))
+	writeFile(t, filepath.Join(root, "book-a", "第2章.mp3"))
+	writeFile(t, filepath.Join(root, "book-a", "第1章.mp3"))
+	writeFile(t, filepath.Join(root, "book-b", "01.flac"))
+	writeFile(t, filepath.Join(root, "notes.txt"))
+
+	repo := newRepo(t)
+	src, err := repo.CreateSource(ctx, "我的库", "local", root)
+	if err != nil {
+		t.Fatalf("create source: %v", err)
+	}
+
+	sc := scanner.New(repo, fixedProber{3 * time.Minute}, 4, nil)
+	result, err := sc.ScanSource(ctx, src.ID)
+	if err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+	if result.Works != 2 {
+		t.Errorf("works = %d, want 2", result.Works)
+	}
+	if result.Tracks != 4 {
+		t.Errorf("tracks = %d, want 4 (txt must be ignored)", result.Tracks)
+	}
+
+	works, total, err := repo.ListWorks(ctx, "", 50, 0)
+	if err != nil {
+		t.Fatalf("list works: %v", err)
+	}
+	if total != 2 {
+		t.Fatalf("total works = %d, want 2", total)
+	}
+
+	var bookA catalog.Work
+	for _, w := range works {
+		if w.Title == "book-a" {
+			bookA = w
+		}
+	}
+	if bookA.ID == 0 {
+		t.Fatal("work book-a not found")
+	}
+	if bookA.TrackCount != 3 {
+		t.Errorf("book-a track_count = %d, want 3", bookA.TrackCount)
+	}
+	if want := int64(3 * 3 * 60 * 1000); bookA.TotalMS != want {
+		t.Errorf("book-a total_ms = %d, want %d", bookA.TotalMS, want)
+	}
+
+	tracks, err := repo.ListTracks(ctx, bookA.ID)
+	if err != nil {
+		t.Fatalf("list tracks: %v", err)
+	}
+	want := []string{"第1章", "第2章", "第10章"}
+	for i, w := range want {
+		if tracks[i].Title != w {
+			t.Errorf("track[%d] = %q, want %q", i, tracks[i].Title, w)
+		}
+		if tracks[i].Ordinal != i+1 {
+			t.Errorf("track[%d] ordinal = %d, want %d", i, tracks[i].Ordinal, i+1)
+		}
+	}
+}
+
+func TestScanIsIdempotent(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "solo", "01.mp3"))
+	writeFile(t, filepath.Join(root, "solo", "02.mp3"))
+
+	repo := newRepo(t)
+	src, err := repo.CreateSource(ctx, "库", "local", root)
+	if err != nil {
+		t.Fatalf("create source: %v", err)
+	}
+	sc := scanner.New(repo, fixedProber{time.Minute}, 2, nil)
+
+	for i := 0; i < 3; i++ {
+		if _, err := sc.ScanSource(ctx, src.ID); err != nil {
+			t.Fatalf("scan #%d: %v", i+1, err)
+		}
+	}
+
+	works, total, err := repo.ListWorks(ctx, "", 50, 0)
+	if err != nil {
+		t.Fatalf("list works: %v", err)
+	}
+	if total != 1 {
+		t.Fatalf("works = %d, want 1 after repeated scans", total)
+	}
+	tracks, err := repo.ListTracks(ctx, works[0].ID)
+	if err != nil {
+		t.Fatalf("list tracks: %v", err)
+	}
+	if len(tracks) != 2 {
+		t.Fatalf("tracks = %d, want 2 after repeated scans", len(tracks))
+	}
+}
+
+func TestScanRootFilesBecomeSourceTitledWork(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "01.mp3"))
+	writeFile(t, filepath.Join(root, "02.mp3"))
+
+	repo := newRepo(t)
+	src, err := repo.CreateSource(ctx, "单本有声书", "local", root)
+	if err != nil {
+		t.Fatalf("create source: %v", err)
+	}
+
+	sc := scanner.New(repo, fixedProber{time.Minute}, 2, nil)
+	if _, err := sc.ScanSource(ctx, src.ID); err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+
+	works, total, err := repo.ListWorks(ctx, "", 50, 0)
+	if err != nil {
+		t.Fatalf("list works: %v", err)
+	}
+	if total != 1 {
+		t.Fatalf("works = %d, want 1", total)
+	}
+	if works[0].Title != "单本有声书" {
+		t.Errorf("title = %q, want source title", works[0].Title)
+	}
+}
+
+func TestScanMissingRootFails(t *testing.T) {
+	ctx := context.Background()
+	repo := newRepo(t)
+	src, err := repo.CreateSource(ctx, "不存在", "local", filepath.Join(t.TempDir(), "nope"))
+	if err != nil {
+		t.Fatalf("create source: %v", err)
+	}
+
+	sc := scanner.New(repo, fixedProber{time.Minute}, 1, nil)
+	if _, err := sc.ScanSource(ctx, src.ID); err == nil {
+		t.Fatal("expected error for missing root")
+	}
+}
