@@ -44,7 +44,7 @@ func viewWork(w catalog.Work) workView {
 func viewTrack(t catalog.Track) trackView {
 	return trackView{
 		ID: t.ID, WorkID: t.WorkID, Ordinal: t.Ordinal,
-		Title: displayTrackTitle(t.FilePath, t.Title),
+		Title:      displayTrackTitle(t.FilePath, t.Title),
 		DurationMS: t.DurationMS, ByteSize: t.ByteSize,
 	}
 }
