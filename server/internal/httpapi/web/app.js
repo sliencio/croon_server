@@ -639,7 +639,7 @@ function renderDetail(detail, collections = []) {
   const tracksHTML = state.tracks.map((t, i) => {
     const read = state.readMarks.has(t.id);
     return `
-      <div class="track${read ? ' read' : ''}" data-i="${i}">
+      <div class="track${read ? ' read' : ''}${state.chapterEdit ? ' editing' : ''}" data-i="${i}">
         ${state.chapterEdit ? `<input type="checkbox" class="pick-ch" data-ch="${t.id}"${read ? ' checked' : ''}>` : ''}
         <span class="track-idx">${read ? '✓' : t.ordinal}</span>
         <span class="track-title">${esc(t.title)}</span>
