@@ -1,0 +1,80 @@
+#!/bin/bash
+# fnOS 应用入口：start / stop / status
+
+LOG_FILE="${TRIM_TEMP_LOGFILE}"
+PID_FILE="${TRIM_PKGVAR}/app.pid"
+DATA_DIR="${TRIM_PKGVAR}/data"
+BIN="${TRIM_APPDEST}/server/croon-server"
+
+export CROON_ADDR="0.0.0.0:${wizard_port:-8080}"
+export CROON_DATA_DIR="$DATA_DIR"
+export CROON_ALLOW_SIGNUP=0
+
+log_msg() {
+    if [ -n "$LOG_FILE" ]; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') - $1" >> "${LOG_FILE}"
+    fi
+}
+
+check_process() {
+    kill -0 "$1" 2>/dev/null
+}
+
+status() {
+    if [ -f "${PID_FILE}" ]; then
+        pid=$(head -n 1 "${PID_FILE}" | tr -d '[:space:]')
+        if check_process "$pid"; then
+            return 0
+        fi
+        rm -f "${PID_FILE}"
+    fi
+    return 1
+}
+
+start_process() {
+    if status; then
+        return 0
+    fi
+
+    mkdir -p "$DATA_DIR"
+    log_msg "starting croon-server: addr=${CROON_ADDR} data=${DATA_DIR}"
+
+    if ! "$BIN" -version > /dev/null 2>> "${LOG_FILE:-/dev/null}"; then
+        log_msg "binary self-check failed, see log above"
+        return 1
+    fi
+
+    (
+        cd "$(dirname "$BIN")" || exit 1
+        nohup "$BIN" > /dev/null 2>&1 &
+        printf "%s" "$!" > "${PID_FILE}"
+    ) || {
+        log_msg "failed to launch ${BIN}"
+        return 1
+    }
+    return 0
+}
+
+stop_process() {
+    if [ -f "${PID_FILE}" ]; then
+        pid=$(head -n 1 "${PID_FILE}" | tr -d '[:space:]')
+        log_msg "stopping pid=${pid}"
+        kill -TERM "$pid" 2>/dev/null
+
+        for _ in $(seq 1 10); do
+            check_process "$pid" || break
+            sleep 1
+        done
+
+        kill -KILL "$pid" 2>/dev/null
+        rm -f "${PID_FILE}"
+    fi
+    return 0
+}
+
+case "$1" in
+    start) start_process ;;
+    stop) stop_process ;;
+    status) status && exit 0 || exit 3 ;;
+    *) exit 1 ;;
+esac

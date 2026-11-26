@@ -1,0 +1,16 @@
+{
+    "api-scope": [],
+    "data-share": {
+        "shares": [
+            {
+                "name": "croon-server/media",
+                "permission": {
+                    "rw": [
+                        "croon-server"
+                    ]
+                }
+            }
+        ]
+    },
+    "authorization-path": []
+}

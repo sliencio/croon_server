@@ -1,0 +1,93 @@
+name: FPK
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+concurrency:
+  group: fpk-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goarch: amd64
+            fpk_arch: x86
+            suffix: x86_64
+            runner: ubuntu-latest
+          - goarch: arm64
+            fpk_arch: arm
+            suffix: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+
+      - name: Resolve version
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "push" ]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version="0.0.0-dev"
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "打包版本：$version"
+
+      - name: Build server binary
+        working-directory: server
+        run: |
+          set -euo pipefail
+          out="$GITHUB_WORKSPACE/packaging/fpk/app/server"
+          mkdir -p "$out"
+          CGO_ENABLED=0 GOOS=linux GOARCH=${{ matrix.goarch }} \
+            go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" \
+            -o "$out/croon-server" ./cmd/reader
+          file "$out/croon-server"
+
+      - name: Bundle static ffmpeg
+        run: |
+          set -euo pipefail
+          url="https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-${{ matrix.goarch }}-static.tar.xz"
+          curl -fsSL --retry 3 --retry-delay 2 "$url" -o /tmp/ffmpeg.tar.xz
+          mkdir -p /tmp/ffmpeg
+          tar -xJf /tmp/ffmpeg.tar.xz -C /tmp/ffmpeg --strip-components=1
+
+          mkdir -p packaging/fpk/app/server/bin
+          cp /tmp/ffmpeg/ffmpeg /tmp/ffmpeg/ffprobe packaging/fpk/app/server/bin/
+          chmod +x packaging/fpk/app/server/bin/*
+          packaging/fpk/app/server/bin/ffprobe -version | head -1
+
+      - name: Assemble package
+        run: |
+          set -euo pipefail
+          chmod +x packaging/fpk/app/server/croon-server packaging/fpk/cmd/*
+          sed -i "s/^version[[:space:]]*=.*/version = ${VERSION}/" packaging/fpk/manifest
+          sed -i "s/^arch[[:space:]]*=.*/arch = ${{ matrix.fpk_arch }}/" packaging/fpk/manifest
+          cat packaging/fpk/manifest
+
+      - name: Setup fnpack
+        uses: ./.github/actions/setup-fnpack
+
+      - name: Build .fpk
+        run: |
+          set -euo pipefail
+          fnpack build --directory packaging/fpk
+          mkdir -p dist
+          find . -maxdepth 2 -name '*.fpk' -exec mv {} dist/ \;
+          ls -lh dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fpk-${{ matrix.suffix }}
+          path: dist/*.fpk
+          if-no-files-found: error

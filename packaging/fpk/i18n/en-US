@@ -1,0 +1,17 @@
+[common]
+displayName="Croon"
+maintainer="sliencio"
+distributor="Croon"
+distributorUrl="https://github.com/sliencio/croon_server"
+desc="<b>Croon</b> is a self-hosted audiobook server. Point it at your own audio files or a WebDAV share and keep your position in sync across devices.<br/>Supports local folders, WebDAV and .strm pointer files."
+
+[install]
+stepTitle="Configuration"
+portLabel="Port"
+portRequired="Please enter a port"
+portPattern="Port must be numeric"
+storageHelpText="First login uses <b>admin</b> / <b>admin123</b> — change it right away.<br/>After installation, add your audiobook folder under Admin → Sources and run a scan."
+
+[uninstall]
+stepTitle="Confirm uninstall"
+helpText="Uninstalling keeps your database and configuration in the package data directory. Remove that folder manually to wipe everything."

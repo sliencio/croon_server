@@ -1,0 +1,65 @@
+name: Setup fnpack
+description: Download and cache the official fnOS fnpack CLI.
+
+inputs:
+  version:
+    description: fnpack version to install.
+    required: false
+    default: "1.2.3"
+
+outputs:
+  path:
+    description: Path to the installed fnpack executable.
+    value: ${{ steps.resolve.outputs.bin }}
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve download
+      id: resolve
+      shell: bash
+      run: |
+        set -euo pipefail
+        case "${RUNNER_OS}-${RUNNER_ARCH}" in
+          Linux-X64)  suffix="linux-amd64" ;;
+          Linux-ARM64) suffix="linux-arm" ;;
+          macOS-X64)  suffix="darwin-amd64" ;;
+          macOS-ARM64) suffix="darwin-arm64" ;;
+          *) echo "::error::unsupported runner ${RUNNER_OS}-${RUNNER_ARCH}"; exit 1 ;;
+        esac
+
+        version="${{ inputs.version }}"
+        install_dir="$HOME/.cache/fnpack/${version}/${suffix}"
+
+        {
+          echo "suffix=${suffix}"
+          echo "install_dir=${install_dir}"
+          echo "bin=${install_dir}/fnpack"
+          echo "url=https://static2.fnnas.com/fnpack/fnpack-${version}-${suffix}"
+          echo "cache_key=fnpack-${version}-${suffix}"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Cache fnpack
+      id: cache
+      uses: actions/cache@v4
+      with:
+        path: ${{ steps.resolve.outputs.install_dir }}
+        key: ${{ steps.resolve.outputs.cache_key }}
+
+    - name: Download
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        mkdir -p "${{ steps.resolve.outputs.install_dir }}"
+        curl -fL --retry 3 --retry-delay 2 \
+          "${{ steps.resolve.outputs.url }}" \
+          -o "${{ steps.resolve.outputs.bin }}"
+
+    - name: Activate
+      shell: bash
+      run: |
+        set -euo pipefail
+        chmod +x "${{ steps.resolve.outputs.bin }}"
+        echo "${{ steps.resolve.outputs.install_dir }}" >> "$GITHUB_PATH"
+        "${{ steps.resolve.outputs.bin }}" --help > /dev/null
