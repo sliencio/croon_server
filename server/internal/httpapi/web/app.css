@@ -229,6 +229,55 @@ main {
 }
 .progress-fill { height: 100%; background: var(--accent); }
 
+/* 书架顶部操作条 + 分区标题 */
+.shelf-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 0 18px;
+  flex-wrap: wrap;
+}
+.shelf-bar input { padding: 7px 10px; }
+
+.section-title {
+  font-size: 13px;
+  letter-spacing: .08em;
+  color: var(--muted);
+  font-weight: 600;
+  margin: 4px 0 12px;
+}
+
+/* 系列卡片：叠纸效果 + 数量角标 */
+.series-card .series-cover {
+  position: relative;
+  box-shadow: -5px -5px 0 -1px var(--panel-2), 5px 5px 0 -1px var(--line);
+}
+.series-badge {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  background: var(--accent);
+  color: #17130c;
+  border-radius: 99px;
+  padding: 2px 9px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* 编辑模式：卡片左上角出现勾选框 */
+.card.selectable { position: relative; }
+.card.selectable:hover { border-color: var(--muted); }
+.card .pick {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 2;
+  width: 20px;
+  height: 20px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
 /* ---------- 详情 ---------- */
 
 .detail-head {
