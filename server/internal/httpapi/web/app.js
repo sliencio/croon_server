@@ -560,7 +560,57 @@ async function loadStats() {
   } catch (_) { /* 非管理员也能读，失败就算了 */ }
 }
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
 /* ---------- 管理 ---------- */
+
+function kindLabel(kind) {
+  if (kind === 'webdav') return 'WebDAV';
+  if (kind === 'strm') return 'STRM';
+  return '本地';
+}
+
+function updateScanProgress(processed, total, label) {
+  const row = $('#scan-progress');
+  if (!row) return;
+  row.hidden = false;
+  const pct = total > 0 ? Math.min(100, Math.round((processed / total) * 100)) : 0;
+  $('#scan-progress-bar').style.width = pct + '%';
+  $('#scan-progress-label').textContent = total > 0
+    ? `${label} ${processed}/${total}`
+    : label;
+}
+
+// pollScan 轮询到索引和后台补时长都结束。
+// 索引结束后探测可能晚一拍才启动，所以要连续几次看到 done 才收工。
+async function pollScan(sourceId) {
+  let stable = 0;
+
+  for (let i = 0; i < 900; i++) {
+    let st;
+    try {
+      st = await api(`/library/sources/${sourceId}/scan`);
+    } catch (_) {
+      return null;
+    }
+
+    if (st.phase === 'index') {
+      stable = 0;
+      updateScanProgress(st.processed, st.total, '索引');
+    } else if (st.phase === 'probe') {
+      stable = 0;
+      updateScanProgress(st.processed, st.total, '读取时长');
+    } else {
+      if (++stable >= 3) {
+        updateScanProgress(1, 1, '完成');
+        return st;
+      }
+    }
+
+    await sleep(400);
+  }
+  return null;
+}
 
 async function loadAdmin() {
   const root = $('#view-admin');
@@ -576,6 +626,7 @@ async function loadAdmin() {
     <div class="row">
       <span class="grow"><strong>${esc(s.title)}</strong><br>
         <span class="muted">${esc(s.root_path)}</span></span>
+      <span class="muted">${kindLabel(s.kind)} · ${s.layout === 'book' ? '按书' : '按目录'}</span>
       <span class="muted">${s.scanned_at ? '已扫描 ' + esc(s.scanned_at.slice(0, 10)) : '未扫描'}</span>
       <button data-scan="${s.id}">扫描</button>
       <button data-del-source="${s.id}" class="ghost">删除</button>
@@ -603,10 +654,15 @@ async function loadAdmin() {
       <h2>媒体源</h2>
       ${sourceRows || '<p class="empty">还没有媒体源</p>'}
       <div class="row" style="margin-top:12px">
-        <input id="new-source-title" placeholder="名称" style="width:130px">
+        <input id="new-source-title" placeholder="名称" style="width:120px">
         <select id="new-source-kind">
           <option value="local">本地目录</option>
+          <option value="strm">STRM 目录</option>
           <option value="webdav">WebDAV</option>
+        </select>
+        <select id="new-source-layout">
+          <option value="book">按书目录</option>
+          <option value="dir">按音频目录</option>
         </select>
         <input id="new-source-target" placeholder="/path/to/audiobooks" class="grow">
       </div>
@@ -616,6 +672,13 @@ async function loadAdmin() {
       </div>
       <div class="row">
         <button id="add-source" class="primary">添加</button>
+        <span class="muted" id="layout-hint"></span>
+      </div>
+      <div class="row" id="scan-progress" hidden>
+        <span id="scan-progress-label" class="muted" style="min-width:140px">准备中…</span>
+        <div class="progress-track" style="flex:1;margin:0">
+          <div class="progress-fill" id="scan-progress-bar" style="width:0%"></div>
+        </div>
       </div>
     </div>
 
@@ -635,8 +698,10 @@ async function loadAdmin() {
     btn.addEventListener('click', async () => {
       btn.disabled = true;
       btn.textContent = '扫描中…';
+      updateScanProgress(0, 0, '索引中…');
       try {
         const r = await api(`/library/sources/${btn.dataset.scan}/scan`, { method: 'POST' });
+        await pollScan(Number(btn.dataset.scan));
         toast(`扫描完成：${r.works} 部作品 / ${r.tracks} 章`);
         await loadShelf();
         await loadAdmin();
@@ -659,14 +724,24 @@ async function loadAdmin() {
   });
 
   const kindSelect = $('#new-source-kind');
+  const layoutSelect = $('#new-source-layout');
+
+  function syncSourceForm() {
+    const isRemote = kindSelect.value === 'webdav';
+    $('#webdav-extra').hidden = !isRemote;
+    $('#new-source-target').placeholder = isRemote
+      ? 'https://dav.example.com/books'
+      : '/path/to/audiobooks';
+
+    $('#layout-hint').textContent = layoutSelect.value === 'book'
+      ? '按书目录：源下一级目录算一部书，内部分卷会合并'
+      : '按音频目录：每个含音频文件的目录各算一部';
+  }
+
   if (kindSelect) {
-    kindSelect.addEventListener('change', () => {
-      const isRemote = kindSelect.value === 'webdav';
-      $('#webdav-extra').hidden = !isRemote;
-      $('#new-source-target').placeholder = isRemote
-        ? 'https://dav.example.com/books'
-        : '/path/to/audiobooks';
-    });
+    kindSelect.addEventListener('change', syncSourceForm);
+    layoutSelect.addEventListener('change', syncSourceForm);
+    syncSourceForm();
   }
 
   const addSource = $('#add-source');
@@ -677,6 +752,7 @@ async function loadAdmin() {
       const payload = {
         title: $('#new-source-title').value.trim() || '媒体库',
         kind,
+        layout: $('#new-source-layout').value,
       };
 
       if (kind === 'webdav') {

@@ -15,14 +15,20 @@ type sourceView struct {
 	ID        int64   `json:"id"`
 	Title     string  `json:"title"`
 	Kind      string  `json:"kind"`
+	Media     string  `json:"media"`
+	Layout    string  `json:"layout"`
 	RootPath  string  `json:"root_path"`
 	Enabled   bool    `json:"enabled"`
 	ScannedAt *string `json:"scanned_at"`
 }
 
 func viewSource(s catalog.Source) sourceView {
+	kind := s.Kind
+	if s.Media == "strm" {
+		kind = "strm" // 对外统一显示成 strm，内部仍是 local
+	}
 	return sourceView{
-		ID: s.ID, Title: s.Title, Kind: s.Kind,
+		ID: s.ID, Title: s.Title, Kind: kind, Media: s.Media, Layout: s.Layout,
 		RootPath: s.RootPath, Enabled: s.Enabled, ScannedAt: s.ScannedAt,
 	}
 }
@@ -45,6 +51,7 @@ func (s *Server) createSource(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Title    string `json:"title"`
 		Kind     string `json:"kind"`
+		Layout   string `json:"layout"`
 		RootPath string `json:"root_path"`
 		URL      string `json:"url"`
 		Username string `json:"username"`
@@ -66,7 +73,7 @@ func (s *Server) createSource(w http.ResponseWriter, r *http.Request) {
 	}
 
 	switch body.Kind {
-	case "local":
+	case "local", "strm":
 		if body.RootPath == "" {
 			writeError(w, http.StatusBadRequest, "bad_request", "root_path is required")
 			return
@@ -82,7 +89,12 @@ func (s *Server) createSource(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		src, err := s.catalog.CreateSource(r.Context(), body.Title, "local", abs, "{}")
+		src, err := s.catalog.CreateSource(r.Context(), catalog.SourceSpec{
+			Title:    body.Title,
+			Kind:     body.Kind,
+			RootPath: abs,
+			Layout:   body.Layout,
+		})
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "internal_error", "could not create source")
 			return
@@ -105,7 +117,13 @@ func (s *Server) createSource(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		src, err := s.catalog.CreateSource(r.Context(), body.Title, "webdav", body.URL, configJSON)
+		src, err := s.catalog.CreateSource(r.Context(), catalog.SourceSpec{
+			Title:    body.Title,
+			Kind:     "webdav",
+			RootPath: body.URL,
+			Config:   configJSON,
+			Layout:   body.Layout,
+		})
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "internal_error", "could not create source")
 			return
@@ -113,7 +131,7 @@ func (s *Server) createSource(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusCreated, viewSource(src))
 
 	default:
-		writeError(w, http.StatusBadRequest, "kind_not_supported", "kind must be local or webdav")
+		writeError(w, http.StatusBadRequest, "kind_not_supported", "kind must be local, strm or webdav")
 	}
 }
 
@@ -162,4 +180,13 @@ func (s *Server) scanSource(w http.ResponseWriter, r *http.Request) {
 		"works":     result.Works,
 		"tracks":    result.Tracks,
 	})
+}
+
+// scanStatus 给界面轮询用：返回索引进度和后台补时长的进度。
+func (s *Server) scanStatus(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, s.scanner.Status(id))
 }

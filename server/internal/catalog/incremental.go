@@ -183,6 +183,46 @@ func (r *Repo) SyncTracks(ctx context.Context, workID int64, tracks []Track) err
 	return tx.Commit()
 }
 
+// DeleteStaleWorks 删掉本次扫描没有产出、但库里还留着的作品。
+// 典型场景：切换分组方式（按目录 → 按书），原来的分卷作品要一并清掉；
+// 或者整个目录被移除了。
+func (r *Repo) DeleteStaleWorks(ctx context.Context, sourceID int64, keep []string) error {
+	keepSet := make(map[string]bool, len(keep))
+	for _, k := range keep {
+		keepSet[k] = true
+	}
+
+	rows, err := r.db.QueryContext(ctx,
+		`SELECT rel_path FROM works WHERE source_id = ?`, sourceID)
+	if err != nil {
+		return err
+	}
+
+	stale := []string{}
+	for rows.Next() {
+		var rel string
+		if err := rows.Scan(&rel); err != nil {
+			rows.Close()
+			return err
+		}
+		if !keepSet[rel] {
+			stale = append(stale, rel)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	for _, rel := range stale {
+		if _, err := r.db.ExecContext(ctx,
+			`DELETE FROM works WHERE source_id = ? AND rel_path = ?`, sourceID, rel); err != nil {
+			return fmt.Errorf("delete stale work %q: %w", rel, err)
+		}
+	}
+	return nil
+}
+
 // unprobeable 判断这类音轨是否根本没法本地探测时长。
 func unprobeable(filePath string) bool {
 	return strings.HasPrefix(filePath, remotePrefix) || strings.HasPrefix(filePath, strmPrefix)
