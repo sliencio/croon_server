@@ -1,0 +1,11 @@
+[
+    {
+        "stepTitle": "${uninstall.stepTitle}",
+        "items": [
+            {
+                "type": "tips",
+                "helpText": "${uninstall.helpText}"
+            }
+        ]
+    }
+]

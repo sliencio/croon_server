@@ -386,6 +386,21 @@ main {
   vertical-align: middle;
 }
 
+/* 系统日志 */
+.log-view {
+  max-height: 340px;
+  overflow: auto;
+  margin: 0;
+  padding: 12px;
+  background: var(--panel-2);
+  border-radius: 8px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
 /* 编辑模式：卡片左上角出现勾选框 */
 .card.selectable { position: relative; }
 .card.selectable:hover { border-color: var(--muted); }

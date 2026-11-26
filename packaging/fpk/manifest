@@ -1,0 +1,12 @@
+appname               = croon-server
+version               = 0.0.0
+display_name          = ${common.displayName}
+desc                  = ${common.desc}
+arch                  = x86
+source                = thirdparty
+maintainer            = ${common.maintainer}
+maintainer_url        = https://github.com/sliencio/croon_server
+distributor           = ${common.distributor}
+distributor_url       = ${common.distributorUrl}
+desktop_uidir         = ui
+desktop_applaunchname = croon-server.main

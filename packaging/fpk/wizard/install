@@ -1,0 +1,27 @@
+[
+    {
+        "stepTitle": "${install.stepTitle}",
+        "items": [
+            {
+                "type": "text",
+                "field": "wizard_port",
+                "label": "${install.portLabel}",
+                "initValue": "8080",
+                "rules": [
+                    {
+                        "required": true,
+                        "message": "${install.portRequired}"
+                    },
+                    {
+                        "pattern": "^[0-9]+$",
+                        "message": "${install.portPattern}"
+                    }
+                ]
+            },
+            {
+                "type": "tips",
+                "helpText": "${install.storageHelpText}"
+            }
+        ]
+    }
+]

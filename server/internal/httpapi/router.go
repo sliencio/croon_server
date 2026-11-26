@@ -9,6 +9,7 @@ import (
 	"croon/server/internal/catalog"
 	"croon/server/internal/events"
 	"croon/server/internal/hls"
+	"croon/server/internal/logbuf"
 	"croon/server/internal/scanner"
 	"croon/server/internal/store"
 	"croon/server/internal/webhook"
@@ -20,6 +21,7 @@ type Options struct {
 	Scanner     *scanner.Scanner
 	Hooks       *webhook.Dispatcher
 	HLS         *hls.Manager
+	Logs        *logbuf.Buffer
 	VaultKey    []byte
 	DataDir     string
 	AllowSignup bool
@@ -34,6 +36,7 @@ type Server struct {
 	events      *events.Hub
 	hooks       *webhook.Dispatcher
 	hls         *hls.Manager
+	logs        *logbuf.Buffer
 	vaultKey    []byte
 	dataDir     string
 	allowSignup bool
@@ -57,6 +60,7 @@ func New(opts Options) http.Handler {
 		events:      events.NewHub(),
 		hooks:       opts.Hooks,
 		hls:         opts.HLS,
+		logs:        opts.Logs,
 		vaultKey:    opts.VaultKey,
 		dataDir:     opts.DataDir,
 		allowSignup: opts.AllowSignup,
@@ -155,6 +159,7 @@ func New(opts Options) http.Handler {
 
 	// --- 运维 ---
 	mux.HandleFunc("GET /admin/backup", s.requireAuth(requireAdmin(s.backupAll)))
+	mux.HandleFunc("GET /logs", s.requireAuth(requireAdmin(s.listLogs)))
 
 	// --- 插件与刮削 ---
 	mux.HandleFunc("GET /plugins", s.requireAuth(requireAdmin(s.listPlugins)))

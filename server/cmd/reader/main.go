@@ -20,6 +20,7 @@ import (
 	"croon/server/internal/config"
 	"croon/server/internal/hls"
 	"croon/server/internal/httpapi"
+	"croon/server/internal/logbuf"
 	"croon/server/internal/scanner"
 	"croon/server/internal/store"
 	"croon/server/internal/vault"
@@ -35,7 +36,8 @@ func main() {
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	logBuf := logbuf.New(500)
+	logger := slog.New(logbuf.NewHandler(os.Stdout, logBuf, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	slog.SetDefault(logger)
 
 	if *showVersion {
@@ -106,6 +108,7 @@ func main() {
 			Scanner:     scan,
 			Hooks:       hooks,
 			HLS:         hlsManager,
+			Logs:        logBuf,
 			VaultKey:    vaultKey,
 			DataDir:     cfg.DataDir,
 			AllowSignup: cfg.AllowSignup,

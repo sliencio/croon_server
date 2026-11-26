@@ -19,6 +19,7 @@ const state = {
   position: null,
   saveTimer: null,
   seeking: false,
+  logTimer: null,
 };
 
 /* ---------- 工具 ---------- */
@@ -146,6 +147,8 @@ function showView(name) {
   for (const view of ['home', 'shelf', 'favorites', 'playlists', 'recent', 'detail', 'admin']) {
     $('#view-' + view).hidden = view !== name;
   }
+  if (name !== 'admin') stopLogFollow();
+
   $$('#nav button').forEach((b) => b.classList.toggle('active', b.dataset.view === name));
   state.view = name;
 }
@@ -1193,6 +1196,23 @@ async function loadAdmin() {
         </div>
       </div>
     </div>` : ''}
+
+    <div class="panel">
+      <h2>系统日志</h2>
+      <div class="row" style="border:0;padding:0 0 10px">
+        <select id="log-level">
+          <option value="info" selected>info 及以上</option>
+          <option value="warn">warn 及以上</option>
+          <option value="error">error</option>
+          <option value="debug">debug</option>
+        </select>
+        <button id="load-logs">刷新</button>
+        <label class="check-item" style="margin-left:auto">
+          <input type="checkbox" id="log-follow" checked><span>自动刷新</span>
+        </label>
+      </div>
+      <pre class="log-view" id="log-view">加载中…</pre>
+    </div>
   `;
 
   $$('[data-scan]', root).forEach((btn) => {
@@ -1302,7 +1322,63 @@ async function loadAdmin() {
     });
   });
 
+  bindLogs(root);
+
   showView('admin');
+}
+
+/* ---------- 系统日志 ---------- */
+
+function stopLogFollow() {
+  if (state.logTimer) {
+    clearInterval(state.logTimer);
+    state.logTimer = null;
+  }
+}
+
+function fmtLogEntry(e) {
+  const when = (e.time || '').replace('T', ' ').slice(0, 19);
+  const extra = Object.entries(e.attrs || {})
+    .filter(([k]) => k !== 'time' && k !== 'level' && k !== 'msg')
+    .map(([k, v]) => `${k}=${v}`)
+    .join(' ');
+  const level = (e.level || '').padEnd(5, ' ');
+  return `${when}  ${level}  ${e.message}${extra ? '  ' + extra : ''}`;
+}
+
+function bindLogs(root) {
+  const view = $('#log-view', root);
+  const levelSelect = $('#log-level', root);
+  const follow = $('#log-follow', root);
+  if (!view) return;
+
+  const refresh = async () => {
+    try {
+      const data = await api(`/logs?limit=200&level=${levelSelect.value}`);
+      const lines = (data.entries || []).map(fmtLogEntry);
+      const atBottom = view.scrollTop + view.clientHeight >= view.scrollHeight - 24;
+
+      view.textContent = lines.length ? lines.join('\n') : '（暂无日志）';
+      if (atBottom) view.scrollTop = view.scrollHeight;
+    } catch (ex) {
+      view.textContent = ex.message;
+    }
+  };
+
+  $('#load-logs', root).addEventListener('click', refresh);
+  levelSelect.addEventListener('change', refresh);
+
+  stopLogFollow();
+  refresh();
+
+  if (follow.checked) {
+    state.logTimer = setInterval(refresh, 3000);
+  }
+
+  follow.addEventListener('change', () => {
+    stopLogFollow();
+    if (follow.checked) state.logTimer = setInterval(refresh, 3000);
+  });
 }
 
 /* ---------- 弹窗 ---------- */

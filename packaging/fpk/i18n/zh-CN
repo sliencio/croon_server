@@ -1,0 +1,17 @@
+[common]
+displayName="耳畔"
+maintainer="sliencio"
+distributor="Croon"
+distributorUrl="https://github.com/sliencio/croon_server"
+desc="<b>耳畔（Croon）</b> 是一款自托管有声书服务端。把自己的音频文件或 WebDAV 目录挂进来，在多端同步进度收听。<br/>支持本地目录、WebDAV 与 .strm 指针文件。"
+
+[install]
+stepTitle="应用配置"
+portLabel="访问端口"
+portRequired="请输入端口号"
+portPattern="端口号必须是数字"
+storageHelpText="首次登录使用管理员账号 <b>admin</b>，密码 <b>admin123</b>，登录后请立即修改。<br/>安装完成后，在应用的「管理 → 媒体源」里填写有声书所在目录，然后点扫描。"
+
+[uninstall]
+stepTitle="确认卸载"
+helpText="卸载会保留数据目录中的数据库和配置；如需彻底清理，请手动删除应用数据目录。"
