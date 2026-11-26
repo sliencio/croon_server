@@ -15,7 +15,17 @@ func (s *Server) listFavorites(w http.ResponseWriter, r *http.Request) {
 	limit := clamp(queryInt(r, "limit", 50), 1, 200)
 	offset := clamp(queryInt(r, "offset", 0), 0, 1<<20)
 
-	items, total, err := s.catalog.ListFavorites(r.Context(), p.MemberID, limit, offset)
+	ids, restricted, err := s.allowedSourceIDs(r.Context(), p)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "could not load permissions")
+		return
+	}
+	var filter []int64
+	if restricted {
+		filter = ids
+	}
+
+	items, total, err := s.catalog.ListFavorites(r.Context(), p.MemberID, filter, limit, offset)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "could not list favorites")
 		return
@@ -35,12 +45,17 @@ func (s *Server) addFavorite(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+
+	p, _ := auth.FromContext(r.Context())
+	if !s.canAccessWork(r.Context(), p, workID) {
+		writeError(w, http.StatusNotFound, "not_found", "work does not exist")
+		return
+	}
 	if _, err := s.catalog.GetWork(r.Context(), workID); errors.Is(err, catalog.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "not_found", "work does not exist")
 		return
 	}
 
-	p, _ := auth.FromContext(r.Context())
 	if err := s.catalog.AddFavorite(r.Context(), p.MemberID, workID); err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "could not add favorite")
 		return
@@ -68,7 +83,17 @@ func (s *Server) listRecent(w http.ResponseWriter, r *http.Request) {
 	limit := clamp(queryInt(r, "limit", 20), 1, 100)
 	offset := clamp(queryInt(r, "offset", 0), 0, 1<<20)
 
-	items, total, err := s.catalog.ListRecent(r.Context(), p.MemberID, limit, offset)
+	ids, restricted, err := s.allowedSourceIDs(r.Context(), p)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "could not load permissions")
+		return
+	}
+	var filter []int64
+	if restricted {
+		filter = ids
+	}
+
+	items, total, err := s.catalog.ListRecent(r.Context(), p.MemberID, filter, limit, offset)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "could not list recent")
 		return
@@ -306,7 +331,19 @@ type collectionView struct {
 }
 
 func (s *Server) listCollections(w http.ResponseWriter, r *http.Request) {
-	list, err := s.catalog.ListCollections(r.Context())
+	p, _ := auth.FromContext(r.Context())
+
+	ids, restricted, err := s.allowedSourceIDs(r.Context(), p)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "could not load permissions")
+		return
+	}
+	var filter []int64
+	if restricted {
+		filter = ids
+	}
+
+	list, err := s.catalog.ListCollections(r.Context(), filter)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "could not list collections")
 		return
@@ -383,7 +420,18 @@ func (s *Server) listCollectionWorks(w http.ResponseWriter, r *http.Request) {
 	limit := clamp(queryInt(r, "limit", 100), 1, 200)
 	offset := clamp(queryInt(r, "offset", 0), 0, 1<<20)
 
-	works, total, err := s.catalog.WorksInCollection(r.Context(), id, limit, offset)
+	p, _ := auth.FromContext(r.Context())
+	ids, restricted, err := s.allowedSourceIDs(r.Context(), p)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "could not load permissions")
+		return
+	}
+	var filter []int64
+	if restricted {
+		filter = ids
+	}
+
+	works, total, err := s.catalog.WorksInCollection(r.Context(), id, filter, limit, offset)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "could not list collection works")
 		return

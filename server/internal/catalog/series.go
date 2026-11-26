@@ -8,19 +8,26 @@ import (
 )
 
 // WorksInCollection 列出某个系列下的作品。
-func (r *Repo) WorksInCollection(ctx context.Context, collectionID int64, limit, offset int) ([]Work, int, error) {
+func (r *Repo) WorksInCollection(ctx context.Context, collectionID int64, sourceIDs []int64, limit, offset int) ([]Work, int, error) {
+	clause, filterArgs := sourceClause(sourceIDs)
+
+	countArgs := append([]any{collectionID}, filterArgs...)
 	var total int
 	if err := r.db.QueryRowContext(ctx,
-		`SELECT COUNT(1) FROM works WHERE collection_id = ?`, collectionID).Scan(&total); err != nil {
+		`SELECT COUNT(1) FROM works w WHERE w.collection_id = ?`+clause,
+		countArgs...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
+
+	args := append([]any{collectionID}, filterArgs...)
+	args = append(args, limit, offset)
 
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT `+workColumnsAliased+`
 		 FROM works w
-		 WHERE w.collection_id = ?
+		 WHERE w.collection_id = ?`+clause+`
 		 ORDER BY w.title, w.id
-		 LIMIT ? OFFSET ?`, collectionID, limit, offset)
+		 LIMIT ? OFFSET ?`, args...)
 	if err != nil {
 		return nil, 0, err
 	}

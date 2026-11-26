@@ -98,7 +98,17 @@ func (s *Server) getPlaylist(w http.ResponseWriter, r *http.Request) {
 	}
 	p, _ := auth.FromContext(r.Context())
 
-	works, err := s.catalog.PlaylistWorks(r.Context(), p.MemberID, id)
+	ids, restricted, err := s.allowedSourceIDs(r.Context(), p)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "could not load permissions")
+		return
+	}
+	var filter []int64
+	if restricted {
+		filter = ids
+	}
+
+	works, err := s.catalog.PlaylistWorks(r.Context(), p.MemberID, id, filter)
 	if errors.Is(err, catalog.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "not_found", "playlist does not exist")
 		return

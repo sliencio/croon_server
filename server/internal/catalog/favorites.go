@@ -62,21 +62,28 @@ func (r *Repo) IsFavorite(ctx context.Context, memberID, workID int64) (bool, er
 	return n > 0, err
 }
 
-func (r *Repo) ListFavorites(ctx context.Context, memberID int64, limit, offset int) ([]Favored, int, error) {
+func (r *Repo) ListFavorites(ctx context.Context, memberID int64, sourceIDs []int64, limit, offset int) ([]Favored, int, error) {
+	clause, filterArgs := sourceClause(sourceIDs)
+
+	countArgs := append([]any{memberID}, filterArgs...)
 	var total int
 	if err := r.db.QueryRowContext(ctx,
-		`SELECT COUNT(1) FROM favorites WHERE member_id = ?`, memberID).Scan(&total); err != nil {
+		`SELECT COUNT(1)
+		 FROM favorites f JOIN works w ON w.id = f.work_id
+		 WHERE f.member_id = ?`+clause, countArgs...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
+
+	args := append([]any{memberID}, filterArgs...)
+	args = append(args, limit, offset)
 
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT `+workColumnsAliased+`, f.created_at
 		 FROM favorites f
 		 JOIN works w ON w.id = f.work_id
-		 WHERE f.member_id = ?
+		 WHERE f.member_id = ?`+clause+`
 		 ORDER BY f.created_at DESC
-		 LIMIT ? OFFSET ?`,
-		memberID, limit, offset)
+		 LIMIT ? OFFSET ?`, args...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -98,22 +105,29 @@ type Recent struct {
 	Position Position
 }
 
-func (r *Repo) ListRecent(ctx context.Context, memberID int64, limit, offset int) ([]Recent, int, error) {
+func (r *Repo) ListRecent(ctx context.Context, memberID int64, sourceIDs []int64, limit, offset int) ([]Recent, int, error) {
+	clause, filterArgs := sourceClause(sourceIDs)
+
+	countArgs := append([]any{memberID}, filterArgs...)
 	var total int
 	if err := r.db.QueryRowContext(ctx,
-		`SELECT COUNT(1) FROM listening WHERE member_id = ?`, memberID).Scan(&total); err != nil {
+		`SELECT COUNT(1)
+		 FROM listening l JOIN works w ON w.id = l.work_id
+		 WHERE l.member_id = ?`+clause, countArgs...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
+
+	args := append([]any{memberID}, filterArgs...)
+	args = append(args, limit, offset)
 
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT `+workColumnsAliased+`,
 		        l.track_id, l.offset_ms, l.revision, l.finished, l.touched_at
 		 FROM listening l
 		 JOIN works w ON w.id = l.work_id
-		 WHERE l.member_id = ?
+		 WHERE l.member_id = ?`+clause+`
 		 ORDER BY l.touched_at DESC
-		 LIMIT ? OFFSET ?`,
-		memberID, limit, offset)
+		 LIMIT ? OFFSET ?`, args...)
 	if err != nil {
 		return nil, 0, err
 	}

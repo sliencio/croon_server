@@ -87,7 +87,7 @@ func (r *Repo) DeletePlaylist(ctx context.Context, memberID, id int64) error {
 	return nil
 }
 
-func (r *Repo) PlaylistWorks(ctx context.Context, memberID, id int64) ([]Work, error) {
+func (r *Repo) PlaylistWorks(ctx context.Context, memberID, id int64, sourceIDs []int64) ([]Work, error) {
 	// 先确认归属，避免越权读别人的书单。
 	var owner int64
 	if err := r.db.QueryRowContext(ctx,
@@ -101,12 +101,15 @@ func (r *Repo) PlaylistWorks(ctx context.Context, memberID, id int64) ([]Work, e
 		return nil, ErrNotFound
 	}
 
+	clause, filterArgs := sourceClause(sourceIDs)
+	args := append([]any{id}, filterArgs...)
+
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT `+workColumnsAliased+`
 		 FROM playlist_items i
 		 JOIN works w ON w.id = i.work_id
-		 WHERE i.playlist_id = ?
-		 ORDER BY i.position`, id)
+		 WHERE i.playlist_id = ?`+clause+`
+		 ORDER BY i.position`, args...)
 	if err != nil {
 		return nil, err
 	}
