@@ -1,0 +1,2 @@
+ALTER TABLE plugins ADD COLUMN content_type TEXT NOT NULL DEFAULT 'audiobook';
+ALTER TABLE plugins ADD COLUMN scrape_default INTEGER NOT NULL DEFAULT 0;

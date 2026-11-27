@@ -22,14 +22,16 @@ const (
 var ErrInvalidWasm = errors.New("invalid wasm module")
 
 type Plugin struct {
-	ID           int64
-	Name         string
-	Kind         string
-	BaseURL      string
-	Token        string
-	Config       string
-	Capabilities []string
-	Enabled      bool
+	ID            int64
+	Name          string
+	Kind          string
+	BaseURL       string
+	Token         string
+	Config        string
+	Capabilities  []string
+	Enabled       bool
+	ContentType   string
+	ScrapeDefault bool
 	// WasmSize 是二进制大小，0 表示没有上传过（列表里只看这个，不读 BLOB）。
 	WasmSize  int64
 	LastSeen  *string
@@ -50,7 +52,7 @@ func scanPlugins(rows interface {
 		var lastSeen *string
 		if err := rows.Scan(
 			&p.ID, &p.Name, &p.BaseURL, &p.Token, &caps, &enabled,
-			&lastSeen, &p.CreatedAt, &p.Kind, &p.Config, &wasmSize,
+			&lastSeen, &p.CreatedAt, &p.Kind, &p.Config, &wasmSize, &p.ContentType, &p.ScrapeDefault,
 		); err != nil {
 			return nil, err
 		}
@@ -70,7 +72,7 @@ func scanPlugins(rows interface {
 }
 
 const pluginColumns = `id, name, base_url, token, capabilities, enabled, last_seen, created_at, kind, config,
-	COALESCE((SELECT size FROM plugin_wasm w WHERE w.plugin_id = plugins.id), 0)`
+	COALESCE((SELECT size FROM plugin_wasm w WHERE w.plugin_id = plugins.id), 0), content_type, scrape_default`
 
 func (r *Repo) ListPlugins(ctx context.Context) ([]Plugin, error) {
 	rows, err := r.db.QueryContext(ctx,
@@ -232,8 +234,10 @@ func (r *Repo) PluginWasm(ctx context.Context, id int64) ([]byte, error) {
 
 // PluginPatch 是 PATCH /plugins/{id} 能改的字段。
 type PluginPatch struct {
-	Enabled *bool
-	Config  *string
+	Enabled       *bool
+	Config        *string
+	ContentType   *string
+	ScrapeDefault *bool
 }
 
 func (r *Repo) UpdatePlugin(ctx context.Context, id int64, patch PluginPatch) (Plugin, error) {
@@ -241,6 +245,39 @@ func (r *Repo) UpdatePlugin(ctx context.Context, id int64, patch PluginPatch) (P
 		return Plugin{}, err
 	}
 
+	if patch.ContentType != nil || patch.ScrapeDefault != nil {
+		p, err := r.GetPlugin(ctx, id)
+		if err != nil {
+			return Plugin{}, err
+		}
+		ct := p.ContentType
+		if patch.ContentType != nil {
+			ct = *patch.ContentType
+		}
+		if ct != ContentAudiobook && ct != ContentMusic {
+			return Plugin{}, errors.New("invalid content type")
+		}
+		def := p.ScrapeDefault
+		if patch.ScrapeDefault != nil {
+			def = *patch.ScrapeDefault
+		}
+		tx, err := r.db.BeginTx(ctx, nil)
+		if err != nil {
+			return Plugin{}, err
+		}
+		defer tx.Rollback()
+		if def {
+			if _, err = tx.ExecContext(ctx, `UPDATE plugins SET scrape_default = 0 WHERE content_type = ? AND id != ?`, ct, id); err != nil {
+				return Plugin{}, err
+			}
+		}
+		if _, err = tx.ExecContext(ctx, `UPDATE plugins SET content_type = ?, scrape_default = ? WHERE id = ?`, ct, def, id); err != nil {
+			return Plugin{}, err
+		}
+		if err = tx.Commit(); err != nil {
+			return Plugin{}, err
+		}
+	}
 	if patch.Config != nil {
 		cfg, err := normalizePluginConfig(*patch.Config)
 		if err != nil {
