@@ -1094,10 +1094,20 @@ audio.addEventListener('timeupdate', () => {
   if (!dur) return;
   $('#p-cur').textContent = fmtDur(audio.currentTime * 1000);
   $('#p-dur').textContent = fmtDur(dur * 1000);
-  $('#p-seek').value = String(Math.round((audio.currentTime / dur) * 1000));
+  setSeekValue(Math.round((audio.currentTime / dur) * 1000));
 });
 
-$('#p-seek').addEventListener('input', () => { state.seeking = true; });
+// 滑块已播部分靠 CSS 变量上色，值改了要同步过去，否则整条都是灰的。
+function setSeekValue(value) {
+  const seek = $('#p-seek');
+  seek.value = String(value);
+  seek.style.setProperty('--fill', (Number(value) / 10) + '%');
+}
+
+$('#p-seek').addEventListener('input', (e) => {
+  state.seeking = true;
+  e.target.style.setProperty('--fill', (Number(e.target.value) / 10) + '%');
+});
 $('#p-seek').addEventListener('change', () => {
   const dur = audio.duration || 0;
   if (dur) audio.currentTime = (Number($('#p-seek').value) / 1000) * dur;
