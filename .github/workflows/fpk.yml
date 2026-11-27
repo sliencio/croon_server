@@ -94,6 +94,8 @@ jobs:
         uses: ./.github/actions/setup-fnpack
 
       - name: Build .fpk
+        env:
+          SUFFIX: ${{ matrix.suffix }}
         run: |
           set -euo pipefail
           fnpack build --directory packaging/fpk
@@ -103,6 +105,11 @@ jobs:
             echo "::error::fnpack 没有产出 .fpk"
             exit 1
           fi
+          # fnpack 的产物名不含架构，两个矩阵任务的产物同名，
+          # 合并进同一个 Release 时会互相覆盖，这里带上版本与架构。
+          for f in dist/*.fpk; do
+            mv "$f" "dist/croon-server_${VERSION}_${SUFFIX}.fpk"
+          done
           ls -lh dist/
 
       - uses: actions/upload-artifact@v4
