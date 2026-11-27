@@ -18,7 +18,7 @@ type MusicArtist struct {
 // ListMusicArtists 列出音乐库里出现过的歌手及其专辑 / 歌曲数量。
 // q 匹配歌手名；sourceIDs 的语义与作品列表一致（nil = 不限制）。
 func (r *Repo) ListMusicArtists(ctx context.Context, query string, sourceIDs []int64, limit, offset int) ([]MusicArtist, int, error) {
-	base := ` FROM works w LEFT JOIN tracks t ON t.work_id = w.id
+	base := ` FROM works w LEFT JOIN tracks t ON t.work_id = w.id LEFT JOIN music_metadata m ON m.track_id = t.id
 	          WHERE w.content_type = 'music'`
 	args := []any{}
 
@@ -27,22 +27,22 @@ func (r *Repo) ListMusicArtists(ctx context.Context, query string, sourceIDs []i
 	args = append(args, filterArgs...)
 
 	if q := strings.TrimSpace(query); q != "" {
-		base += ` AND w.author LIKE ?`
+		base += ` AND COALESCE(NULLIF(m.artist, ''), w.author) LIKE ?`
 		args = append(args, "%"+q+"%")
 	}
 
 	var total int
 	if err := r.db.QueryRowContext(ctx,
-		`SELECT COUNT(DISTINCT w.author)`+base, args...).Scan(&total); err != nil {
+		`SELECT COUNT(DISTINCT COALESCE(NULLIF(m.artist, ''), w.author))`+base, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 
 	args = append(args, limit, offset)
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT w.author, COUNT(DISTINCT w.id), COUNT(t.id), COALESCE(SUM(t.duration_ms), 0)`+
+		`SELECT COALESCE(NULLIF(m.artist, ''), w.author), COUNT(DISTINCT COALESCE(NULLIF(m.album_key, ''), 'work:' || w.id)), COUNT(t.id), COALESCE(SUM(t.duration_ms), 0)`+
 			base+`
-		 GROUP BY w.author
-		 ORDER BY w.author COLLATE NOCASE, w.author
+		 GROUP BY 1
+		 ORDER BY 1 COLLATE NOCASE, 1
 		 LIMIT ? OFFSET ?`, args...)
 	if err != nil {
 		return nil, 0, err
@@ -63,23 +63,27 @@ func (r *Repo) ListMusicArtists(ctx context.Context, query string, sourceIDs []i
 // Song 是音乐库里的一首歌，带上它所属专辑的信息。
 // 专辑即作品：封面和歌手都归在专辑上。
 type Song struct {
-	TrackID    int64
-	WorkID     int64
-	Ordinal    int
-	Title      string
-	FilePath   string
-	DurationMS int64
-	ByteSize   int64
-	AlbumTitle string
-	Artist     string
-	CoverPath  *string
+	TrackID     int64
+	WorkID      int64
+	Ordinal     int
+	Title       string
+	FilePath    string
+	DurationMS  int64
+	ByteSize    int64
+	AlbumTitle  string
+	Artist      string
+	CoverPath   *string
+	AlbumArtist string
+	AlbumKey    string
+	TrackCover  bool
 }
 
 // SongFilter 是歌曲列表的筛选条件，零值表示不限制。
 type SongFilter struct {
-	Query   string // 歌曲名 / 专辑名 / 歌手任一命中
-	Artist  string // 精确匹配歌手
-	AlbumID int64  // 只取某张专辑
+	Query    string // 歌曲名 / 专辑名 / 歌手任一命中
+	Artist   string // 精确匹配歌手
+	AlbumID  int64  // 只取原目录下的歌曲
+	AlbumKey string // 只取识别出的专辑
 }
 
 // ListMusicSongs 分页列出音乐库的歌曲，按专辑名、音轨序号排序。
@@ -92,22 +96,26 @@ func (r *Repo) ListMusicSongs(ctx context.Context, f SongFilter, sourceIDs []int
 	args = append(args, filterArgs...)
 
 	if artist := strings.TrimSpace(f.Artist); artist != "" {
-		where += ` AND w.author = ?`
+		where += ` AND COALESCE(NULLIF(m.artist, ''), w.author) = ?`
 		args = append(args, artist)
 	}
 	if f.AlbumID > 0 {
 		where += ` AND w.id = ?`
 		args = append(args, f.AlbumID)
 	}
+	if f.AlbumKey != "" {
+		where += " AND m.album_key = ?"
+		args = append(args, f.AlbumKey)
+	}
 	if q := strings.TrimSpace(f.Query); q != "" {
 		like := "%" + q + "%"
-		where += ` AND (t.title LIKE ? OR w.title LIKE ? OR w.author LIKE ?)`
-		args = append(args, like, like, like)
+		where += ` AND (t.title LIKE ? OR w.title LIKE ? OR COALESCE(NULLIF(m.artist, ''), w.author) LIKE ? OR m.album_title LIKE ?)`
+		args = append(args, like, like, like, like)
 	}
 
 	var total int
 	if err := r.db.QueryRowContext(ctx,
-		`SELECT COUNT(1) FROM tracks t JOIN works w ON w.id = t.work_id`+where,
+		`SELECT COUNT(1) FROM tracks t JOIN works w ON w.id = t.work_id LEFT JOIN music_metadata m ON m.track_id = t.id`+where,
 		args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
@@ -115,9 +123,10 @@ func (r *Repo) ListMusicSongs(ctx context.Context, f SongFilter, sourceIDs []int
 	args = append(args, limit, offset)
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT t.id, t.work_id, t.ordinal, t.title, t.file_path, t.duration_ms, t.byte_size,
-		        w.title, w.author, w.cover_path
-		 FROM tracks t JOIN works w ON w.id = t.work_id`+where+`
-		 ORDER BY w.title COLLATE NOCASE, t.ordinal, t.id
+		        COALESCE(NULLIF(m.album_title, ''), w.title), COALESCE(NULLIF(m.artist, ''), w.author),
+                w.cover_path, COALESCE(m.album_artist, ''), COALESCE(m.album_key, ''), m.cover_path
+		 FROM tracks t JOIN works w ON w.id = t.work_id LEFT JOIN music_metadata m ON m.track_id = t.id`+where+`
+		 ORDER BY COALESCE(NULLIF(m.album_title, ''), w.title) COLLATE NOCASE, t.ordinal, t.id
 		 LIMIT ? OFFSET ?`, args...)
 	if err != nil {
 		return nil, 0, err
@@ -127,10 +136,14 @@ func (r *Repo) ListMusicSongs(ctx context.Context, f SongFilter, sourceIDs []int
 	out := []Song{}
 	for rows.Next() {
 		var s Song
-		var cover sql.NullString
+		var cover, songCover sql.NullString
 		if err := rows.Scan(&s.TrackID, &s.WorkID, &s.Ordinal, &s.Title, &s.FilePath,
-			&s.DurationMS, &s.ByteSize, &s.AlbumTitle, &s.Artist, &cover); err != nil {
+			&s.DurationMS, &s.ByteSize, &s.AlbumTitle, &s.Artist, &cover, &s.AlbumArtist, &s.AlbumKey, &songCover); err != nil {
 			return nil, 0, err
+		}
+		if songCover.Valid {
+			s.TrackCover = true
+			cover = songCover
 		}
 		if cover.Valid {
 			s.CoverPath = &cover.String

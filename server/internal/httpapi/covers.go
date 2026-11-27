@@ -104,8 +104,11 @@ func (s *Server) serveCover(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// cover_path 只由服务端写入（covers/<id>.<ext>），不接受客户端传路径。
-	full := filepath.Join(s.dataDir, filepath.Clean(*work.CoverPath))
+	s.serveStoredCover(w, r, *work.CoverPath)
+}
+
+func (s *Server) serveStoredCover(w http.ResponseWriter, r *http.Request, path string) {
+	full := filepath.Join(s.dataDir, filepath.Clean(path))
 	if !strings.HasPrefix(full, filepath.Join(s.dataDir, "covers")+string(os.PathSeparator)) {
 		writeError(w, http.StatusNotFound, "not_found", "cover does not exist")
 		return

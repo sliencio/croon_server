@@ -131,6 +131,7 @@ function showLogin() {
 }
 
 function logout() {
+  $('#now-playing')?.close();
   state.token = '';
   state.member = null;
   state.current = null;
@@ -302,37 +303,81 @@ async function loadMusicLibrary(tab = state.musicTab || 'songs', artist = '') {
   const q = state.musicQuery || '';
   let data;
   if (tab === 'songs') data = await listAll('/music/songs', 'songs', { q, ...(artist ? { artist } : {}) });
-  else if (tab === 'albums') data = await listAll('/works', 'works', { content_type: 'music', q });
+  else if (tab === 'albums') data = groupMusicAlbums(await listAll('/music/songs', 'songs', { q }));
   else if (tab === 'artists') data = await listAll('/music/artists', 'artists', { q });
   else data = (await api('/playlists?content_type=music')).playlists || [];
   if (state.contentType !== 'music' || state.musicTab !== tab) return;
   const names = { songs: '歌曲', albums: '专辑', artists: '歌手', playlists: '歌单' };
   root.innerHTML = `<div class="page-heading"><div><h1>音乐库</h1><p class="muted">所有你喜欢的声音，都在这里。</p></div>${modeSwitch()}</div>
     <div class="music-tabs">${Object.entries(names).map(([key, label]) => `<button data-tab="${key}" class="${tab === key ? 'active' : ''}">${label}</button>`).join('')}</div>
-    <div class="library-tools"><input id="music-search" value="${esc(q)}" placeholder="搜索歌曲、专辑或歌手"><span class="muted">${artist ? `歌手：${esc(artist)}` : ''}</span>${tab === 'songs' && data.length ? '<button id="play-all" class="primary">▶　播放全部</button>' : ''}</div>
+    <div class="library-tools"><input id="music-search" value="${esc(q)}" placeholder="搜索歌曲、专辑或歌手"><span class="muted">${artist ? `歌手：${esc(artist)}` : ''}</span>${tab === 'songs' && data.length ? '<button id="play-all" class="primary">▶　播放全部</button>' : ''}${state.member.admin ? '<button id="music-scrape-all">一键刮削音乐</button>' : ''}</div>
     <div class="section-heading"><h2>${artist ? esc(artist) : '全部' + names[tab]}</h2><span class="muted">${data.length} ${tab === 'songs' ? '首' : tab === 'albums' ? '张' : tab === 'artists' ? '位' : '个'}</span></div>
-    <div id="music-content">${tab === 'songs' ? songsHTML(data) : tab === 'albums' ? `<div class="grid">${data.map((w) => cardHTML(w)).join('')}</div>` : tab === 'artists' ? `<div class="music-list">${data.map((a, i) => `<button class="artist-row" data-artist="${i}"><strong>${esc(a.name || '未知歌手')}</strong><span class="muted">${a.album_count} 张专辑 · ${a.track_count} 首歌曲</span><span>→</span></button>`).join('')}</div>` : `<div class="music-list">${data.map((pl) => `<button class="artist-row" data-list="${pl.id}"><strong>${esc(pl.title)}</strong><span class="muted">${pl.item_count} 首歌曲</span><span>→</span></button>`).join('')}</div>`}${data.length ? '' : '<p class="empty compact-empty">暂无内容</p>'}</div>`;
+    <div id="music-content">${tab === 'songs' ? songsHTML(data) : tab === 'albums' ? `<div class="grid">${data.map(album => albumCardHTML(album)).join('')}</div>` : tab === 'artists' ? `<div class="music-list">${data.map((a, i) => `<button class="artist-row" data-artist="${i}"><strong>${esc(a.name || '未知歌手')}</strong><span class="muted">${a.album_count} 张专辑 · ${a.track_count} 首歌曲</span><span>→</span></button>`).join('')}</div>` : `<div class="music-list">${data.map((pl) => `<button class="artist-row" data-list="${pl.id}"><strong>${esc(pl.title)}</strong><span class="muted">${pl.item_count} 首歌曲</span><span>→</span></button>`).join('')}</div>`}${data.length ? '' : '<p class="empty compact-empty">暂无内容</p>'}</div>`;
   bindMode(root);
   $$('[data-tab]', root).forEach((el) => el.addEventListener('click', () => loadMusicLibrary(el.dataset.tab).catch((ex) => toast(ex.message))));
   let timer;
   $('#music-search', root).addEventListener('input', (e) => { clearTimeout(timer); const value = e.target.value; timer = setTimeout(() => { state.musicQuery = value.trim(); loadMusicLibrary(tab).then(() => { const input = $('#music-search'); if (input) { input.focus(); input.setSelectionRange(input.value.length, input.value.length); } }).catch((ex) => toast(ex.message)); }, 350); });
   $('#play-all', root)?.addEventListener('click', () => playSong(data[0], data));
+  $('#music-scrape-all', root)?.addEventListener('click', () => openMusicScrape());
   bindSongs(root, data);
   bindCards(root);
+  $$('[data-music-album]', root).forEach(el => el.addEventListener('click', () => {
+    openMusicAlbum(data[Number(el.dataset.musicAlbum)].songs[0]).catch(ex => toast(ex.message));
+  }));
   $$('[data-artist]', root).forEach((el) => el.addEventListener('click', () => loadMusicLibrary('songs', data[Number(el.dataset.artist)].name).catch((ex) => toast(ex.message))));
   $$('[data-list]', root).forEach((el) => el.addEventListener('click', async () => { try { const list = await api('/playlists/' + el.dataset.list); const songs = list.songs || []; $('#music-content', root).innerHTML = `<div class="section-heading"><h2>${esc(list.playlist.title)}</h2></div>${songsHTML(songs)}`; bindSongs(root, songs); } catch (ex) { toast(ex.message); } }));
   showView('shelf');
 }
 
+async function openMusicAlbum(song) {
+  const songs = await listAll('/music/songs', 'songs', song.album_key ? {album_key: song.album_key} : {album_id: song.work_id});
+  const visible = song.album_key ? songs : songs.filter(row => !row.album_key);
+  const root = $('#view-shelf');
+  root.innerHTML = `<div class="section-heading"><h2>${esc(song.album_title)}</h2><button id="back-albums">返回专辑</button><button id="open-album-source">打开来源目录</button></div>${songsHTML(visible)}`;
+  $('#back-albums', root).onclick = () => loadMusicLibrary('albums').catch(ex => toast(ex.message));
+  $('#open-album-source', root).onclick = () => openWork(song.work_id);
+  bindSongs(root, visible);
+  showView('shelf');
+}
+
+function groupMusicAlbums(songs) {
+  const albums = new Map();
+  for (const song of songs) {
+    const key = song.album_key || 'directory:' + song.work_id;
+    if (!albums.has(key)) albums.set(key, { title: song.album_title, artist: song.album_artist || song.artist, songs: [] });
+    albums.get(key).songs.push(song);
+  }
+  return [...albums.values()].map((album, index) => ({ ...album, index }));
+}
+
+function songCoverHTML(song, className) {
+  if (!song.track_cover) return coverHTML({id: song.work_id, title: song.album_title, cover_path: song.cover_path}, className);
+  return `<div class="${className}"><img src="tracks/${song.id}/cover?token=${encodeURIComponent(state.token)}" alt=""></div>`;
+}
+
+function albumCardHTML(album) {
+  const cover = album.songs.find(song => song.cover_path) || album.songs[0];
+  return `<button class="card" data-music-album="${album.index}">
+    ${songCoverHTML(cover, 'cover')}
+    <span class="card-body"><strong class="card-title">${esc(album.title)}</strong>
+      <span class="card-meta">${esc(album.artist || '未知歌手')} · ${album.songs.length} 首</span>
+    </span>
+  </button>`;
+}
+
 function songsHTML(songs) {
   if (!songs.length) return '';
-  return `<div class="music-list"><div class="song-row song-head"><span>歌曲</span><span>歌手</span><span>专辑</span><span>时长</span></div>${songs.map((s, i) => `<button class="song-row" data-song="${i}"><span class="song-name">${coverHTML({ id: s.work_id, title: s.album_title, cover_path: s.cover_path }, 'cover song-cover')}<span class="song-index">${String(i + 1).padStart(2, '0')}</span><strong>${esc(s.title)}</strong></span><span>${esc(s.artist || '未知歌手')}</span><span class="song-album-link" role="link" tabindex="0" data-album-work="${s.work_id}" title="打开专辑">${esc(s.album_title)}</span><span>${fmtDur(s.duration_ms)}</span></button>`).join('')}</div>`;
+  return `<div class="music-list"><div class="song-row song-head"><span>歌曲</span><span>歌手</span><span>专辑</span><span>时长</span></div>${songs.map((s, i) => `<button class="song-row" data-song="${i}"><span class="song-name">${songCoverHTML(s, 'cover song-cover')}<span class="song-index">${String(i + 1).padStart(2, '0')}</span><strong>${esc(s.title)}</strong></span><span>${esc(s.artist || '未知歌手')}</span><span class="song-album-link" role="link" tabindex="0" data-album-song="${i}" title="打开专辑">${esc(s.album_title)}</span><span>${fmtDur(s.duration_ms)}</span></button>`).join('')}</div>`;
 }
 
 function bindSongs(root, songs) {
   $$('[data-song]', root).forEach((el) => el.addEventListener('click', () => playSong(songs[Number(el.dataset.song)], songs)));
-  $$('[data-album-work]', root).forEach(el => {
-    const open = e => { e.stopPropagation(); e.preventDefault(); openWork(Number(el.dataset.albumWork)); };
+  $$('[data-album-song]', root).forEach(el => {
+    const open = e => {
+      e.stopPropagation();
+      e.preventDefault();
+      openMusicAlbum(songs[Number(el.dataset.albumSong)]).catch(ex => toast(ex.message));
+    };
     el.addEventListener('click', open); el.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') open(e); });
   });
 }
@@ -350,6 +395,7 @@ async function playSong(song, queue, alreadySaved = false) {
     await startPlayback(index, 0, false, { work: detail.work, tracks: tracks.tracks, position: detail.position }, true);
     state.playQueue = queue;
     state.queueIndex = queue.findIndex((item) => item.id === song.id);
+    updateNowPlaying();
   } catch (ex) { toast(ex.message); }
 }
 
@@ -941,6 +987,7 @@ function renderDetail(detail, collections = []) {
   const scrapeBtn = $('#scrape-work');
   if (scrapeBtn) {
     scrapeBtn.addEventListener('click', async () => {
+      if (music) { openMusicScrape(w.id); return; }
       scrapeBtn.disabled = true;
       scrapeBtn.textContent = '刮削中…';
       try {
@@ -1198,6 +1245,7 @@ async function startPlayback(index, offsetMs, fromPlayer = false, suppliedSource
   $('#p-next').title = music ? '下一首' : '下一章';
   $('#p-rate').hidden = music;
   highlightTrack(index);
+  updateNowPlaying();
   startSaving();
 }
 
@@ -1313,6 +1361,7 @@ $('#p-mode').addEventListener('click', () => {
   const labels = { sequence: ['↻', '列表循环'], single: ['↻¹', '单曲循环'], shuffle: ['⤨', '随机播放'] };
   $('#p-mode').textContent = labels[state.playMode][0];
   $('#p-mode').title = labels[state.playMode][1];
+  syncNowControls();
   toast(labels[state.playMode][1]);
 });
 $('#p-queue').addEventListener('click', () => {
@@ -1329,9 +1378,10 @@ $('#p-queue').addEventListener('click', () => {
   });
 });
 
-audio.addEventListener('play', () => { $('#p-toggle').textContent = '⏸'; });
+audio.addEventListener('play', () => { $('#p-toggle').textContent = '⏸'; syncNowControls(); });
 audio.addEventListener('pause', () => {
   $('#p-toggle').textContent = '▶';
+  syncNowControls();
   savePosition();
 });
 
@@ -1342,6 +1392,7 @@ audio.addEventListener('timeupdate', () => {
   $('#p-cur').textContent = fmtDur(audio.currentTime * 1000);
   $('#p-dur').textContent = fmtDur(dur * 1000);
   setSeekValue(Math.round((audio.currentTime / dur) * 1000));
+  syncNowProgress();
 });
 
 // 滑块已播部分靠 CSS 变量上色，值改了要同步过去，否则整条都是灰的。
@@ -1368,7 +1419,166 @@ audio.addEventListener('ended', () => {
 
 $('#p-rate').addEventListener('change', () => {
   audio.playbackRate = Number($('#p-rate').value);
+  syncNowControls();
 });
+
+const nowPlaying = $('#now-playing');
+let nowTab, nowTrackID, nowMetadata, nowLyrics = [], nowQueue, nowQueueIndex;
+
+$('#p-details').onclick = () => {
+  if (!state.playback || nowPlaying.open) return;
+  nowTab = null;
+  nowTrackID = null;
+  nowPlaying.showModal();
+  updateNowPlaying();
+};
+$('#now-close').onclick = () => nowPlaying.close();
+$$('[data-player-control]', nowPlaying).forEach(button => {
+  button.onclick = () => $('#' + button.dataset.playerControl).click();
+});
+$('#now-rate').onchange = e => {
+  $('#p-rate').value = e.target.value;
+  $('#p-rate').dispatchEvent(new Event('change'));
+};
+$('#now-volume').oninput = e => { audio.volume = Number(e.target.value); };
+$('#now-seek').oninput = e => {
+  state.seeking = true;
+  e.target.style.setProperty('--fill', Number(e.target.value) / 10 + '%');
+};
+$('#now-seek').onchange = e => {
+  if (Number.isFinite(audio.duration)) audio.currentTime = Number(e.target.value) / 1000 * audio.duration;
+  state.seeking = false;
+  syncNowProgress();
+  savePosition();
+};
+nowPlaying.addEventListener('close', () => { state.seeking = false; });
+
+function syncNowControls() {
+  if (!nowPlaying.open) return;
+  const music = state.playback.work.content_type === 'music';
+  nowPlaying.classList.toggle('now-music', music);
+  nowPlaying.classList.toggle('now-paused', audio.paused);
+  const toggle = $('[data-player-control="p-toggle"]', nowPlaying);
+  toggle.textContent = audio.paused ? '▶' : 'Ⅱ';
+  toggle.setAttribute('aria-label', audio.paused ? '播放' : '暂停');
+  const mode = $('[data-player-control="p-mode"]', nowPlaying);
+  mode.textContent = $('#p-mode').textContent;
+  mode.title = $('#p-mode').title;
+  mode.hidden = !music;
+  $('[data-player-control="p-back15"]', nowPlaying).hidden = music;
+  $('[data-player-control="p-forward15"]', nowPlaying).hidden = music;
+  $('#now-rate').hidden = music;
+  $('#now-rate').value = $('#p-rate').value;
+  $('#now-volume-label').hidden = !music;
+  $('#now-volume').value = audio.volume;
+}
+
+function syncNowProgress() {
+  if (!nowPlaying.open) return;
+  const seek = $('#now-seek');
+  const duration = Number.isFinite(audio.duration) ? audio.duration : 0;
+  const value = duration ? Math.round(audio.currentTime / duration * 1000) : 0;
+  seek.value = value;
+  seek.style.setProperty('--fill', value / 10 + '%');
+  $('#now-time').textContent = `${fmtDur(audio.currentTime * 1000)} / ${fmtDur(duration * 1000)}`;
+  if (nowTab !== 'lyrics') return;
+  let active = nowLyrics.length - 1;
+  while (active >= 0 && (nowLyrics[active].time === null || nowLyrics[active].time > audio.currentTime)) active--;
+  const display = $('#now-content');
+  const current = display.querySelector('.current');
+  const line = active < 0 ? null : display.children[active];
+  if (current !== line) {
+    current?.classList.remove('current');
+    line?.classList.add('current');
+    if (line) display.scrollTop = line.offsetTop - display.offsetTop - (display.clientHeight - line.clientHeight) / 2;
+  }
+}
+
+function parseLyrics(text) {
+  const timed = [], plain = [];
+  for (const line of (text || '').split(/\r?\n/)) {
+    const stamps = [...line.matchAll(/\[(\d+):(\d+(?:[.:]\d+)?)\]/g)];
+    const words = line.replace(/\[[^\]]*\]/g, '').trim();
+    if (!words) continue;
+    for (const stamp of stamps) timed.push({text: words, time: Number(stamp[1]) * 60 + Number(stamp[2].replace(':', '.'))});
+    if (!stamps.length) plain.push({text: words, time: null});
+  }
+  return timed.length ? timed.sort((a, b) => a.time - b.time) : plain;
+}
+
+function updateNowPlaying() {
+  if (!nowPlaying.open || !state.playback) return;
+  const playback = state.playback;
+  const track = playback.tracks[playback.index];
+  const music = playback.work.content_type === 'music';
+  const queueIndex = state.playQueue ? state.queueIndex : playback.index;
+  const queueChanged = nowQueue !== state.playQueue || nowQueueIndex !== queueIndex;
+  nowQueue = state.playQueue;
+  nowQueueIndex = queueIndex;
+  if (nowTrackID !== track.id || !nowTab) {
+    nowTrackID = track.id;
+    nowMetadata = null;
+    if (music ? !['lyrics', 'queue'].includes(nowTab) : !['chapters', 'about'].includes(nowTab)) {
+      nowTab = music ? 'lyrics' : 'chapters';
+    }
+    if (music) {
+      api('/tracks/' + track.id + '/music-metadata').then(metadata => {
+        if (!nowPlaying.open || nowTrackID !== track.id) return;
+        nowMetadata = metadata;
+        renderNowPlaying();
+      }).catch(() => {});
+    }
+    renderNowPlaying();
+  } else if (queueChanged && nowTab === 'queue') {
+    renderNowPlaying();
+  }
+  syncNowControls();
+  syncNowProgress();
+}
+
+function renderNowPlaying() {
+  const playback = state.playback;
+  const work = playback.work;
+  const track = playback.tracks[playback.index];
+  const music = work.content_type === 'music';
+  $('#now-title').textContent = music ? track.title : work.title;
+  $('#now-subtitle').textContent = music
+    ? [nowMetadata?.artist || work.author, nowMetadata?.album_title || work.title].filter(Boolean).join(' · ')
+    : `第 ${track.ordinal} 章 · ${track.title}`;
+  const artwork = $('.now-artwork', nowPlaying);
+  const song = {id: track.id, work_id: work.id, album_title: work.title, cover_path: work.cover_path, track_cover: Boolean(nowMetadata?.cover_path)};
+  artwork.innerHTML = music ? `<div class="now-record">${songCoverHTML(song, 'cover now-label')}</div><span class="now-arm" aria-hidden="true"></span>` : coverHTML(work, 'cover now-book');
+
+  const tabs = music ? [['lyrics', '歌词'], ['queue', '播放队列']] : [['chapters', '章节'], ['about', '作品资料']];
+  $('#now-tabs').innerHTML = tabs.map(([id, label]) => `<button data-now-tab="${id}" aria-pressed="${nowTab === id}">${label}</button>`).join('');
+  $$('[data-now-tab]', nowPlaying).forEach(button => {
+    button.onclick = () => {
+      nowTab = button.dataset.nowTab;
+      renderNowPlaying();
+      $('[data-now-tab="' + nowTab + '"]', nowPlaying)?.focus();
+    };
+  });
+  const content = $('#now-content');
+  content.className = 'now-content-' + nowTab;
+  if (nowTab === 'lyrics') {
+    nowLyrics = parseLyrics(nowMetadata?.lyrics);
+    content.innerHTML = nowLyrics.length ? nowLyrics.map(line => `<p>${esc(line.text)}</p>`).join('') : '<p class="now-empty">暂无歌词</p>';
+  } else if (nowTab === 'about') {
+    content.innerHTML = `<p>${esc([work.author, work.narrator].filter(Boolean).join(' · '))}</p><p>${esc(work.summary || '暂无简介')}</p>`;
+  } else {
+    const queue = music && state.playQueue ? state.playQueue : playback.tracks;
+    const current = music && state.playQueue ? state.queueIndex : playback.index;
+    content.innerHTML = queue.map((item, i) => `<button class="now-row" data-now-index="${i}" ${i === current ? 'aria-current="true"' : ''}><span>${i + 1}</span><strong>${esc(item.title)}</strong><small>${fmtDur(item.duration_ms)}</small></button>`).join('');
+    $$('[data-now-index]', content).forEach(button => button.onclick = () => {
+      const index = Number(button.dataset.nowIndex);
+      if (music && state.playQueue) playSong(queue[index], queue);
+      else startPlayback(index, 0, true);
+    });
+    const row = content.querySelector('[aria-current]');
+    if (row) content.scrollTop = row.offsetTop - content.offsetTop - 48;
+  }
+  syncNowProgress();
+}
 
 window.addEventListener('beforeunload', () => {
   if (state.playback) navigator.sendBeacon
@@ -1656,6 +1866,78 @@ async function loadLibrary() {
 
 /* ---------- 刮削插件 ---------- */
 
+let musicScrapeRunning = false;
+function openMusicScrape(workID) {
+  if (musicScrapeRunning) { toast('正在逐首刮削音乐'); return; }
+  showModal(`<h3>${workID ? '刮削目录中的歌曲' : '一键刮削音乐'}</h3>
+    <label>刮削插件 <select id="music-scrape-plugin"></select></label>
+    <label class="check-item"><input id="music-scrape-fallback" type="checkbox" checked> 无匹配时尝试其他音乐插件</label>
+    <p id="music-scrape-status" class="muted" role="status">正在读取插件…</p>
+    <div id="music-scrape-results" class="scrape-run-details"></div>
+    <div class="scrape-footer"><button id="music-scrape-close">关闭</button><button id="music-scrape-start" class="primary" disabled>开始刮削</button></div>`, async back => {
+    const start = $('#music-scrape-start', back);
+    const status = $('#music-scrape-status', back);
+    const results = $('#music-scrape-results', back);
+    const select = $('#music-scrape-plugin', back);
+    $('#music-scrape-close', back).onclick = () => back.remove();
+    try {
+      const {plugins} = await api('/plugins');
+      const available = plugins.filter(p => p.enabled && p.content_type === 'music');
+      if (!available.length) {
+        status.textContent = '请在「刮削插件」页启用至少一个适用于音乐的插件。';
+        return;
+      }
+      select.innerHTML = available.map(p => `<option value="${p.id}" ${p.scrape_default ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+      status.textContent = '逐首匹配歌曲，并按匹配到的专辑汇总。';
+      start.disabled = false;
+    } catch (ex) {
+      status.textContent = ex.message;
+      return;
+    }
+    start.onclick = async () => {
+      if (musicScrapeRunning) return;
+      musicScrapeRunning = true;
+      start.disabled = true;
+      results.replaceChildren();
+      const body = {plugin_id: Number(select.value), fallback: $('#music-scrape-fallback', back).checked};
+      let matched = 0, missed = 0, failed = 0;
+      try {
+        const songs = await listAll('/music/songs', 'songs', workID ? {album_id: workID} : {});
+        for (const [index, song] of songs.entries()) {
+          status.textContent = `${index + 1}/${songs.length} · 正在刮削《${song.title}》`;
+          const line = document.createElement('div');
+          try {
+            const result = await api('/tracks/' + song.id + '/scrape', {method: 'POST', body});
+            if (result.matched) {
+              matched++;
+              line.textContent = `成功 · ${song.title} · ${result.album || result.plugin}`;
+              if (result.failures.length) line.textContent += ` · ${result.failures.join('；')}`;
+            } else if (result.failures.length) {
+              failed++;
+              line.textContent = `失败 · ${song.title} · ${result.failures.join('；')}`;
+            } else {
+              missed++;
+              line.textContent = `未匹配 · ${song.title}`;
+            }
+          } catch (ex) {
+            failed++;
+            line.textContent = `失败 · ${song.title} · ${ex.message}`;
+          }
+          results.prepend(line);
+        }
+        status.textContent = `完成 · 成功 ${matched} · 未匹配 ${missed} · 失败 ${failed}`;
+        toast(status.textContent);
+        if (state.view === 'shelf' && state.contentType === 'music') await loadMusicLibrary();
+      } catch (ex) {
+        status.textContent = ex.message;
+      } finally {
+        musicScrapeRunning = false;
+        start.disabled = false;
+      }
+    };
+  });
+}
+
 async function loadPlugins() {
   const root = $('#view-plugins');
   root.innerHTML = '<p class="empty">加载中…</p>';
@@ -1685,7 +1967,7 @@ async function loadPlugins() {
       <h2>刮削插件 ${pluginHelpHTML()}</h2>
       <p class="muted">WASM 插件在服务端沙箱里执行；HTTP 插件是独立服务，实现 POST /scrape。
         为有声书和音乐分别设置默认插件，详情页可选择其他适用插件。</p>
-      <div class="row"><button data-scrape-all="audiobook" class="primary">刮削所有书籍</button><button data-scrape-all="music">刮削所有音乐专辑</button><span id="scrape-all-status" class="muted"></span></div><div id="scrape-all-details" class="scrape-run-details" aria-live="polite"></div>
+      <div class="row"><button data-scrape-all="audiobook" class="primary">刮削所有书籍</button><button data-scrape-all="music">一键刮削音乐</button><span id="scrape-all-status" class="muted"></span></div><div id="scrape-all-details" class="scrape-run-details" aria-live="polite"></div>
       ${pluginRows || '<p class="empty">还没有安装插件</p>'}
 
       <div class="row" style="margin-top:14px">
@@ -1715,6 +1997,7 @@ async function loadPlugins() {
   }));
   $$('[data-scrape-all]', root).forEach(button => button.addEventListener('click', async () => {
     const type = button.dataset.scrapeAll;
+    if (type === 'music') { openMusicScrape(); return; }
     const selected = plugins.plugins.find(p => p.enabled && p.content_type === type && p.scrape_default);
     if (!selected) { toast('请先设置并启用' + (type === 'music' ? '音乐' : '有声书') + '默认插件'); return; }
     const buttons = $$('[data-scrape-all]', root), status = $('#scrape-all-status', root), details = $('#scrape-all-details', root);
@@ -1919,7 +2202,7 @@ async function loadAdmin() {
       <h2>运维</h2>
       <div class="row">
         <span class="grow muted">查看最近的运行日志，排查扫描、播放、WebDAV 之类的问题</span>
-        <button id="open-logs" class="primary">查看系统日志</button>
+        <button id="open-logs" class="primary">系统日志</button><button id="open-plugin-logs">插件日志</button>
       </div>
       <div class="row" style="margin-top:10px">
         <span class="grow muted">备份包含数据库和配置；恢复后服务会自动重启</span>
@@ -1970,7 +2253,8 @@ async function loadAdmin() {
   });
 
   const openLogs = $('#open-logs', root);
-  if (openLogs) openLogs.addEventListener('click', loadLogs);
+  if (openLogs) openLogs.addEventListener('click', () => loadLogs());
+  $('#open-plugin-logs', root)?.addEventListener('click', () => loadLogs('plugin'));
 
   bindRestore(root);
 
@@ -2025,14 +2309,13 @@ function bindRestore(root) {
 
 /* ---------- 系统日志 ---------- */
 
-function loadLogs() {
+function loadLogs(category = 'system') {
   const root = $('#view-logs');
 
   root.innerHTML = `
     <div class="row" style="border:0;padding:0 0 12px">
       <button id="back-admin" class="ghost">← 管理</button>
       <strong style="font-size:16px">日志</strong>
-      <button data-log-tab="system" class="primary">系统</button><button data-log-tab="plugin">插件</button>
       <select id="log-level">
         <option value="info" selected>info 及以上</option>
         <option value="warn">warn 及以上</option>
@@ -2045,6 +2328,7 @@ function loadLogs() {
         <input type="checkbox" id="log-follow" checked><span>自动刷新</span>
       </label>
     </div>
+    <div class="music-tabs" aria-label="日志分类"><button data-log-tab="system">系统日志</button><button data-log-tab="plugin">插件日志</button></div>
     <pre class="log-view log-view-full" id="log-view">加载中…</pre>
   `;
 
@@ -2059,7 +2343,7 @@ function loadLogs() {
     loadAdmin();
   });
 
-  bindLogs(root);
+  bindLogs(root, category);
   showView('logs');
 }
 
@@ -2080,30 +2364,41 @@ function fmtLogEntry(e) {
   return `${when}  ${level}  ${e.message}${extra ? '  ' + extra : ''}`;
 }
 
-function bindLogs(root) {
+function bindLogs(root, category) {
   const view = $('#log-view', root);
   const levelSelect = $('#log-level', root);
   const follow = $('#log-follow', root);
-  let category = 'system';
   if (!view) return;
+  let refreshID = 0;
+  const updateCategory = () => {
+    $$('[data-log-tab]', root).forEach(btn => {
+      const active = btn.dataset.logTab === category;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', active);
+    });
+    $('#download-logs', root).href = 'logs/download?limit=1000&category=' + category + '&token=' + encodeURIComponent(state.token);
+  };
+  updateCategory();
 
   const refresh = async () => {
+    const id = ++refreshID;
     try {
       const data = await api(`/logs?limit=200&level=${levelSelect.value}&category=${category}`);
+      if (id !== refreshID) return;
       const lines = (data.entries || []).map(fmtLogEntry);
       const atBottom = view.scrollTop + view.clientHeight >= view.scrollHeight - 24;
 
       view.textContent = lines.length ? lines.join('\n') : '（暂无日志）';
       if (atBottom) view.scrollTop = view.scrollHeight;
     } catch (ex) {
-      view.textContent = ex.message;
+      if (id === refreshID) view.textContent = ex.message;
     }
   };
 
   $$('[data-log-tab]', root).forEach(btn => btn.addEventListener('click', () => {
     category = btn.dataset.logTab;
-    $$('[data-log-tab]', root).forEach(b => b.classList.toggle('primary', b === btn));
-    $('#download-logs', root).href = 'logs/download?limit=1000&category=' + category + '&token=' + encodeURIComponent(state.token);
+    updateCategory();
+    view.textContent = '加载中…';
     refresh();
   }));
   $('#load-logs', root).addEventListener('click', refresh);

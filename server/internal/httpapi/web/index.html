@@ -65,10 +65,10 @@
 </div>
 
 <div id="player" class="player" hidden>
-  <div class="player-meta">
+  <button type="button" id="p-details" class="player-meta" aria-haspopup="dialog" title="打开播放详情">
     <strong id="p-title">—</strong>
     <span id="p-chapter" class="muted"></span>
-  </div>
+  </button>
 
   <div class="player-controls">
     <button id="p-mode" title="切换播放模式" hidden>↻</button>
@@ -96,6 +96,41 @@
   <button id="p-queue" class="ghost" title="查看播放队列">☷ <span>播放队列</span></button>
   <audio id="audio" preload="metadata"></audio>
 </div>
+
+<dialog id="now-playing" aria-label="正在播放">
+  <header class="now-header">
+    <button id="now-close" aria-label="收起播放详情">⌄</button><span>正在播放</span>
+  </header>
+  <div class="now-body">
+    <div class="now-artwork"></div>
+    <div class="now-info">
+      <h1 id="now-title"></h1>
+      <p id="now-subtitle"></p>
+      <div id="now-tabs" aria-label="播放详情内容"></div>
+      <div id="now-content"></div>
+    </div>
+  </div>
+  <footer class="now-controls">
+    <input id="now-seek" type="range" min="0" max="1000" step="1" value="0" aria-label="播放进度">
+    <div class="now-control-row">
+      <span id="now-time">0:00 / 0:00</span>
+      <div class="now-transport">
+        <button data-player-control="p-back15" aria-label="后退十五秒">↶ 15</button>
+        <button data-player-control="p-prev" aria-label="上一项">⏮</button>
+        <button data-player-control="p-toggle" class="now-toggle" aria-label="播放">▶</button>
+        <button data-player-control="p-next" aria-label="下一项">⏭</button>
+        <button data-player-control="p-forward15" aria-label="前进十五秒">15 ↷</button>
+      </div>
+      <div class="now-options">
+        <button data-player-control="p-mode" aria-label="切换播放模式">↻</button>
+        <label id="now-volume-label">音量 <input id="now-volume" type="range" min="0" max="1" step="0.05" value="1" aria-label="音量"></label>
+        <select id="now-rate" aria-label="倍速">
+          <option value="0.75">0.75×</option><option value="1">1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option>
+        </select>
+      </div>
+    </div>
+  </footer>
+</dialog>
 
 <script src="app.js"></script>
 </body>
