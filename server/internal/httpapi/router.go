@@ -25,24 +25,27 @@ type Options struct {
 	VaultKey    []byte
 	DataDir     string
 	AllowSignup bool
+	// GatewayPrefix 是 fnOS 网关转发时带的路径前缀（如 /app/croon-server），空表示直连。
+	GatewayPrefix string
 	// Shutdown 由进程入口注入：备份恢复要重启才能换掉数据库，这里只负责通知。
 	Shutdown func()
 }
 
 type Server struct {
-	db          *store.DB
-	members     *account.Repo
-	catalog     *catalog.Repo
-	scanner     *scanner.Scanner
-	tok         *auth.Tokenizer
-	events      *events.Hub
-	hooks       *webhook.Dispatcher
-	hls         *hls.Manager
-	logs        *logbuf.Buffer
-	vaultKey    []byte
-	dataDir     string
-	allowSignup bool
-	shutdown    func()
+	db            *store.DB
+	members       *account.Repo
+	catalog       *catalog.Repo
+	scanner       *scanner.Scanner
+	tok           *auth.Tokenizer
+	events        *events.Hub
+	hooks         *webhook.Dispatcher
+	hls           *hls.Manager
+	logs          *logbuf.Buffer
+	vaultKey      []byte
+	dataDir       string
+	allowSignup   bool
+	gatewayPrefix string
+	shutdown      func()
 }
 
 // emit 是 webhook 的安全包装：测试里没挂派发器时什么都不做。
@@ -55,19 +58,20 @@ func (s *Server) emit(ctx context.Context, event string, payload any) {
 
 func New(opts Options) http.Handler {
 	s := &Server{
-		db:          opts.DB,
-		members:     account.NewRepo(opts.DB),
-		catalog:     catalog.NewRepo(opts.DB),
-		scanner:     opts.Scanner,
-		tok:         opts.Tokens,
-		events:      events.NewHub(),
-		hooks:       opts.Hooks,
-		hls:         opts.HLS,
-		logs:        opts.Logs,
-		vaultKey:    opts.VaultKey,
-		dataDir:     opts.DataDir,
-		allowSignup: opts.AllowSignup,
-		shutdown:    opts.Shutdown,
+		db:            opts.DB,
+		members:       account.NewRepo(opts.DB),
+		catalog:       catalog.NewRepo(opts.DB),
+		scanner:       opts.Scanner,
+		tok:           opts.Tokens,
+		events:        events.NewHub(),
+		hooks:         opts.Hooks,
+		hls:           opts.HLS,
+		logs:          opts.Logs,
+		vaultKey:      opts.VaultKey,
+		dataDir:       opts.DataDir,
+		allowSignup:   opts.AllowSignup,
+		gatewayPrefix: opts.GatewayPrefix,
+		shutdown:      opts.Shutdown,
 	}
 
 	mux := http.NewServeMux()
@@ -203,7 +207,11 @@ func New(opts Options) http.Handler {
 	// 放在最后：更具体的路由优先匹配，这里兜底静态资源。
 	mux.Handle("GET /", s.serveWeb())
 
-	return recoverPanic(mux)
+	var handler http.Handler = mux
+	if s.gatewayPrefix != "" {
+		handler = withGatewayPrefix(s.gatewayPrefix, handler)
+	}
+	return recoverPanic(handler)
 }
 
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {
