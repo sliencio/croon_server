@@ -6,7 +6,7 @@ PID_FILE="${TRIM_PKGVAR}/app.pid"
 DATA_DIR="${TRIM_PKGVAR}/data"
 BIN="${TRIM_APPDEST}/server/croon-server"
 
-export CROON_ADDR="0.0.0.0:${wizard_port:-8080}"
+export CROON_ADDR="0.0.0.0:${wizard_port:-4966}"
 export CROON_DATA_DIR="$DATA_DIR"
 export CROON_ALLOW_SIGNUP=0
 # fnOS 桌面入口通过 unix socket 网关访问界面

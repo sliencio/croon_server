@@ -11,7 +11,7 @@ Group=croon
 WorkingDirectory=/var/lib/croon
 
 # 这些都可以被 /etc/croon/croon.env 覆盖
-Environment=CROON_ADDR=0.0.0.0:8080
+Environment=CROON_ADDR=0.0.0.0:4966
 Environment=CROON_DATA_DIR=/var/lib/croon
 Environment=CROON_ALLOW_SIGNUP=0
 EnvironmentFile=-/etc/croon/croon.env

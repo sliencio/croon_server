@@ -5,13 +5,13 @@ services:
     image: croon/server:dev
     container_name: croon-server
     ports:
-      - "8080:8080"
+      - "4966:4966"
     volumes:
       - ./data:/app/data
       # 把有声书目录挂进来（只读即可）；然后在后台「媒体源」里填 /media
       - ./media:/media:ro
     environment:
-      CROON_ADDR: 0.0.0.0:8080
+      CROON_ADDR: 0.0.0.0:4966
       CROON_DATA_DIR: /app/data
       # 生产环境务必改掉，否则重启后 token 全部失效
       CROON_JWT_SECRET: change_me_in_production
