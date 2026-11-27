@@ -150,3 +150,28 @@ func sleb(n int64) []byte {
 		}
 	}
 }
+
+// HTTPRequest 返回一个调用宿主结构化 HTTP 接口的测试模块。
+func HTTPRequest(request string) []byte {
+	data := []byte(request)
+	types := vec(functype([]byte{i32, i32}, []byte{i64}), functype([]byte{i32}, []byte{i32}))
+	field := func(s string) []byte { return append(uleb(uint32(len(s))), []byte(s)...) }
+	imported := append(field("croon"), field("http_request")...)
+	imported = append(imported, 0x00, 0x00)
+	functions := vec(uleb(0), uleb(1))
+	exports := vec(exportEntry("memory", 0x02, 0), exportEntry("scrape", 0x00, 1), exportEntry("alloc", 0x00, 2))
+	instructions := append(i32Const(0), i32Const(int32(len(data)))...)
+	instructions = append(instructions, 0x10, 0x00)
+	code := vec(codeBody(instructions), codeBody(i32Const(4096)))
+	segment := []byte{0x00, 0x41, 0x00, 0x0b}
+	segment = append(segment, uleb(uint32(len(data)))...)
+	segment = append(segment, data...)
+	out := []byte{0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00}
+	out = append(out, section(1, types)...)
+	out = append(out, section(2, vec(imported))...)
+	out = append(out, section(3, functions)...)
+	out = append(out, section(5, vec([]byte{0x00, 0x01}))...)
+	out = append(out, section(7, exports)...)
+	out = append(out, section(10, code)...)
+	return append(out, section(11, vec(segment))...)
+}
