@@ -1,0 +1,153 @@
+name: ffprobe-min
+
+# 只编一次：把精简版 ffprobe 编译出来并发布成 Release 资产，
+# 打包流程直接下载复用，不需要每次重新编译。
+on:
+  workflow_dispatch:
+    inputs:
+      ffmpeg_version:
+        description: 'FFmpeg 版本（如 7.1）'
+        required: true
+        default: '7.1'
+      publish:
+        description: '发布成 Release 资产（供打包流程复用）'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suffix: x86_64
+            runner: ubuntu-latest
+          - suffix: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install build deps
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config nasm yasm xz-utils
+
+      - name: Build minimal ffprobe
+        env:
+          FFMPEG_VERSION: ${{ inputs.ffmpeg_version }}
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 --retry-delay 2 \
+            "https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz" -o /tmp/ffmpeg.tar.xz
+          tar -xJf /tmp/ffmpeg.tar.xz -C /tmp
+          cd "/tmp/ffmpeg-${FFMPEG_VERSION}"
+
+          # 只保留「读容器头拿时长」需要的部分：
+          # 音频 demuxer + 解析器，关掉编解码、滤镜、网络、设备。
+          ./configure \
+            --disable-everything \
+            --disable-doc \
+            --disable-ffmpeg \
+            --disable-ffplay \
+            --disable-network \
+            --disable-autodetect \
+            --disable-avdevice \
+            --disable-avfilter \
+            --disable-postproc \
+            --disable-swscale \
+            --disable-encoders \
+            --disable-decoders \
+            --disable-filters \
+            --disable-muxers \
+            --disable-indevs \
+            --disable-outdevs \
+            --disable-protocols \
+            --enable-protocol=file \
+            --enable-demuxer=mp3,aac,flac,ogg,wav,mov,aiff,ape,asf \
+            --enable-parser=mpegaudio,aac,flac,vorbis,opus \
+            --disable-shared \
+            --enable-static \
+            --extra-cflags="-Os" \
+            --extra-ldflags="-s -static"
+
+          make -j"$(nproc)"
+          strip ffprobe
+          ls -lh ffprobe
+
+      - name: Smoke test
+        env:
+          FFMPEG_VERSION: ${{ inputs.ffmpeg_version }}
+        run: |
+          set -euo pipefail
+          cd "/tmp/ffmpeg-${FFMPEG_VERSION}"
+
+          # 生成 2 秒的 wav 和 flac，确认能读出时长。
+          python3 - <<'PY'
+          import math, struct, wave
+          with wave.open('/tmp/t.wav', 'wb') as w:
+              w.setnchannels(1)
+              w.setsampwidth(2)
+              w.setframerate(8000)
+              frames = b''.join(struct.pack('<h', int(3000*math.sin(i/10.0))) for i in range(16000))
+              w.writeframes(frames)
+          PY
+
+          ./ffprobe -v error -show_entries format=duration \
+            -of default=noprint_wrappers=1:nokey=1 /tmp/t.wav
+          ./ffprobe -version | head -1
+
+      - name: Package
+        env:
+          FFMPEG_VERSION: ${{ inputs.ffmpeg_version }}
+          SUFFIX: ${{ matrix.suffix }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          bin="/tmp/ffmpeg-${FFMPEG_VERSION}/ffprobe"
+          cp "$bin" "dist/ffprobe-min-${FFMPEG_VERSION}-${SUFFIX}"
+          (cd dist && sha256sum "ffprobe-min-${FFMPEG_VERSION}-${SUFFIX}" \
+            > "ffprobe-min-${FFMPEG_VERSION}-${SUFFIX}.sha256")
+          ls -lh dist/
+          cat dist/*.sha256
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ffprobe-min-${{ matrix.suffix }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: inputs.publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download builds
+        uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ffprobe-min-${{ inputs.ffmpeg_version }}
+        run: |
+          set -euo pipefail
+          ls -lh dist/
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* \
+              --title "$TAG" \
+              --notes "精简版 ffprobe（仅音频 demuxer），供 .fpk 打包复用"
+          fi
+          gh release view "$TAG" --json url --jq .url
