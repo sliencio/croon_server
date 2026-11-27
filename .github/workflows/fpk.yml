@@ -4,10 +4,21 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      version:
+        description: '版本号（可不带 v）。留空则为 0.0.0-dev'
+        required: false
+      release:
+        description: '创建 GitHub Release 并上传产物'
+        type: boolean
+        default: false
 
 concurrency:
   group: fpk-${{ github.ref }}
   cancel-in-progress: false
+
+permissions:
+  contents: read
 
 jobs:
   package:
@@ -33,15 +44,19 @@ jobs:
           cache-dependency-path: server/go.sum
 
       - name: Resolve version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          if [ "${{ github.event_name }}" = "push" ]; then
+          if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
             version="${GITHUB_REF_NAME#v}"
+          elif [ -n "${INPUT_VERSION}" ]; then
+            version="${INPUT_VERSION#v}"
           else
             version="0.0.0-dev"
           fi
-          echo "VERSION=$version" >> "$GITHUB_ENV"
-          echo "打包版本：$version"
+          echo "VERSION=${version}" >> "$GITHUB_ENV"
+          echo "打包版本：${version}"
 
       - name: Build server binary
         working-directory: server
@@ -95,3 +110,37 @@ jobs:
           name: fpk-${{ matrix.suffix }}
           path: dist/*.fpk
           if-no-files-found: error
+
+  release:
+    # Tag 推送时自动发布；手动触发需要勾选 release 输入。
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download packages
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: List packages
+        run: ls -lh dist/
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('v{0}', inputs.version || '0.0.0-dev') }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release ${TAG} 已存在，覆盖上传产物"
+            gh release upload "$TAG" dist/*.fpk --clobber
+          else
+            gh release create "$TAG" dist/*.fpk \
+              --title "$TAG" \
+              --generate-notes \
+              --target "$GITHUB_SHA"
+          fi
+          gh release view "$TAG" --json tagName,url --jq '"Release: \(.url)"'
