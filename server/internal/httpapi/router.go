@@ -120,7 +120,7 @@ func New(opts Options) http.Handler {
 	mux.HandleFunc("GET /works/{id}/tracks", s.requireAuth(s.listWorkTracks))
 	mux.HandleFunc("PUT /works/{id}/tracks/order", s.requireAuth(requireAdmin(s.reorderTracks)))
 	mux.HandleFunc("PATCH /tracks/{id}", s.requireAuth(requireAdmin(s.patchTrack)))
-	mux.HandleFunc("GET /works/{id}/cover", s.requireAuth(s.serveCover))
+	mux.HandleFunc("GET /works/{id}/cover", s.requireAudioAuth(s.serveCover))
 	mux.HandleFunc("POST /works/{id}/cover", s.requireAuth(requireAdmin(s.uploadCover)))
 
 	// --- 音乐浏览：专辑即作品，这里补歌手聚合与歌曲平铺 ---

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"croon/server/internal/auth"
 	"croon/server/internal/catalog"
 )
 
@@ -83,13 +84,23 @@ func (s *Server) serveCover(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	p, _ := auth.FromContext(r.Context())
+	if !s.canAccessWork(r.Context(), p, workID) {
+		writeError(w, http.StatusNotFound, "not_found", "cover does not exist")
+		return
+	}
 	work, err := s.catalog.GetWork(r.Context(), workID)
-	if errors.Is(err, catalog.ErrNotFound) || work.CoverPath == nil {
+	if errors.Is(err, catalog.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "not_found", "cover does not exist")
 		return
 	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "could not load work")
+		return
+	}
+
+	if work.CoverPath == nil {
+		writeError(w, http.StatusNotFound, "not_found", "cover does not exist")
 		return
 	}
 

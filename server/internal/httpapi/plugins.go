@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -254,6 +255,7 @@ func (s *Server) scrapeWork(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	slog.Info("开始刮削", "category", "plugin", "work_id", work.ID, "title", work.Title)
 	failures := []string{}
 	sources := make([]plugin.Source, 0, len(plugins))
 	for _, p := range plugins {
@@ -274,6 +276,7 @@ func (s *Server) scrapeWork(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if len(sources) == 0 {
+		slog.Warn("刮削失败：没有适用的已启用插件", "category", "plugin", "work_id", work.ID, "title", work.Title)
 		writeJSON(w, http.StatusOK, map[string]any{
 			"candidates": []any{},
 			"failures":   append(failures, "no scrape plugins are enabled"),
@@ -293,6 +296,14 @@ func (s *Server) scrapeWork(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	candidates = filtered
+	for _, failure := range failures {
+		slog.Warn("插件刮削失败", "category", "plugin", "work_id", work.ID, "title", work.Title, "error", failure)
+	}
+	if len(candidates) == 0 {
+		slog.Info("刮削完成：没有同名结果", "category", "plugin", "work_id", work.ID, "title", work.Title)
+	} else {
+		slog.Info("刮削完成：找到候选", "category", "plugin", "work_id", work.ID, "title", work.Title, "candidates", len(candidates))
+	}
 
 	for _, p := range plugins {
 		s.catalog.TouchPlugin(r.Context(), p.ID)
@@ -350,6 +361,7 @@ func (s *Server) applyScrape(w http.ResponseWriter, r *http.Request) {
 	if body.CoverURL != "" {
 		path, err := s.downloadScrapeCover(r, id, body.CoverURL)
 		if err != nil {
+			slog.Warn("应用封面失败", "category", "plugin", "work_id", id, "title", work.Title, "error", err.Error())
 			writeError(w, 400, "cover_error", "could not download cover: "+err.Error())
 			return
 		}
@@ -360,6 +372,7 @@ func (s *Server) applyScrape(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "internal_error", "could not apply metadata")
 		return
 	}
+	slog.Info("刮削结果已应用", "category", "plugin", "work_id", id, "title", work.Title, "cover", body.CoverURL != "")
 	writeJSON(w, 200, viewWork(work))
 	s.emit(r.Context(), "work.updated", map[string]any{"work_id": id})
 }

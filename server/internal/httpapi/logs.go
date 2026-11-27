@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"croon/server/internal/logbuf"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -31,9 +32,11 @@ func (s *Server) listLogs(w http.ResponseWriter, r *http.Request) {
 	limit := clamp(queryInt(r, "limit", 200), 1, 1000)
 	level := parseLogLevel(r.URL.Query().Get("level"))
 
-	writeJSON(w, http.StatusOK, map[string]any{
-		"entries": s.logs.Snapshot(level, limit),
-	})
+	entries := filterLogCategory(s.logs.Snapshot(level, 0), r.URL.Query().Get("category"))
+	if len(entries) > limit {
+		entries = entries[len(entries)-limit:]
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"entries": entries})
 }
 
 // downloadLogs 把当前缓冲里的日志直接下成一个文本文件，
@@ -46,7 +49,10 @@ func (s *Server) downloadLogs(w http.ResponseWriter, r *http.Request) {
 
 	limit := clamp(queryInt(r, "limit", 1000), 1, 5000)
 	level := parseLogLevel(r.URL.Query().Get("level"))
-	entries := s.logs.Snapshot(level, limit)
+	entries := filterLogCategory(s.logs.Snapshot(level, 0), r.URL.Query().Get("category"))
+	if len(entries) > limit {
+		entries = entries[len(entries)-limit:]
+	}
 
 	name := "croon-" + time.Now().UTC().Format("20060102-150405") + ".log"
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -54,6 +60,20 @@ func (s *Server) downloadLogs(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 
 	for _, e := range entries {
-		fmt.Fprintf(w, "%s %-5s %s\n", e.Time, e.Level, e.Message)
+		fmt.Fprintf(w, "%s %-5s %s %v\n", e.Time, e.Level, e.Message, e.Attrs)
 	}
+}
+
+func filterLogCategory(entries []logbuf.Entry, category string) []logbuf.Entry {
+	if category != "system" && category != "plugin" {
+		return entries
+	}
+	out := make([]logbuf.Entry, 0, len(entries))
+	for _, entry := range entries {
+		isPlugin := entry.Attrs["category"] == "plugin"
+		if (category == "plugin") == isPlugin {
+			out = append(out, entry)
+		}
+	}
+	return out
 }
