@@ -16,6 +16,7 @@ type workView struct {
 	Author       string  `json:"author"`
 	Narrator     string  `json:"narrator"`
 	Summary      string  `json:"summary"`
+	ContentType  string  `json:"content_type"`
 	CoverPath    *string `json:"cover_path"`
 	Accent       *string `json:"accent"`
 	CollectionID *int64  `json:"collection_id"`
@@ -36,9 +37,25 @@ func viewWork(w catalog.Work) workView {
 	return workView{
 		ID: w.ID, SourceID: w.SourceID, Title: w.Title,
 		Author: w.Author, Narrator: w.Narrator, Summary: w.Summary,
-		CoverPath: w.CoverPath, Accent: w.Accent, CollectionID: w.CollectionID,
-		TrackCount: w.TrackCount, TotalMS: w.TotalMS,
+		ContentType: w.ContentType, CoverPath: w.CoverPath, Accent: w.Accent,
+		CollectionID: w.CollectionID,
+		TrackCount:   w.TrackCount, TotalMS: w.TotalMS,
 	}
+}
+
+// contentTypeParam 读取并校验 ?content_type=。
+// 空值表示不筛选，返回空串与 ok=true。
+func contentTypeParam(w http.ResponseWriter, r *http.Request) (string, bool) {
+	raw := r.URL.Query().Get("content_type")
+	if strings.TrimSpace(raw) == "" {
+		return "", true
+	}
+	ct, ok := catalog.ParseContentType(raw)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "bad_request", "content_type must be audiobook or music")
+		return "", false
+	}
+	return ct, true
 }
 
 func viewTrack(t catalog.Track) trackView {
@@ -86,6 +103,11 @@ func (s *Server) listWorks(w http.ResponseWriter, r *http.Request) {
 	limit := clamp(queryInt(r, "limit", 50), 1, 200)
 	offset := clamp(queryInt(r, "offset", 0), 0, 1<<20)
 
+	contentType, ok := contentTypeParam(w, r)
+	if !ok {
+		return
+	}
+
 	ids, restricted, err := s.allowedSourceIDs(r.Context(), p)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "could not load permissions")
@@ -97,7 +119,7 @@ func (s *Server) listWorks(w http.ResponseWriter, r *http.Request) {
 		sourceFilter = ids
 	}
 
-	works, total, err := s.catalog.WorksList(r.Context(), query, sourceFilter, limit, offset)
+	works, total, err := s.catalog.WorksList(r.Context(), query, sourceFilter, contentType, limit, offset)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "could not list works")
 		return

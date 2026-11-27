@@ -12,14 +12,15 @@ import (
 )
 
 type sourceView struct {
-	ID        int64   `json:"id"`
-	Title     string  `json:"title"`
-	Kind      string  `json:"kind"`
-	Media     string  `json:"media"`
-	Layout    string  `json:"layout"`
-	RootPath  string  `json:"root_path"`
-	Enabled   bool    `json:"enabled"`
-	ScannedAt *string `json:"scanned_at"`
+	ID          int64   `json:"id"`
+	Title       string  `json:"title"`
+	Kind        string  `json:"kind"`
+	Media       string  `json:"media"`
+	ContentType string  `json:"content_type"`
+	Layout      string  `json:"layout"`
+	RootPath    string  `json:"root_path"`
+	Enabled     bool    `json:"enabled"`
+	ScannedAt   *string `json:"scanned_at"`
 }
 
 func viewSource(s catalog.Source) sourceView {
@@ -27,8 +28,13 @@ func viewSource(s catalog.Source) sourceView {
 	if s.Media == "strm" {
 		kind = "strm" // 对外统一显示成 strm，内部仍是 local
 	}
+	contentType := s.ContentType
+	if contentType == "" {
+		contentType = catalog.ContentAudiobook
+	}
 	return sourceView{
-		ID: s.ID, Title: s.Title, Kind: kind, Media: s.Media, Layout: s.Layout,
+		ID: s.ID, Title: s.Title, Kind: kind, Media: s.Media,
+		ContentType: contentType, Layout: s.Layout,
 		RootPath: s.RootPath, Enabled: s.Enabled, ScannedAt: s.ScannedAt,
 	}
 }
@@ -49,13 +55,14 @@ func (s *Server) listSources(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) createSource(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Title    string `json:"title"`
-		Kind     string `json:"kind"`
-		Layout   string `json:"layout"`
-		RootPath string `json:"root_path"`
-		URL      string `json:"url"`
-		Username string `json:"username"`
-		Password string `json:"password"`
+		Title       string `json:"title"`
+		Kind        string `json:"kind"`
+		ContentType string `json:"content_type"`
+		Layout      string `json:"layout"`
+		RootPath    string `json:"root_path"`
+		URL         string `json:"url"`
+		Username    string `json:"username"`
+		Password    string `json:"password"`
 	}
 	if !decodeJSON(w, r, &body) {
 		return
@@ -69,6 +76,20 @@ func (s *Server) createSource(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.Title == "" {
 		writeError(w, http.StatusBadRequest, "bad_request", "title is required")
+		return
+	}
+
+	contentType := catalog.ContentAudiobook
+	if strings.TrimSpace(body.ContentType) != "" {
+		parsed, ok := catalog.ParseContentType(body.ContentType)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "bad_request", "content_type must be audiobook or music")
+			return
+		}
+		contentType = parsed
+	}
+	if contentType == catalog.ContentMusic && body.Layout != "" && body.Layout != "dir" {
+		writeError(w, http.StatusBadRequest, "bad_request", "music sources require layout dir")
 		return
 	}
 
@@ -90,10 +111,11 @@ func (s *Server) createSource(w http.ResponseWriter, r *http.Request) {
 		}
 
 		src, err := s.catalog.CreateSource(r.Context(), catalog.SourceSpec{
-			Title:    body.Title,
-			Kind:     body.Kind,
-			RootPath: abs,
-			Layout:   body.Layout,
+			Title:       body.Title,
+			Kind:        body.Kind,
+			RootPath:    abs,
+			Layout:      body.Layout,
+			ContentType: contentType,
 		})
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "internal_error", "could not create source")
@@ -118,11 +140,12 @@ func (s *Server) createSource(w http.ResponseWriter, r *http.Request) {
 		}
 
 		src, err := s.catalog.CreateSource(r.Context(), catalog.SourceSpec{
-			Title:    body.Title,
-			Kind:     "webdav",
-			RootPath: body.URL,
-			Config:   configJSON,
-			Layout:   body.Layout,
+			Title:       body.Title,
+			Kind:        "webdav",
+			RootPath:    body.URL,
+			Config:      configJSON,
+			Layout:      body.Layout,
+			ContentType: contentType,
 		})
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "internal_error", "could not create source")

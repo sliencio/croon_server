@@ -14,6 +14,11 @@ type Stats struct {
 	Listening int   `json:"listening"`
 	TotalMS   int64 `json:"total_ms"`
 	TotalByte int64 `json:"total_bytes"`
+	// 按内容类型拆分的数量。works / tracks 仍是全站合计，二者相加即总数。
+	AudiobookWorks  int `json:"audiobook_works"`
+	MusicAlbums     int `json:"music_albums"`
+	MusicTracks     int `json:"music_tracks"`
+	AudiobookTracks int `json:"audiobook_tracks"`
 }
 
 func (r *Repo) Stats(ctx context.Context) (Stats, error) {
@@ -29,6 +34,10 @@ func (r *Repo) Stats(ctx context.Context) (Stats, error) {
 		{&s.Members, `SELECT COUNT(1) FROM members`},
 		{&s.Favorites, `SELECT COUNT(1) FROM favorites`},
 		{&s.Listening, `SELECT COUNT(1) FROM listening`},
+		{&s.AudiobookWorks, `SELECT COUNT(1) FROM works WHERE content_type = 'audiobook'`},
+		{&s.MusicAlbums, `SELECT COUNT(1) FROM works WHERE content_type = 'music'`},
+		{&s.MusicTracks, `SELECT COUNT(1) FROM tracks t JOIN works w ON w.id = t.work_id WHERE w.content_type = 'music'`},
+		{&s.AudiobookTracks, `SELECT COUNT(1) FROM tracks t JOIN works w ON w.id = t.work_id WHERE w.content_type = 'audiobook'`},
 	}
 	for _, q := range queries {
 		if err := r.db.QueryRowContext(ctx, q.sql).Scan(q.dest); err != nil {

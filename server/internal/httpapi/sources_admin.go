@@ -24,13 +24,14 @@ func (s *Server) patchSource(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var body struct {
-		Title    *string `json:"title"`
-		RootPath *string `json:"root_path"`
-		Layout   *string `json:"layout"`
-		Enabled  *bool   `json:"enabled"`
-		URL      *string `json:"url"`
-		Username *string `json:"username"`
-		Password *string `json:"password"`
+		Title       *string `json:"title"`
+		RootPath    *string `json:"root_path"`
+		Layout      *string `json:"layout"`
+		Enabled     *bool   `json:"enabled"`
+		ContentType *string `json:"content_type"`
+		URL         *string `json:"url"`
+		Username    *string `json:"username"`
+		Password    *string `json:"password"`
 	}
 	if !decodeJSON(w, r, &body) {
 		return
@@ -47,9 +48,10 @@ func (s *Server) patchSource(w http.ResponseWriter, r *http.Request) {
 	}
 
 	update := catalog.SourceUpdate{
-		Title:   body.Title,
-		Layout:  body.Layout,
-		Enabled: body.Enabled,
+		Title:       body.Title,
+		Layout:      body.Layout,
+		Enabled:     body.Enabled,
+		ContentType: body.ContentType,
 	}
 
 	// 本地/strm 源换目录时要先确认目录真的存在，免得存了个错的路径，

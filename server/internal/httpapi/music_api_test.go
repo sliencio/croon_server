@@ -1,0 +1,135 @@
+package httpapi_test
+
+import (
+	"net/http"
+	"testing"
+)
+
+type musicWorkList struct {
+	Works []struct {
+		ID    int64  `json:"id"`
+		Title string `json:"title"`
+	} `json:"works"`
+}
+
+func TestMusicBrowsingEndpoints(t *testing.T) {
+	h := newHarness(t)
+	admin := h.seedAdmin(t, "admin", "pw")
+	token := h.tokenFor(t, admin)
+
+	seedMusicLibrary(t, h, token)
+
+	// 扫描只能拿到目录名，歌手先用管理员接口补上。
+	works := decode[musicWorkList](t, h.doJSON(t, http.MethodGet,
+		"/works?content_type=music", nil, token))
+	byTitle := map[string]int64{}
+	for _, w := range works.Works {
+		byTitle[w.Title] = w.ID
+	}
+	artists := map[string]string{"Album A": "Artist X", "Album B": "Artist Y"}
+	for title, artist := range artists {
+		id := byTitle[title]
+		if id == 0 {
+			t.Fatalf("album %q not found in %+v", title, byTitle)
+		}
+		resp := h.doJSON(t, http.MethodPatch, "/works/"+itoa(id), map[string]string{
+			"author": artist,
+		}, token)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("patch artist status = %d, want 200", resp.StatusCode)
+		}
+	}
+
+	// 歌手列表。
+	type artistList struct {
+		Artists []struct {
+			Name       string `json:"name"`
+			AlbumCount int    `json:"album_count"`
+			TrackCount int    `json:"track_count"`
+			TotalMS    int64  `json:"total_ms"`
+		} `json:"artists"`
+		Total int `json:"total"`
+	}
+	al := decode[artistList](t, h.doJSON(t, http.MethodGet, "/music/artists", nil, token))
+	if al.Total != 2 || len(al.Artists) != 2 {
+		t.Fatalf("artists total=%d len=%d, want 2", al.Total, len(al.Artists))
+	}
+	if al.Artists[0].Name != "Artist X" || al.Artists[0].AlbumCount != 1 || al.Artists[0].TrackCount != 2 {
+		t.Fatalf("artist X = %+v", al.Artists[0])
+	}
+
+	// 歌曲列表。
+	type songList struct {
+		Songs []struct {
+			ID         int64  `json:"id"`
+			WorkID     int64  `json:"work_id"`
+			Title      string `json:"title"`
+			AlbumTitle string `json:"album_title"`
+			Artist     string `json:"artist"`
+			DurationMS int64  `json:"duration_ms"`
+		} `json:"songs"`
+		Total int `json:"total"`
+	}
+	all := decode[songList](t, h.doJSON(t, http.MethodGet, "/music/songs", nil, token))
+	if all.Total != 3 || len(all.Songs) != 3 {
+		t.Fatalf("songs total=%d len=%d, want 3", all.Total, len(all.Songs))
+	}
+	for _, song := range all.Songs {
+		if song.AlbumTitle == "" || song.Artist == "" {
+			t.Fatalf("song missing album/artist: %+v", song)
+		}
+	}
+
+	byArtist := decode[songList](t, h.doJSON(t, http.MethodGet,
+		"/music/songs?artist=Artist%20X", nil, token))
+	if byArtist.Total != 2 || len(byArtist.Songs) != 2 {
+		t.Fatalf("artist songs total=%d len=%d, want 2", byArtist.Total, len(byArtist.Songs))
+	}
+	for _, song := range byArtist.Songs {
+		if song.Artist != "Artist X" || song.AlbumTitle != "Album A" {
+			t.Fatalf("unexpected song: %+v", song)
+		}
+	}
+
+	byAlbum := decode[songList](t, h.doJSON(t, http.MethodGet,
+		"/music/songs?album_id="+itoa(byTitle["Album B"]), nil, token))
+	if byAlbum.Total != 1 || len(byAlbum.Songs) != 1 || byAlbum.Songs[0].AlbumTitle != "Album B" {
+		t.Fatalf("album B songs = %+v", byAlbum)
+	}
+
+	byQuery := decode[songList](t, h.doJSON(t, http.MethodGet,
+		"/music/songs?q=Album%20B", nil, token))
+	if byQuery.Total != 1 {
+		t.Fatalf("query Album B total = %d, want 1", byQuery.Total)
+	}
+
+	page := decode[songList](t, h.doJSON(t, http.MethodGet,
+		"/music/songs?limit=2&offset=2", nil, token))
+	if page.Total != 3 || len(page.Songs) != 1 {
+		t.Fatalf("page total=%d len=%d, want 3/1", page.Total, len(page.Songs))
+	}
+
+	// 没有音乐访问权限的账号看不到任何歌手/歌曲。
+	create := h.doJSON(t, http.MethodPost, "/members", map[string]any{
+		"handle": "limited", "secret": "secret123",
+		"allowed_sources": []int64{999999},
+	}, token)
+	if create.StatusCode != http.StatusCreated {
+		t.Fatalf("create member status = %d", create.StatusCode)
+	}
+	login := h.doJSON(t, http.MethodPost, "/session", map[string]string{
+		"handle": "limited", "secret": "secret123",
+	}, "")
+	userToken := decode[struct {
+		Token string `json:"token"`
+	}](t, login).Token
+
+	emptySongs := decode[songList](t, h.doJSON(t, http.MethodGet, "/music/songs", nil, userToken))
+	if emptySongs.Total != 0 || len(emptySongs.Songs) != 0 {
+		t.Fatalf("limited user songs = %+v", emptySongs)
+	}
+	emptyArtists := decode[artistList](t, h.doJSON(t, http.MethodGet, "/music/artists", nil, userToken))
+	if emptyArtists.Total != 0 || len(emptyArtists.Artists) != 0 {
+		t.Fatalf("limited user artists = %+v", emptyArtists)
+	}
+}

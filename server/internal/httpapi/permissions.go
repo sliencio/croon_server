@@ -62,7 +62,22 @@ func (s *Server) canAccessWork(ctx context.Context, p auth.Principal, workID int
 func (s *Server) historySummary(w http.ResponseWriter, r *http.Request) {
 	p, _ := auth.FromContext(r.Context())
 
-	summary, err := s.catalog.HistorySummary(r.Context(), p.MemberID)
+	contentType, ok := contentTypeParam(w, r)
+	if !ok {
+		return
+	}
+
+	ids, restricted, err := s.allowedSourceIDs(r.Context(), p)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "could not load permissions")
+		return
+	}
+	var filter []int64
+	if restricted {
+		filter = ids
+	}
+
+	summary, err := s.catalog.HistorySummary(r.Context(), p.MemberID, filter, contentType)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "could not compute history summary")
 		return
