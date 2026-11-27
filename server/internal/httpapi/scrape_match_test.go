@@ -1,0 +1,21 @@
+package httpapi
+
+import "testing"
+
+func TestScrapeTitleMatch(t *testing.T) {
+	tests := []struct {
+		a, b string
+		want bool
+	}{
+		{"庆余年 - 猫腻_演播", "庆余年", true}, {"庆余年 001 作者", "庆余年", true},
+		{"庆余年001", "庆余年", true}, {"庆余年", "庆余年_有声书", true},
+		{"《庆余年》作者", "庆余年", true}, {"三体", "三体：死神永生", false},
+		{"庆余年", "剧情歌【方寸无衣配音社】", false}, {"The Lord", "The Hobbit", false},
+		{"三体2", "三体3", false}, {"三体 002", "三体 003", false}, {"1984", "1984", true}, {"a-1", "a-2", false},
+	}
+	for _, tt := range tests {
+		if got := sameScrapeTitle(tt.a, tt.b); got != tt.want {
+			t.Errorf("%q %q: got %v", tt.a, tt.b, got)
+		}
+	}
+}
