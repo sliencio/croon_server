@@ -919,7 +919,10 @@ function renderDetail(detail, collections = []) {
       autoScrapeBtn.disabled = true;
       autoScrapeBtn.textContent = '刮削中…';
       try {
-        const result = await api('/works/' + w.id + '/scrape', { method: 'POST', body: {} });
+        const list = await api('/plugins');
+        const chosen = list.plugins.find(p => p.enabled && p.content_type === w.content_type && p.scrape_default);
+        if (!chosen) { toast('请先设置该类型的默认插件'); return; }
+        const result = await api('/works/' + w.id + '/scrape', { method: 'POST', body: { plugin_id: chosen.id } });
         const candidates = result.candidates || [];
         if (!candidates.length) {
           toast((result.failures && result.failures[0]) || '没有找到候选');
@@ -951,8 +954,17 @@ function renderDetail(detail, collections = []) {
       scrapeBtn.disabled = true;
       scrapeBtn.textContent = '刮削中…';
       try {
-        const result = await api('/works/' + w.id + '/scrape', { method: 'POST', body: {} });
-        openScrapeResults(w, result);
+        const list = await api('/plugins');
+        const available = list.plugins.filter(p => p.enabled && p.content_type === w.content_type);
+        if (!available.length) { toast('没有适用于此类型的已启用插件'); return; }
+        showModal(`<h3>选择刮削插件</h3><select id="scrape-plugin"><option value="">全部适用插件</option>${available.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select><div class="scrape-footer"><button id="scrape-plugin-cancel">取消</button><button id="scrape-plugin-start" class="primary">开始刮削</button></div>`, back => {
+          $('#scrape-plugin-cancel', back).onclick = () => back.remove();
+          $('#scrape-plugin-start', back).onclick = async () => {
+            const id = $('#scrape-plugin', back).value; const btn = $('#scrape-plugin-start', back); btn.disabled = true;
+            try { const result = await api('/works/' + w.id + '/scrape', { method: 'POST', body: id ? {plugin_id: Number(id)} : {} }); back.remove(); openScrapeResults(w, result); }
+            catch (ex) { toast(ex.message); btn.disabled = false; }
+          };
+        });
       } catch (ex) {
         toast(ex.message);
       } finally {
@@ -1667,6 +1679,8 @@ async function loadPlugins() {
       <div class="row">
         <span class="grow"><strong>${esc(p.name)}</strong><br>
           <span class="muted">${detail}</span></span>
+        <select data-type-plugin="${p.id}" aria-label="插件适用类型"><option value="audiobook"${p.content_type === 'audiobook' ? ' selected' : ''}>有声书</option><option value="music"${p.content_type === 'music' ? ' selected' : ''}>音乐</option></select>
+        <label><input type="radio" name="default-${p.content_type}" data-default-plugin="${p.id}"${p.scrape_default ? ' checked' : ''}> 默认</label>
         <span class="muted">${p.enabled ? '已启用' : '已停用'}</span>
         <span class="muted">${p.last_seen ? '上次使用 ' + esc(p.last_seen.slice(0, 10)) : '还没用过'}</span>
         <button data-toggle-plugin="${p.id}" data-enabled="${p.enabled ? 1 : 0}">${p.enabled ? '停用' : '启用'}</button>
@@ -1680,7 +1694,8 @@ async function loadPlugins() {
     <div class="panel">
       <h2>刮削插件</h2>
       <p class="muted">WASM 插件在服务端沙箱里执行；HTTP 插件是独立服务，实现 POST /scrape。
-        刮削时并发询问所有启用的插件，结果合并后给你挑。</p>
+        为有声书和音乐分别设置默认插件，详情页可选择其他适用插件。</p>
+      <button id="scrape-all" class="primary">刮削所有书籍</button> <span id="scrape-all-status" class="muted"></span>
       ${pluginRows || '<p class="empty">还没有安装插件</p>'}
 
       <div class="row" style="margin-top:14px">
@@ -1701,6 +1716,36 @@ async function loadPlugins() {
       </div>
     </div>
   `;
+
+  $$('[data-type-plugin]', root).forEach(el => el.addEventListener('change', async () => {
+    try { await api('/plugins/' + el.dataset.typePlugin, {method: 'PATCH', body: {content_type: el.value, scrape_default: false}}); await loadPlugins(); } catch (ex) { toast(ex.message); await loadPlugins(); }
+  }));
+  $$('[data-default-plugin]', root).forEach(el => el.addEventListener('change', async () => {
+    try { await api('/plugins/' + el.dataset.defaultPlugin, {method: 'PATCH', body: {scrape_default: true}}); await loadPlugins(); } catch (ex) { toast(ex.message); }
+  }));
+  $('#scrape-all', root).addEventListener('click', async (event) => {
+    const selected = plugins.plugins.find(p => p.enabled && p.content_type === 'audiobook' && p.scrape_default);
+    if (!selected) { toast('请先设置并启用有声书默认插件'); return; }
+    const btn = event.currentTarget, status = $('#scrape-all-status', root); btn.disabled = true;
+    let offset = 0, done = 0, updated = 0, failed = 0, total = 0;
+    try {
+      do {
+        const page = await api('/works?content_type=audiobook&limit=200&offset=' + offset); total = page.total;
+        if (!page.works.length) break;
+        for (const work of page.works) {
+          try {
+            const result = await api('/works/' + work.id + '/scrape', {method: 'POST', body: {plugin_id: selected.id}});
+            const best = pickBestCandidate(work, result.candidates || []);
+            if (best) { await api('/works/' + work.id + '/scrape/apply', {method: 'POST', body: scrapeApplyBody(work, best)}); updated++; }
+            else if ((result.failures || []).length) failed++;
+          } catch (_) { failed++; }
+          done++; status.textContent = `已处理 ${done}/${total}，匹配 ${updated}，失败 ${failed}`;
+        }
+        offset += page.works.length;
+      } while (offset < total);
+      toast(`全量刮削完成：处理 ${done}，匹配 ${updated}，失败 ${failed}`);
+    } catch (ex) { toast(ex.message); } finally { btn.disabled = false; }
+  });
 
   $$('[data-toggle-plugin]', root).forEach((btn) => {
     btn.addEventListener('click', async () => {
@@ -2122,28 +2167,15 @@ function candidateScore(work, c) {
 // pickBestCandidate 只在前 10 条里挑：标题/作者/演播任一命中就算符合，
 // 取分数最高的；全都对不上就退回第一条。
 function pickBestCandidate(work, candidates) {
-  const top = candidates.slice(0, 10);
-  if (!top.length) return null;
-
-  let best = null;
-  let bestScore = 0;
-  for (const c of top) {
-    const score = candidateScore(work, c);
-    if (score > bestScore) {
-      bestScore = score;
-      best = c;
-    }
-  }
-  return best || top[0];
+  return candidates.filter(c => String(c.title || '').trim().toLowerCase() === String(work.title || '').trim().toLowerCase()).sort((a, b) => candidateScore(work, b) - candidateScore(work, a))[0] || null;
 }
 
-// scrapeApplyBody 只带有值的字段，空字段不覆盖现有内容。
 function scrapeApplyBody(work, c) {
-  const body = {};
-  if (c.title && c.title !== work.title) body.title = c.title;
-  if (c.author) body.author = c.author;
-  if (c.narrator) body.narrator = c.narrator;
-  if (c.summary) body.summary = c.summary;
+  const body = {title: c.title};
+  if (!work.author && c.author) body.author = c.author;
+  if (!work.narrator && c.narrator) body.narrator = c.narrator;
+  if (!work.summary && c.summary) body.summary = c.summary;
+  if (c.cover_url) body.cover_url = c.cover_url;
   return body;
 }
 
