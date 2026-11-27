@@ -853,7 +853,8 @@ function renderDetail(detail, collections = []) {
           <button class="primary" id="play-from-start">从头播放</button>
           ${state.position && state.position.track_id ? `<button id="play-resume">继续收听</button>` : ''}
           <button id="toggle-fav">${detail.favorite ? '取消收藏' : '收藏'}</button>
-          ${state.member.admin ? `<button id="scrape-work" class="ghost">刮削元数据</button>` : ''}
+          ${state.member.admin ? `<button id="scrape-auto">⚡ 一键刮削</button>` : ''}
+          ${state.member.admin ? `<button id="scrape-work">刮削元数据</button>` : ''}
           ${state.member.admin ? `<button id="delete-work" class="ghost danger">从库中移除</button>` : ''}
           ${state.member.admin ? `
             <span class="muted" style="align-self:center">系列</span>
@@ -910,6 +911,39 @@ function renderDetail(detail, collections = []) {
       toast(ex.message);
     }
   });
+
+  // 一键刮削：直接应用最匹配的候选，不弹窗。规则见 pickBestCandidate。
+  const autoScrapeBtn = $('#scrape-auto');
+  if (autoScrapeBtn) {
+    autoScrapeBtn.addEventListener('click', async () => {
+      autoScrapeBtn.disabled = true;
+      autoScrapeBtn.textContent = '刮削中…';
+      try {
+        const result = await api('/works/' + w.id + '/scrape', { method: 'POST', body: {} });
+        const candidates = result.candidates || [];
+        if (!candidates.length) {
+          toast((result.failures && result.failures[0]) || '没有找到候选');
+          return;
+        }
+
+        const best = pickBestCandidate(w, candidates);
+        const body = scrapeApplyBody(w, best);
+        if (!Object.keys(body).length) {
+          toast('最匹配的候选没有可应用的新字段');
+          return;
+        }
+
+        await api('/works/' + w.id + '/scrape/apply', { method: 'POST', body });
+        toast('已应用：' + (best.title || w.title));
+        await openWork(w.id);
+      } catch (ex) {
+        toast(ex.message);
+      } finally {
+        autoScrapeBtn.disabled = false;
+        autoScrapeBtn.textContent = '⚡ 一键刮削';
+      }
+    });
+  }
 
   const scrapeBtn = $('#scrape-work');
   if (scrapeBtn) {
@@ -1491,11 +1525,14 @@ async function loadLibrary() {
           <option value="book">按书目录</option>
           <option value="dir">按音频目录</option>
         </select>
-        <input id="new-source-target" placeholder="/path/to/audiobooks" class="grow" list="root-options">
+        <input id="new-source-target" placeholder="/path/to/audiobooks" class="grow" list="root-options"
+          name="croon-source-path" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
       </div>
       <div class="row" id="webdav-extra" hidden>
-        <input id="new-source-user" placeholder="用户名（可选）" style="width:150px">
-        <input id="new-source-pass" type="password" placeholder="密码（可选）" style="width:150px">
+        <input id="new-source-user" placeholder="用户名（可选）" style="width:150px"
+          name="croon-dav-user" autocomplete="off" spellcheck="false">
+        <input id="new-source-pass" type="password" placeholder="密码（可选）" style="width:150px"
+          name="croon-dav-pass" autocomplete="new-password">
       </div>
       <div class="row">
         <button id="add-source" class="primary">添加</button>
@@ -2052,6 +2089,64 @@ function showModal(html, onMount) {
   return back;
 }
 
+// 刮削结果的匹配与字段映射
+function normText(value) {
+  return String(value || '')
+    .toLowerCase()
+    .replace(/[\s\-_·:：,，.。!！?？'"“”‘’()（）【】\[\]\/\\|]/g, '');
+}
+
+// candidateScore 越大越像：标题完全一致 3 分、包含 2 分；作者、演播命中各 2 分。
+function candidateScore(work, c) {
+  const wantTitle = normText(work.title);
+  const wantAuthor = normText(work.author);
+  const wantNarrator = normText(work.narrator);
+  const title = normText(c.title);
+  const author = normText(c.author);
+  const narrator = normText(c.narrator);
+
+  let score = 0;
+  if (wantTitle && title) {
+    if (title === wantTitle) score += 3;
+    else if (title.includes(wantTitle) || wantTitle.includes(title)) score += 2;
+  }
+  if (wantAuthor && author && (author === wantAuthor || author.includes(wantAuthor) || wantAuthor.includes(author))) {
+    score += 2;
+  }
+  if (wantNarrator && narrator && (narrator === wantNarrator || narrator.includes(wantNarrator) || wantNarrator.includes(narrator))) {
+    score += 2;
+  }
+  return score;
+}
+
+// pickBestCandidate 只在前 10 条里挑：标题/作者/演播任一命中就算符合，
+// 取分数最高的；全都对不上就退回第一条。
+function pickBestCandidate(work, candidates) {
+  const top = candidates.slice(0, 10);
+  if (!top.length) return null;
+
+  let best = null;
+  let bestScore = 0;
+  for (const c of top) {
+    const score = candidateScore(work, c);
+    if (score > bestScore) {
+      bestScore = score;
+      best = c;
+    }
+  }
+  return best || top[0];
+}
+
+// scrapeApplyBody 只带有值的字段，空字段不覆盖现有内容。
+function scrapeApplyBody(work, c) {
+  const body = {};
+  if (c.title && c.title !== work.title) body.title = c.title;
+  if (c.author) body.author = c.author;
+  if (c.narrator) body.narrator = c.narrator;
+  if (c.summary) body.summary = c.summary;
+  return body;
+}
+
 // openScrapeResults 展示所有插件返回的候选，选一个写回作品。
 function openScrapeResults(work, result) {
   const candidates = result.candidates || [];
@@ -2059,10 +2154,10 @@ function openScrapeResults(work, result) {
 
   if (!candidates.length) {
     showModal(`
-      <h3 style="margin:0 0 12px">没有找到候选</h3>
-      <p class="muted">插件没有返回可用的元数据${failures.length ? '：' : '。'}</p>
-      ${failures.map((f) => `<p class="muted">· ${esc(f)}</p>`).join('')}
-      <div class="row" style="margin-top:16px">
+      <h3 style="margin:0 0 10px">没有找到候选</h3>
+      <p class="muted" style="margin:0 0 14px">插件没有返回可用的元数据${failures.length ? '：' : '。'}</p>
+      ${failures.map((f) => `<p class="muted" style="margin:4px 0">· ${esc(f)}</p>`).join('')}
+      <div class="scrape-footer">
         <button id="scrape-close" class="ghost">关闭</button>
       </div>
     `, (back) => {
@@ -2072,29 +2167,40 @@ function openScrapeResults(work, result) {
   }
 
   const items = candidates.map((c, i) => `
-    <label class="check-item" style="align-items:flex-start;gap:10px;padding:10px 0;border-bottom:1px solid rgba(255,255,255,.08)">
+    <label class="scrape-item${i === 0 ? ' selected' : ''}" data-i="${i}">
       <input type="radio" name="scrape-candidate" value="${i}"${i === 0 ? ' checked' : ''}>
-      <span style="display:flex;gap:12px;flex:1;min-width:0">
-        ${c.cover_url ? `<img src="${esc(c.cover_url)}" alt="" referrerpolicy="no-referrer"
-          style="width:56px;height:76px;object-fit:cover;border-radius:6px;flex:none">` : ''}
-        <span style="min-width:0">
-          <strong>${esc(c.title || '(无标题)')}</strong>
-          <span class="muted" style="display:block">${esc(c.plugin)}${c.author ? ' · ' + esc(c.author) : ''}${c.narrator ? ' · 演播 ' + esc(c.narrator) : ''}</span>
-          ${c.summary ? `<span class="muted" style="display:block;margin-top:4px;max-height:4.5em;overflow:hidden">${esc(c.summary)}</span>` : ''}
+      ${c.cover_url
+        ? `<img class="scrape-cover" src="${esc(c.cover_url)}" alt="" referrerpolicy="no-referrer" loading="lazy">`
+        : '<span class="scrape-cover scrape-cover-empty">无封面</span>'}
+      <span class="scrape-body">
+        <span class="scrape-title">${esc(c.title || '(无标题)')}</span>
+        <span class="scrape-meta">
+          <span class="scrape-chip">${esc(c.plugin)}</span>
+          ${c.author ? `<span class="scrape-chip">作者 ${esc(c.author)}</span>` : ''}
+          ${c.narrator ? `<span class="scrape-chip">演播 ${esc(c.narrator)}</span>` : ''}
         </span>
+        <span class="scrape-summary">${c.summary ? esc(c.summary) : '没有简介'}</span>
       </span>
     </label>`).join('');
 
-  showModal(`
-    <h3 style="margin:0 0 6px">刮削结果 · ${esc(work.title)}</h3>
-    <p class="muted" style="margin:0 0 10px">选一个候选应用，空字段不会覆盖现有内容。</p>
-    <div style="max-height:50vh;overflow:auto">${items}</div>
-    ${failures.length ? `<p class="muted" style="margin-top:10px">部分插件失败：${failures.map(esc).join('；')}</p>` : ''}
-    <div class="row" style="margin-top:16px">
-      <button id="scrape-apply" class="primary">应用所选</button>
+  const back = showModal(`
+    <h3 style="margin:0 0 4px">刮削结果</h3>
+    <p class="muted" style="margin:0 0 14px">
+      《${esc(work.title)}》 · 共 ${candidates.length} 个候选，选一个应用
+    </p>
+    <div class="scrape-list">${items}</div>
+    ${failures.length ? `<p class="scrape-failures">部分插件失败：${failures.map(esc).join('；')}</p>` : ''}
+    <div class="scrape-footer">
       <button id="scrape-cancel" class="ghost">取消</button>
+      <button id="scrape-apply" class="primary">应用所选</button>
     </div>
   `, (back) => {
+    $$('.scrape-item', back).forEach((item) => {
+      item.addEventListener('click', () => {
+        $$('.scrape-item', back).forEach((el) => el.classList.toggle('selected', el === item));
+      });
+    });
+
     $('#scrape-cancel', back).addEventListener('click', () => back.remove());
     $('#scrape-apply', back).addEventListener('click', async () => {
       const picked = back.querySelector('input[name="scrape-candidate"]:checked');
@@ -2104,11 +2210,7 @@ function openScrapeResults(work, result) {
         return;
       }
 
-      const body = {};
-      if (c.title && c.title !== work.title) body.title = c.title;
-      if (c.author) body.author = c.author;
-      if (c.narrator) body.narrator = c.narrator;
-      if (c.summary) body.summary = c.summary;
+      const body = scrapeApplyBody(work, c);
       if (!Object.keys(body).length) {
         toast('这个候选没有可应用的字段');
         return;
@@ -2127,6 +2229,7 @@ function openScrapeResults(work, result) {
       }
     });
   });
+  back.querySelector('.modal').classList.add('scrape-modal');
 }
 
 function openPluginConfig(p) {
@@ -2253,17 +2356,20 @@ function openSourceEditor(src) {
 
       <label>${isRemote ? 'WebDAV 地址' : '目录'}
         <span class="input-row">
-          <input id="src-path" value="${esc(src.root_path)}" list="root-options">
+          <input id="src-path" value="${esc(src.root_path)}" list="root-options"
+            name="croon-source-path" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
           ${isRemote ? '' : '<button type="button" id="src-browse" class="ghost">浏览…</button>'}
         </span>
       </label>
 
       ${isRemote ? `
       <label>用户名
-        <input id="src-user" value="${esc(src.username || '')}" placeholder="可选">
+        <input id="src-user" value="${esc(src.username || '')}" placeholder="可选"
+          name="croon-dav-user" autocomplete="off" spellcheck="false">
       </label>
       <label>密码（留空表示不修改）
-        <input id="src-pass" type="password" placeholder="••••••">
+        <input id="src-pass" type="password" placeholder="••••••"
+          name="croon-dav-pass" autocomplete="new-password">
       </label>` : ''}
 
       <label>分组方式
