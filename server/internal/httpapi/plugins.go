@@ -249,6 +249,7 @@ func (s *Server) scrapeWork(w http.ResponseWriter, r *http.Request) {
 
 	var request struct {
 		PluginID *int64 `json:"plugin_id"`
+		Fallback bool   `json:"fallback"`
 	}
 	if r.ContentLength != 0 {
 		if !decodeJSON(w, r, &request) {
@@ -259,7 +260,7 @@ func (s *Server) scrapeWork(w http.ResponseWriter, r *http.Request) {
 	failures := []string{}
 	sources := make([]plugin.Source, 0, len(plugins))
 	for _, p := range plugins {
-		if p.ContentType != work.ContentType || (request.PluginID != nil && p.ID != *request.PluginID) {
+		if p.ContentType != work.ContentType || (request.PluginID != nil && !request.Fallback && p.ID != *request.PluginID) {
 			continue
 		}
 		src := plugin.Source{Plugin: p}
@@ -284,18 +285,46 @@ func (s *Server) scrapeWork(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	candidates, scrapeFailures := s.plugins.ScrapeAll(r.Context(), sources, plugin.Query{
-		Title:  work.Title,
-		Author: work.Author,
-	})
-	failures = append(failures, scrapeFailures...)
-	filtered := candidates[:0]
-	for _, c := range candidates {
-		if sameScrapeTitle(work.Title, c.Title) {
-			filtered = append(filtered, c)
+	// 先用选中的插件；失败或没有匹配时才尝试其他适用插件。
+	if request.PluginID != nil && request.Fallback {
+		for i := range sources {
+			if sources[i].Plugin.ID == *request.PluginID {
+				sources[0], sources[i] = sources[i], sources[0]
+				break
+			}
 		}
 	}
-	candidates = filtered
+	candidates := []plugin.Candidate{}
+	for _, src := range sources {
+		queries := []string{work.Title}
+		if key := scrapeTitleKey(work.Title); key != "" && !strings.EqualFold(key, strings.TrimSpace(work.Title)) {
+			queries = append(queries, key)
+		}
+		var matched []plugin.Candidate
+		for _, title := range queries {
+			items, err := s.plugins.ScrapeSource(r.Context(), src, plugin.Query{Title: title, Author: work.Author})
+			if err != nil {
+				failures = append(failures, src.Plugin.Name+": "+err.Error())
+				break
+			}
+			for _, item := range items {
+				if sameScrapeTitle(work.Title, item.Title) {
+					matched = append(matched, item)
+				}
+			}
+			if len(matched) > 0 {
+				break
+			}
+		}
+		s.catalog.TouchPlugin(r.Context(), src.Plugin.ID)
+		if len(matched) == 0 {
+			slog.Info("插件未找到匹配结果", "category", "plugin", "work_id", work.ID, "title", work.Title, "plugin", src.Plugin.Name)
+		}
+		candidates = append(candidates, matched...)
+		if request.PluginID != nil && request.Fallback && len(matched) > 0 {
+			break
+		}
+	}
 	for _, failure := range failures {
 		slog.Warn("插件刮削失败", "category", "plugin", "work_id", work.ID, "title", work.Title, "error", failure)
 	}
@@ -305,19 +334,10 @@ func (s *Server) scrapeWork(w http.ResponseWriter, r *http.Request) {
 		slog.Info("刮削完成：找到候选", "category", "plugin", "work_id", work.ID, "title", work.Title, "candidates", len(candidates))
 	}
 
-	for _, p := range plugins {
-		s.catalog.TouchPlugin(r.Context(), p.ID)
-	}
-
 	writeJSON(w, http.StatusOK, map[string]any{
 		"candidates": candidates,
 		"failures":   failures,
 	})
-}
-
-// sameScrapeTitle 不允许包含匹配或无标题结果。
-func sameScrapeTitle(a, b string) bool {
-	return strings.TrimSpace(a) != "" && strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
 }
 
 func (s *Server) applyScrape(w http.ResponseWriter, r *http.Request) {
