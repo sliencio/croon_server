@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -57,6 +59,13 @@ func main() {
 		return
 	}
 
+	// 管理页上传的备份存在数据目录里，这里在打开数据库之前换上。
+	// 换完才建连接，SQLite 的 WAL 和内存状态都不会跟旧文件打架。
+	if err := applyPendingRestore(cfg.DataDir, logger); err != nil {
+		logger.Error("apply pending restore failed", "err", err)
+		os.Exit(1)
+	}
+
 	db, err := store.Open(cfg.DataDir)
 	if err != nil {
 		logger.Error("open store", "err", err)
@@ -95,6 +104,10 @@ func main() {
 	hooks := webhook.NewDispatcher(catRepo, logger)
 	hooks.Start(dispatchCtx)
 
+	// 备份恢复要在运行中请求进程退出，统一走这个信号通道。
+	stopCh := make(chan os.Signal, 1)
+	signal.Notify(stopCh, os.Interrupt, syscall.SIGTERM)
+
 	// 时长探测跑在后台，扫描本身只做索引，不读音频内容。
 	scan.StartProbeWorker(dispatchCtx)
 
@@ -111,6 +124,12 @@ func main() {
 		VaultKey:    vaultKey,
 		DataDir:     cfg.DataDir,
 		AllowSignup: cfg.AllowSignup,
+		Shutdown: func() {
+			select {
+			case stopCh <- syscall.SIGTERM:
+			default:
+			}
+		},
 	})
 
 	srv := &http.Server{
@@ -156,14 +175,11 @@ func main() {
 		}()
 	}
 
-	stop := make(chan os.Signal, 1)
-	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
-
 	select {
 	case err := <-errCh:
 		logger.Error("server exited", "err", err)
 		os.Exit(1)
-	case sig := <-stop:
+	case sig := <-stopCh:
 		logger.Info("shutting down", "signal", sig.String())
 	}
 
@@ -192,6 +208,85 @@ func restoreArchive(archivePath, dataDir string) error {
 	defer f.Close()
 
 	return backup.Extract(f, dataDir)
+}
+
+// applyPendingRestore 处理管理页上传的备份：解到暂存目录 → 校验有库文件 →
+// 把旧数据整目录挪到一边 → 暂存内容换上来。
+//
+// 任何一步失败都保持原数据不动，最坏情况是恢复没生效，而不是数据没了。
+func applyPendingRestore(dataDir string, logger *slog.Logger) error {
+	pending := filepath.Join(dataDir, pendingRestoreFile)
+	if _, err := os.Stat(pending); err != nil {
+		return nil // 没有待恢复的包，正常启动
+	}
+
+	logger.Info("pending restore found, applying", "archive", pending)
+
+	staging := filepath.Join(dataDir, ".restore-staging")
+	if err := os.RemoveAll(staging); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(staging, 0o755); err != nil {
+		return err
+	}
+
+	if err := restoreArchive(pending, staging); err != nil {
+		return fmt.Errorf("extract pending backup: %w", err)
+	}
+	if _, err := os.Stat(filepath.Join(staging, "croon.db")); err != nil {
+		return errors.New("pending backup does not contain croon.db")
+	}
+
+	aside := filepath.Join(dataDir, ".pre-restore-"+time.Now().UTC().Format("20060102-150405"))
+	if err := os.MkdirAll(aside, 0o755); err != nil {
+		return err
+	}
+
+	entries, err := os.ReadDir(dataDir)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		name := e.Name()
+		switch {
+		case name == ".restore-staging", name == pendingRestoreFile,
+			strings.HasPrefix(name, ".pre-restore-"),
+			cacheDirs[name]:
+			continue
+		}
+		if err := os.Rename(filepath.Join(dataDir, name), filepath.Join(aside, name)); err != nil {
+			return fmt.Errorf("move %s aside: %w", name, err)
+		}
+	}
+
+	staged, err := os.ReadDir(staging)
+	if err != nil {
+		return err
+	}
+	for _, e := range staged {
+		if err := os.Rename(filepath.Join(staging, e.Name()), filepath.Join(dataDir, e.Name())); err != nil {
+			return fmt.Errorf("install %s: %w", e.Name(), err)
+		}
+	}
+
+	if err := os.RemoveAll(staging); err != nil {
+		logger.Warn("cleanup staging failed", "err", err)
+	}
+	if err := os.Remove(pending); err != nil {
+		logger.Warn("remove pending backup failed", "err", err)
+	}
+
+	logger.Info("restore applied", "previous_data", aside)
+	return nil
+}
+
+const pendingRestoreFile = "restore-pending.tar.gz"
+
+// 这些目录是缓存，恢复时保留原地不动。
+var cacheDirs = map[string]bool{
+	"hls":       true,
+	"transcode": true,
+	"temp":      true,
 }
 
 // resolveJWTSecret 优先用环境变量；没配就每次启动随机生成。

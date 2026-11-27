@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -49,7 +50,11 @@ type Scanner struct {
 	statusMu sync.Mutex
 	status   map[int64]ScanStatus
 	probe    ScanStatus
+	cancels  map[int64]context.CancelFunc
 }
+
+// ErrCancelled 表示扫描被用户中断，不是故障。
+var ErrCancelled = errors.New("scan cancelled")
 
 // ScanStatus 是给界面看的扫描进度。
 type ScanStatus struct {
@@ -79,6 +84,7 @@ func New(repo *catalog.Repo, prober Prober, workers int, logger *slog.Logger) *S
 		logger:  logger,
 		probeCh: make(chan struct{}, 1),
 		status:  map[int64]ScanStatus{},
+		cancels: map[int64]context.CancelFunc{},
 	}
 }
 
@@ -109,14 +115,36 @@ type fileEntry struct {
 // 增量规则：
 //   - 整目录指纹没变 → 直接跳过
 //   - 指纹变了 → 按文件路径增量同步音轨，音轨 id 保持稳定
-func (s *Scanner) ScanSource(ctx context.Context, sourceID int64) (Result, error) {
+func (s *Scanner) ScanSource(ctx context.Context, sourceID int64) (result Result, err error) {
+	// 扫描可能被界面上的「取消」打断，但不该因为浏览器断开连接就中止，
+	// 所以从 WithoutCancel 派生一个独立可取消的 ctx。
+	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancel()
+	s.registerCancel(sourceID, cancel)
+	defer s.unregisterCancel(sourceID)
+
+	// 取消可能落在任何一次数据库调用之间，那些调用会把 context.Canceled
+	// 原样返回。统一在这里换成 ErrCancelled，顺便把状态收尾。
+	defer func() {
+		if errors.Is(err, context.Canceled) {
+			s.finishCancelled(sourceID, result)
+			err = ErrCancelled
+		}
+	}()
+
 	src, err := s.repo.GetSource(ctx, sourceID)
 	if err != nil {
 		return Result{}, err
 	}
 
+	ignored, err := s.repo.ListIgnored(ctx, sourceID)
+	if err != nil {
+		s.logger.Warn("load ignored paths failed", "source_id", sourceID, "err", err)
+	}
+
 	if src.Kind == "webdav" {
-		return s.scanWebDAV(ctx, src)
+		result, err = s.scanWebDAV(ctx, src, ignored)
+		return result, err
 	}
 
 	root, err := filepath.Abs(src.RootPath)
@@ -147,12 +175,18 @@ func (s *Scanner) ScanSource(ctx context.Context, sourceID int64) (Result, error
 		groups = regroupByTop(groups)
 	}
 
+	// 用户手动从库里删掉的书，记在忽略表里，这里整组跳过。
+	groups = dropIgnored(groups, ignored)
+
 	s.updateStatus(sourceID, func(st *ScanStatus) {
 		*st = ScanStatus{Active: true, Phase: "index", Total: len(groups)}
 	})
 
-	var result Result
 	for relDir, entries := range groups {
+		if err := ctx.Err(); err != nil {
+			s.finishCancelled(sourceID, result)
+			return result, ErrCancelled
+		}
 		result.Works++
 
 		// 按相对源根的路径排序：001-400/001 → 401-800/001 才能接上。
@@ -244,6 +278,58 @@ func (s *Scanner) ScanSource(ctx context.Context, sourceID int64) (Result, error
 		"skipped", result.Skipped,
 	)
 	return result, nil
+}
+
+// Cancel 中断正在进行的扫描。没有在跑就返回 false。
+func (s *Scanner) Cancel(sourceID int64) bool {
+	s.statusMu.Lock()
+	cancel, ok := s.cancels[sourceID]
+	s.statusMu.Unlock()
+	if ok {
+		cancel()
+	}
+	return ok
+}
+
+func (s *Scanner) registerCancel(sourceID int64, cancel context.CancelFunc) {
+	s.statusMu.Lock()
+	defer s.statusMu.Unlock()
+	if s.cancels == nil {
+		s.cancels = map[int64]context.CancelFunc{}
+	}
+	s.cancels[sourceID] = cancel
+}
+
+func (s *Scanner) unregisterCancel(sourceID int64) {
+	s.statusMu.Lock()
+	defer s.statusMu.Unlock()
+	delete(s.cancels, sourceID)
+}
+
+func (s *Scanner) finishCancelled(sourceID int64, result Result) {
+	s.updateStatus(sourceID, func(st *ScanStatus) {
+		st.Active = false
+		st.Phase = "cancelled"
+		st.Works = result.Works
+		st.Tracks = result.Tracks
+	})
+	s.logger.Info("scan cancelled", "source_id", sourceID, "works", result.Works)
+}
+
+// dropIgnored 去掉落在忽略路径下（含其子目录）的分组。
+func dropIgnored(groups map[string][]fileEntry, ignored []string) map[string][]fileEntry {
+	if len(ignored) == 0 {
+		return groups
+	}
+	for relDir := range groups {
+		for _, skip := range ignored {
+			if relDir == skip || strings.HasPrefix(relDir, skip+"/") {
+				delete(groups, relDir)
+				break
+			}
+		}
+	}
+	return groups
 }
 
 // StartProbeWorker 启动后台探测协程。传进来的 ctx 应当长于单个请求。
