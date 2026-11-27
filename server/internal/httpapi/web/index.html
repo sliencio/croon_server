@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>有声书</title>
+<title>Croon · 你的声音空间</title>
 <link rel="icon" type="image/png" sizes="192x192" href="icon.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <meta name="theme-color" content="#2a1b3d">
@@ -14,7 +14,7 @@
 <section id="login-view" class="login">
   <form id="login-form" autocomplete="on">
     <img class="login-mark" src="icon.png" alt="" width="56" height="56">
-    <h1>有声书</h1>
+    <h1>Croon</h1>
     <p class="muted">自托管 · 自己的文件，自己的播放器</p>
     <input id="handle" placeholder="账号" autocomplete="username" required>
     <input id="secret" type="password" placeholder="密码" autocomplete="current-password" required>
@@ -25,14 +25,14 @@
 
 <div id="shell" hidden>
   <aside class="sidebar">
-    <div class="brand"><img src="icon.png" alt="" width="24" height="24"><span>有声书</span></div>
+    <div class="brand"><img src="icon.png" alt="" width="24" height="24"><span>CROON</span></div>
     <nav id="nav">
-      <button data-view="home" class="active">主页</button>
-      <button data-view="shelf">书架</button>
-      <button data-view="favorites">收藏</button>
-      <button data-view="playlists">书单</button>
-      <button data-view="recent">历史</button>
-      <button data-view="admin" id="nav-admin" hidden>管理</button>
+      <button data-view="home" class="active">⌂ <span>首页</span></button>
+      <button data-view="shelf">▦ <span>媒体库</span></button>
+      <button data-view="favorites">♡ <span>我的收藏</span></button>
+      <button data-view="playlists">☷ <span>书单与歌单</span></button>
+      <button data-view="recent">◷ <span>最近收听</span></button>
+      <button data-view="admin" id="nav-admin" hidden>⚙ <span>设置与管理</span></button>
     </nav>
     <div class="me">
       <span id="me-name" class="muted"></span>
@@ -42,7 +42,7 @@
 
   <main>
     <header class="topbar">
-      <input id="search" placeholder="搜索书名 / 作者 / 演播者 / 标签">
+      <input id="search" placeholder="搜索作品、作者、歌曲或歌手">
       <span id="stats-line" class="muted"></span>
     </header>
 
@@ -66,9 +66,12 @@
   </div>
 
   <div class="player-controls">
+    <button id="p-mode" title="切换播放模式" hidden>↻</button>
+    <button id="p-back15" title="后退 15 秒">↶ 15</button>
     <button id="p-prev" title="上一章">⏮</button>
     <button id="p-toggle" title="播放/暂停">▶</button>
     <button id="p-next" title="下一章">⏭</button>
+    <button id="p-forward15" title="前进 15 秒">15 ↷</button>
   </div>
 
   <div class="player-seek">
@@ -85,6 +88,7 @@
     <option value="2">2×</option>
   </select>
 
+  <button id="p-queue" class="ghost" title="查看播放队列">☷ <span>播放队列</span></button>
   <audio id="audio" preload="metadata"></audio>
 </div>
 
