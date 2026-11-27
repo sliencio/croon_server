@@ -3,24 +3,31 @@ package httpapi
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
+	"time"
 
 	"croon/server/internal/catalog"
 	"croon/server/internal/plugin"
 )
 
 type pluginView struct {
-	ID           int64           `json:"id"`
-	Name         string          `json:"name"`
-	Kind         string          `json:"kind"`
-	BaseURL      string          `json:"base_url"`
-	Config       json.RawMessage `json:"config"`
-	Capabilities []string        `json:"capabilities"`
-	Enabled      bool            `json:"enabled"`
-	WasmSize     int64           `json:"wasm_size"`
-	LastSeen     *string         `json:"last_seen"`
+	ID            int64           `json:"id"`
+	Name          string          `json:"name"`
+	Kind          string          `json:"kind"`
+	BaseURL       string          `json:"base_url"`
+	Config        json.RawMessage `json:"config"`
+	Capabilities  []string        `json:"capabilities"`
+	Enabled       bool            `json:"enabled"`
+	ContentType   string          `json:"content_type"`
+	ScrapeDefault bool            `json:"scrape_default"`
+	WasmSize      int64           `json:"wasm_size"`
+	LastSeen      *string         `json:"last_seen"`
 }
 
 func viewPlugin(p catalog.Plugin) pluginView {
@@ -35,7 +42,7 @@ func viewPlugin(p catalog.Plugin) pluginView {
 	return pluginView{
 		ID: p.ID, Name: p.Name, Kind: kind, BaseURL: p.BaseURL,
 		Config: cfg, Capabilities: p.Capabilities, Enabled: p.Enabled,
-		WasmSize: p.WasmSize, LastSeen: p.LastSeen,
+		WasmSize: p.WasmSize, LastSeen: p.LastSeen, ContentType: p.ContentType, ScrapeDefault: p.ScrapeDefault,
 	}
 }
 
@@ -172,14 +179,16 @@ func (s *Server) patchPlugin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var body struct {
-		Enabled *bool           `json:"enabled"`
-		Config  json.RawMessage `json:"config"`
+		Enabled       *bool           `json:"enabled"`
+		Config        json.RawMessage `json:"config"`
+		ContentType   *string         `json:"content_type"`
+		ScrapeDefault *bool           `json:"scrape_default"`
 	}
 	if !decodeJSON(w, r, &body) {
 		return
 	}
 
-	patch := catalog.PluginPatch{Enabled: body.Enabled}
+	patch := catalog.PluginPatch{Enabled: body.Enabled, ContentType: body.ContentType, ScrapeDefault: body.ScrapeDefault}
 	if len(body.Config) > 0 {
 		cfg := string(body.Config)
 		patch.Config = &cfg
@@ -237,9 +246,20 @@ func (s *Server) scrapeWork(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var request struct {
+		PluginID *int64 `json:"plugin_id"`
+	}
+	if r.ContentLength != 0 {
+		if !decodeJSON(w, r, &request) {
+			return
+		}
+	}
 	failures := []string{}
 	sources := make([]plugin.Source, 0, len(plugins))
 	for _, p := range plugins {
+		if p.ContentType != work.ContentType || (request.PluginID != nil && p.ID != *request.PluginID) {
+			continue
+		}
 		src := plugin.Source{Plugin: p}
 		if p.Kind == catalog.PluginKindWasm {
 			bin, err := s.catalog.PluginWasm(r.Context(), p.ID)
@@ -266,6 +286,13 @@ func (s *Server) scrapeWork(w http.ResponseWriter, r *http.Request) {
 		Author: work.Author,
 	})
 	failures = append(failures, scrapeFailures...)
+	filtered := candidates[:0]
+	for _, c := range candidates {
+		if sameScrapeTitle(work.Title, c.Title) {
+			filtered = append(filtered, c)
+		}
+	}
+	candidates = filtered
 
 	for _, p := range plugins {
 		s.catalog.TouchPlugin(r.Context(), p.ID)
@@ -277,37 +304,111 @@ func (s *Server) scrapeWork(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// applyScrape 把选中的候选字段写回作品。
+// sameScrapeTitle 不允许包含匹配或无标题结果。
+func sameScrapeTitle(a, b string) bool {
+	return strings.TrimSpace(a) != "" && strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
+}
+
 func (s *Server) applyScrape(w http.ResponseWriter, r *http.Request) {
-	workID, ok := pathID(w, r, "id")
+	id, ok := pathID(w, r, "id")
 	if !ok {
 		return
 	}
-
 	var body struct {
-		Title    *string `json:"title"`
-		Author   *string `json:"author"`
-		Narrator *string `json:"narrator"`
-		Summary  *string `json:"summary"`
+		Title    string `json:"title"`
+		Author   string `json:"author"`
+		Narrator string `json:"narrator"`
+		Summary  string `json:"summary"`
+		CoverURL string `json:"cover_url"`
 	}
 	if !decodeJSON(w, r, &body) {
 		return
 	}
-
-	work, err := s.catalog.UpdateWork(r.Context(), workID, catalog.WorkPatch{
-		Title:    body.Title,
-		Author:   body.Author,
-		Narrator: body.Narrator,
-		Summary:  body.Summary,
-	})
+	work, err := s.catalog.GetWork(r.Context(), id)
 	if errors.Is(err, catalog.ErrNotFound) {
-		writeError(w, http.StatusNotFound, "not_found", "work does not exist")
+		writeError(w, 404, "not_found", "work does not exist")
 		return
 	}
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", "could not apply metadata")
+		writeError(w, 500, "internal_error", "could not load work")
 		return
 	}
-	writeJSON(w, http.StatusOK, viewWork(work))
-	s.emit(r.Context(), "work.updated", map[string]any{"work_id": work.ID})
+	if !sameScrapeTitle(work.Title, body.Title) {
+		writeError(w, 400, "title_mismatch", "candidate title does not match work")
+		return
+	}
+	patch := catalog.WorkPatch{}
+	if strings.TrimSpace(work.Author) == "" && strings.TrimSpace(body.Author) != "" {
+		patch.Author = &body.Author
+	}
+	if strings.TrimSpace(work.Narrator) == "" && strings.TrimSpace(body.Narrator) != "" {
+		patch.Narrator = &body.Narrator
+	}
+	if strings.TrimSpace(work.Summary) == "" && strings.TrimSpace(body.Summary) != "" {
+		patch.Summary = &body.Summary
+	}
+	if body.CoverURL != "" {
+		path, err := s.downloadScrapeCover(r, id, body.CoverURL)
+		if err != nil {
+			writeError(w, 400, "cover_error", "could not download cover: "+err.Error())
+			return
+		}
+		patch.CoverPath = &path
+	}
+	work, err = s.catalog.UpdateWork(r.Context(), id, patch)
+	if err != nil {
+		writeError(w, 500, "internal_error", "could not apply metadata")
+		return
+	}
+	writeJSON(w, 200, viewWork(work))
+	s.emit(r.Context(), "work.updated", map[string]any{"work_id": id})
+}
+
+func (s *Server) downloadScrapeCover(r *http.Request, id int64, raw string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return "", fmt.Errorf("invalid URL")
+	}
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, u.String(), nil)
+	if err != nil {
+		return "", err
+	}
+	client := &http.Client{Timeout: 15 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return "", fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxCoverBytes+1))
+	if err != nil || len(data) > maxCoverBytes {
+		return "", fmt.Errorf("invalid image size")
+	}
+	ext := map[string]string{"image/jpeg": ".jpg", "image/png": ".png", "image/gif": ".gif", "image/webp": ".webp"}[http.DetectContentType(data)]
+	if ext == "" {
+		return "", fmt.Errorf("unsupported image")
+	}
+	dir := filepath.Join(s.dataDir, "covers")
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return "", err
+	}
+	f, err := os.CreateTemp(dir, ".scrape-*")
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(f.Name())
+	if _, err = f.Write(data); err != nil {
+		f.Close()
+		return "", err
+	}
+	if err = f.Close(); err != nil {
+		return "", err
+	}
+	name := fmt.Sprintf("%d%s", id, ext)
+	if err = os.Rename(f.Name(), filepath.Join(dir, name)); err != nil {
+		return "", err
+	}
+	return "covers/" + name, nil
 }
