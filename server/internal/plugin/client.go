@@ -8,7 +8,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sync"
+	"sync/atomic"
 	"time"
+
+	"github.com/tetratelabs/wazero"
 
 	"croon/server/internal/catalog"
 )
@@ -16,6 +20,8 @@ import (
 // 插件协议（最小版）：服务端 POST {base_url}/scrape，
 // 请求体 {"title","author"}，响应 {"candidates":[{...}]}。
 // 插件是独立进程，怎么实现随它，只要满足这个契约。
+//
+// WASM 插件走另一套进程内协议，见 wasm.go。
 
 type Query struct {
 	Title  string `json:"title"`
@@ -31,12 +37,34 @@ type Candidate struct {
 	CoverURL string `json:"cover_url"`
 }
 
+// Source 是一次刮削要用到的插件：HTTP 插件看 Plugin.BaseURL，
+// WASM 插件看 Wasm（二进制）。
+type Source struct {
+	Plugin catalog.Plugin
+	Wasm   []byte
+}
+
 type Client struct {
 	http *http.Client
+
+	// 以下字段由 wasm.go 使用，惰性初始化。
+	rtOnce sync.Once
+	rt     wazero.Runtime
+	rtErr  error
+
+	cacheMu sync.Mutex
+	cache   map[int64]compiledEntry
+	retired []wazero.CompiledModule
+
+	states sync.Map // 实例名 -> *wasmHost
+	seq    atomic.Uint64
 }
 
 func NewClient() *Client {
-	return &Client{http: &http.Client{Timeout: 15 * time.Second}}
+	return &Client{
+		http:  &http.Client{Timeout: 15 * time.Second},
+		cache: map[int64]compiledEntry{},
+	}
 }
 
 func (c *Client) Scrape(ctx context.Context, p catalog.Plugin, q Query) ([]Candidate, error) {
@@ -82,25 +110,33 @@ func (c *Client) Scrape(ctx context.Context, p catalog.Plugin, q Query) ([]Candi
 	return payload.Candidates, nil
 }
 
+// ScrapeSource 按插件类型分发。
+func (c *Client) ScrapeSource(ctx context.Context, src Source, q Query) ([]Candidate, error) {
+	if src.Plugin.Kind == catalog.PluginKindWasm {
+		return c.ScrapeWasm(ctx, src.Plugin, src.Wasm, q)
+	}
+	return c.Scrape(ctx, src.Plugin, q)
+}
+
 // ScrapeAll 并发问所有启用的插件，单个插件失败不影响其它。
-func (c *Client) ScrapeAll(ctx context.Context, plugins []catalog.Plugin, q Query) ([]Candidate, []string) {
+func (c *Client) ScrapeAll(ctx context.Context, sources []Source, q Query) ([]Candidate, []string) {
 	type result struct {
 		items []Candidate
 		err   error
 		name  string
 	}
 
-	results := make(chan result, len(plugins))
-	for _, p := range plugins {
-		go func(p catalog.Plugin) {
-			items, err := c.Scrape(ctx, p, q)
-			results <- result{items: items, err: err, name: p.Name}
-		}(p)
+	results := make(chan result, len(sources))
+	for _, src := range sources {
+		go func(src Source) {
+			items, err := c.ScrapeSource(ctx, src, q)
+			results <- result{items: items, err: err, name: src.Plugin.Name}
+		}(src)
 	}
 
 	all := []Candidate{}
 	failures := []string{}
-	for range plugins {
+	for range sources {
 		r := <-results
 		if r.err != nil {
 			failures = append(failures, fmt.Sprintf("%s: %v", r.name, r.err))
