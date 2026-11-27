@@ -14,6 +14,8 @@ const state = {
   playMode: 'sequence',
   member: null,
   works: [],
+  shelfSources: [],
+  shelfSource: "",
   collections: [],
   editMode: false,
   selected: new Set(),
@@ -263,7 +265,7 @@ async function loadHome() {
       <div class="home-summary"><h3>你的${music ? '音乐' : '有声书'}</h3><strong>${music ? songs.total : works.total}</strong><span>${music ? '首歌曲' : '部作品'}</span><p>${music ? `${works.total} 张专辑` : '在媒体库中继续发现'}</p></div>
     </div>
     <div class="section-heading"><h2>最近${music ? '播放' : '收听'}</h2><button class="text-button" id="home-recent">查看全部 →</button></div>
-    ${(recent.items || []).length ? `<div class="home-recent">${recent.items.slice(0, 3).map((row) => `<button class="recent-card" data-work="${row.work.id}">${coverHTML(row.work, 'cover recent-cover')}<span><strong>${esc(row.work.title)}</strong><small>${esc(row.work.author || (music ? '未知歌手' : '未知作者'))}</small><small>上次播放至 ${fmtDur(row.position?.offset_ms)}</small></span></button>`).join('')}</div>` : '<p class="empty compact-empty">开始播放后，最近内容会显示在这里。</p>'}
+    ${(recent.items || []).length ? `<div class="home-recent">${recent.items.slice(0, 3).map((row) => `<button class="recent-card" data-work="${row.work.id}">${coverHTML(row.work, 'cover recent-cover')}<span><strong>${esc(row.work.title)}</strong><small>${esc(row.work.author || (music ? '未知歌手' : '未知作者'))}</small><small>${fmtDur(row.position?.offset_ms)}</small></span></button>`).join('')}</div>` : '<p class="empty compact-empty">开始播放后，最近内容会显示在这里。</p>'}
     <div class="section-heading"><h2>继续探索</h2></div><div class="explore-grid"><button data-explore="audiobook"><strong>▦　我的有声书</strong><span>浏览作品与系列</span></button><button data-explore="music"><strong>♫　我的音乐</strong><span>浏览歌曲、专辑和歌手</span></button></div>`;
   bindMode(root);
   $('#home-recent', root).addEventListener('click', () => loadRecent().catch((ex) => toast(ex.message)));
@@ -277,12 +279,16 @@ async function loadHome() {
 
 async function loadShelf() {
   if (state.contentType === 'music') return loadMusicLibrary();
-  const [works, colData] = await Promise.all([
+  const [works, colData, sourceData] = await Promise.all([
     listAll('/works', 'works', { content_type: 'audiobook' }),
     api('/collections').catch(() => ({ collections: [] })),
+    api('/library/sources'),
   ]);
   if (state.contentType !== 'audiobook') return;
   state.works = works;
+  const sourceIDs = new Set(works.map(w => w.source_id));
+  state.shelfSources = sourceData.sources.filter(src => sourceIDs.has(src.id));
+  if (state.shelfSource && !sourceIDs.has(Number(state.shelfSource))) state.shelfSource = '';
   state.collections = colData.collections;
   state.editMode = false;
   state.selected = new Set();
@@ -374,8 +380,9 @@ function recentRowHTML(item) {
     : 0;
 
   return `
-    <div class="list-row" data-id="${w.id}">
-      <span class="grow">
+    <div class="list-row recent-list-row" data-id="${w.id}">
+      ${coverHTML(w, 'cover recent-list-cover')}
+      <span class="grow recent-list-body">
         <strong>${esc(w.title)}</strong>
         <span class="muted"> ${esc(w.author || '')}</span>
         <div class="progress-track" style="max-width:280px;margin-top:6px">
@@ -466,14 +473,14 @@ function bindCards(root, { selectable = false } = {}) {
 }
 
 // groupShelf 把作品按系列分开：属于系列的归到系列卡片，其余单列。
-function groupShelf() {
+function groupShelf(works = state.works) {
   const bySeries = new Map();
   for (const c of state.collections) {
     bySeries.set(c.id, { collection: c, works: [] });
   }
 
   const loose = [];
-  for (const w of state.works) {
+  for (const w of works) {
     const group = w.collection_id ? bySeries.get(w.collection_id) : null;
     if (group) group.works.push(w);
     else loose.push(w);
@@ -525,7 +532,8 @@ function shelfBarHTML() {
 
 function renderShelf() {
   const root = $('#view-shelf');
-  const { series, loose } = groupShelf();
+  const visibleWorks = state.shelfSource ? state.works.filter(w => w.source_id === Number(state.shelfSource)) : state.works;
+  const { series, loose } = groupShelf(visibleWorks);
 
   // 系列和单本混在一个网格里，系列卡片右上角带一个小标记。
   const cards = [
@@ -535,7 +543,7 @@ function renderShelf() {
 
   root.innerHTML = `
     <div class="page-heading"><div><h1>有声书库</h1><p class="muted">收藏的故事，都在这里。</p></div>${modeSwitch()}</div>
-    <div class="section-heading"><h2>我的书架</h2><span class="muted">${state.works.length} 部作品</span></div>
+    <div class="section-heading"><h2>我的书架</h2><div class="shelf-filter"><label for="shelf-source">来源</label><select id="shelf-source"><option value="">全部书库</option>${state.shelfSources.map(src => `<option value="${src.id}"${String(src.id) === state.shelfSource ? ' selected' : ''}>${esc(src.title)}</option>`).join('')}</select><span class="muted">${visibleWorks.length} 部作品</span></div></div>
     ${shelfBarHTML()}
     ${cards.length
       ? `<div class="grid">${cards.join('')}</div>`
@@ -543,6 +551,7 @@ function renderShelf() {
   `;
 
   bindMode(root);
+  $('#shelf-source', root).addEventListener('change', e => { state.shelfSource = e.target.value; state.selected.clear(); renderShelf(); });
   bindShelfBar(root);
   bindCards(root, { selectable: state.editMode });
 
@@ -634,13 +643,14 @@ async function removeFromSeries() {
 async function openSeries(id) {
   const collection = state.collections.find((c) => c.id === id);
   const data = await api(`/collections/${id}/works?limit=200`);
+  if (state.shelfSource) data.works = data.works.filter(w => w.source_id === Number(state.shelfSource));
 
   const root = $('#view-shelf');
   root.innerHTML = `
     <div class="row" style="border:0;padding:0 0 14px">
       <button id="back-shelf" class="ghost">← 书架</button>
       <strong style="font-size:16px">${esc(collection ? collection.title : '')}</strong>
-      <span class="muted">${data.total} 部</span>
+      <span class="muted">${state.shelfSource ? data.works.length : data.total} 部</span>
     </div>
     ${data.works.length
       ? `<div class="grid">${data.works.map((w) => cardHTML(w)).join('')}</div>`
@@ -1692,7 +1702,7 @@ async function loadPlugins() {
 
   root.innerHTML = `
     <div class="panel">
-      <h2>刮削插件</h2>
+      <h2>刮削插件 ${pluginHelpHTML()}</h2>
       <p class="muted">WASM 插件在服务端沙箱里执行；HTTP 插件是独立服务，实现 POST /scrape。
         为有声书和音乐分别设置默认插件，详情页可选择其他适用插件。</p>
       <button id="scrape-all" class="primary">刮削所有书籍</button> <span id="scrape-all-status" class="muted"></span>
@@ -2264,10 +2274,14 @@ function openScrapeResults(work, result) {
   back.querySelector('.modal').classList.add('scrape-modal');
 }
 
+function pluginHelpHTML() {
+  return `<details class="plugin-help"><summary aria-label="查看插件配置说明">?</summary><div class="plugin-help-content"><strong>插件配置说明</strong><p>WASM 配置使用 JSON 对象，例如 <code>{"base_url":"https://example.com"}</code>。可用字段以插件说明为准；无需配置时留空或填写 <code>{}</code>。</p><p>HTTP 地址是插件服务的地址。Token 是插件服务要求的访问凭证，只有插件需要认证时才填写。</p><p>适用类型决定插件用于有声书还是音乐；默认插件用于一键和全量刮削，详情页可以单独选择。</p></div></details>`;
+}
+
 function openPluginConfig(p) {
   showModal(`
-    <h3 style="margin:0 0 18px">插件配置 · ${esc(p.name)}</h3>
-    <p class="muted" style="margin:0 0 8px">配置 JSON 由插件自己解释，服务端只负责转交（croon.config()）。</p>
+    <h3 style="margin:0 0 18px">插件配置 · ${esc(p.name)} ${pluginHelpHTML()}</h3>
+    <p class="muted" style="margin:0 0 8px">按插件说明填写 JSON；不需要配置时填写 {}。</p>
     <textarea id="plugin-config" rows="8"
       style="width:100%;font-family:monospace;font-size:13px">${esc(JSON.stringify(p.config ?? {}, null, 2))}</textarea>
     <div class="row" style="margin-top:16px">
