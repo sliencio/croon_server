@@ -249,10 +249,12 @@ func (r *Repo) PlaylistTracks(ctx context.Context, memberID, id int64, sourceIDs
 
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT t.id, t.work_id, t.ordinal, t.title, t.file_path, t.duration_ms, t.byte_size,
-		        w.title, w.author, w.cover_path
+		        COALESCE(NULLIF(m.album_title, ''), w.title), COALESCE(NULLIF(m.artist, ''), w.author),
+                w.cover_path, COALESCE(m.album_artist, ''), COALESCE(m.album_key, ''), m.cover_path
 		 FROM playlist_tracks pt
 		 JOIN tracks t ON t.id = pt.track_id
 		 JOIN works w  ON w.id = t.work_id
+         LEFT JOIN music_metadata m ON m.track_id = t.id
 		 WHERE pt.playlist_id = ?`+clause+`
 		 ORDER BY pt.position, t.id`, args...)
 	if err != nil {
@@ -263,10 +265,14 @@ func (r *Repo) PlaylistTracks(ctx context.Context, memberID, id int64, sourceIDs
 	out := []Song{}
 	for rows.Next() {
 		var s Song
-		var cover sql.NullString
+		var cover, songCover sql.NullString
 		if err := rows.Scan(&s.TrackID, &s.WorkID, &s.Ordinal, &s.Title, &s.FilePath,
-			&s.DurationMS, &s.ByteSize, &s.AlbumTitle, &s.Artist, &cover); err != nil {
+			&s.DurationMS, &s.ByteSize, &s.AlbumTitle, &s.Artist, &cover, &s.AlbumArtist, &s.AlbumKey, &songCover); err != nil {
 			return nil, err
+		}
+		if songCover.Valid {
+			s.TrackCover = true
+			cover = songCover
 		}
 		if cover.Valid {
 			s.CoverPath = &cover.String

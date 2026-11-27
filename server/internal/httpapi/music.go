@@ -19,15 +19,18 @@ type musicArtistView struct {
 }
 
 type songView struct {
-	ID         int64   `json:"id"`
-	WorkID     int64   `json:"work_id"`
-	Ordinal    int     `json:"ordinal"`
-	Title      string  `json:"title"`
-	DurationMS int64   `json:"duration_ms"`
-	ByteSize   int64   `json:"byte_size"`
-	AlbumTitle string  `json:"album_title"`
-	Artist     string  `json:"artist"`
-	CoverPath  *string `json:"cover_path"`
+	ID          int64   `json:"id"`
+	WorkID      int64   `json:"work_id"`
+	Ordinal     int     `json:"ordinal"`
+	Title       string  `json:"title"`
+	DurationMS  int64   `json:"duration_ms"`
+	ByteSize    int64   `json:"byte_size"`
+	AlbumTitle  string  `json:"album_title"`
+	Artist      string  `json:"artist"`
+	CoverPath   *string `json:"cover_path"`
+	AlbumArtist string  `json:"album_artist"`
+	AlbumKey    string  `json:"album_key"`
+	TrackCover  bool    `json:"track_cover"`
 }
 
 func viewSong(s catalog.Song) songView {
@@ -35,7 +38,7 @@ func viewSong(s catalog.Song) songView {
 		ID: s.TrackID, WorkID: s.WorkID, Ordinal: s.Ordinal,
 		Title:      displayTrackTitle(s.FilePath, s.Title),
 		DurationMS: s.DurationMS, ByteSize: s.ByteSize,
-		AlbumTitle: s.AlbumTitle, Artist: s.Artist, CoverPath: s.CoverPath,
+		AlbumTitle: s.AlbumTitle, Artist: s.Artist, CoverPath: s.CoverPath, AlbumArtist: s.AlbumArtist, AlbumKey: s.AlbumKey, TrackCover: s.TrackCover,
 	}
 }
 
@@ -89,9 +92,10 @@ func (s *Server) listMusicSongs(w http.ResponseWriter, r *http.Request) {
 	}
 
 	f := catalog.SongFilter{
-		Query:   r.URL.Query().Get("q"),
-		Artist:  r.URL.Query().Get("artist"),
-		AlbumID: int64(queryInt(r, "album_id", 0)),
+		Query:    r.URL.Query().Get("q"),
+		Artist:   r.URL.Query().Get("artist"),
+		AlbumID:  int64(queryInt(r, "album_id", 0)),
+		AlbumKey: r.URL.Query().Get("album_key"),
 	}
 	if f.AlbumID < 0 {
 		writeError(w, http.StatusBadRequest, "bad_request", "album_id must not be negative")

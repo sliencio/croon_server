@@ -208,6 +208,9 @@ func New(opts Options) http.Handler {
 
 	// --- 长连接：音频与事件流 ---
 	// 都额外接受 ?token=，因为播放器和 EventSource 都不方便加请求头。
+	mux.HandleFunc("GET /tracks/{id}/music-metadata", s.requireAuth(s.getMusicMetadata))
+	mux.HandleFunc("GET /tracks/{id}/cover", s.requireAudioAuth(s.serveMusicCover))
+	mux.HandleFunc("POST /tracks/{id}/scrape", s.requireAuth(requireAdmin(s.scrapeMusicTrack)))
 	mux.HandleFunc("GET /tracks/{id}/audio", s.requireAudioAuth(s.streamTrack))
 	mux.HandleFunc("GET /events", s.requireAudioAuth(s.streamEvents))
 

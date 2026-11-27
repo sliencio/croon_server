@@ -398,6 +398,10 @@ func (s *Server) applyScrape(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) downloadScrapeCover(r *http.Request, id int64, raw string) (string, error) {
+	return s.storeScrapeCover(r, fmt.Sprint(id), raw)
+}
+
+func (s *Server) storeScrapeCover(r *http.Request, key, raw string) (string, error) {
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return "", fmt.Errorf("invalid URL")
@@ -439,7 +443,7 @@ func (s *Server) downloadScrapeCover(r *http.Request, id int64, raw string) (str
 	if err = f.Close(); err != nil {
 		return "", err
 	}
-	name := fmt.Sprintf("%d%s", id, ext)
+	name := key + ext
 	if err = os.Rename(f.Name(), filepath.Join(dir, name)); err != nil {
 		return "", err
 	}

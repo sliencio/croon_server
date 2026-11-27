@@ -24,6 +24,20 @@ Content-Type: application/json
 {"candidates":[{"title":"...","author":"...","narrator":"...","summary":"...","cover_url":"..."}]}
 ```
 
+## 音乐插件
+
+适用类型为音乐的插件逐首接收查询。HTTP 和 WASM 使用同一套 JSON 字段：
+
+```json
+{"title":"潮汐之间","author":"林屿","content_type":"music","album":"潮汐之间"}
+```
+
+`author` 和 `album` 可为空。返回的 `title` 是歌曲名，`author` 是歌曲艺人。
+可补充 `album`（专辑名）、`album_artist`（专辑艺人）、`album_id`（插件提供方的专辑 ID）、
+`cover_url`（封面 URL）和 `lyrics`（纯文本或带时间戳的 LRC 文本）。
+同一插件中的同一专辑应提供相同的 `album_id`。没有 ID 时，服务端使用专辑名和专辑艺人
+归组。歌曲资料保存在音轨上，归组不会改变文件位置和音轨 ID。
+
 ## WASM 插件
 
 WASM 插件是单个 `.wasm` 文件，在服务端进程内执行。模块必须是 **reactor** 模式：
