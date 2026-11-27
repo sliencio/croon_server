@@ -7,22 +7,38 @@ import (
 	"strings"
 )
 
+// ErrPlaylistKind 表示条目类型和歌单类型不符：
+// 往书单塞音轨、往歌单塞作品，或把有声书的音轨加进歌单。
+var ErrPlaylistKind = errors.New("playlist content type mismatch")
+
 type Playlist struct {
-	ID        int64
-	Title     string
-	ItemCount int
-	CreatedAt string
-	UpdatedAt string
+	ID          int64
+	Title       string
+	ContentType string
+	ItemCount   int
+	CreatedAt   string
+	UpdatedAt   string
 }
 
-func (r *Repo) ListPlaylists(ctx context.Context, memberID int64) ([]Playlist, error) {
+// playlistCountExpr 按歌单类型取条目数：歌单数音轨，书单数作品。
+const playlistCountExpr = `CASE p.content_type
+	WHEN 'music' THEN (SELECT COUNT(1) FROM playlist_tracks pt WHERE pt.playlist_id = p.id)
+	ELSE (SELECT COUNT(1) FROM playlist_items i WHERE i.playlist_id = p.id)
+END`
+
+func (r *Repo) ListPlaylists(ctx context.Context, memberID int64, contentType string) ([]Playlist, error) {
+	where := ` WHERE p.member_id = ?`
+	args := []any{memberID}
+	if contentType != "" {
+		where += ` AND p.content_type = ?`
+		args = append(args, contentType)
+	}
+
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT p.id, p.title,
-		        (SELECT COUNT(1) FROM playlist_items i WHERE i.playlist_id = p.id),
+		`SELECT p.id, p.title, p.content_type, `+playlistCountExpr+`,
 		        p.created_at, p.updated_at
-		 FROM playlists p
-		 WHERE p.member_id = ?
-		 ORDER BY p.updated_at DESC`, memberID)
+		 FROM playlists p`+where+`
+		 ORDER BY p.updated_at DESC`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -31,23 +47,57 @@ func (r *Repo) ListPlaylists(ctx context.Context, memberID int64) ([]Playlist, e
 	out := []Playlist{}
 	for rows.Next() {
 		var p Playlist
-		if err := rows.Scan(&p.ID, &p.Title, &p.ItemCount, &p.CreatedAt, &p.UpdatedAt); err != nil {
+		if err := rows.Scan(&p.ID, &p.Title, &p.ContentType, &p.ItemCount,
+			&p.CreatedAt, &p.UpdatedAt); err != nil {
 			return nil, err
+		}
+		if p.ContentType == "" {
+			p.ContentType = ContentAudiobook
 		}
 		out = append(out, p)
 	}
 	return out, rows.Err()
 }
 
-func (r *Repo) CreatePlaylist(ctx context.Context, memberID int64, title string) (Playlist, error) {
+// GetPlaylist 取一张列表并校验归属。
+func (r *Repo) GetPlaylist(ctx context.Context, memberID, id int64) (Playlist, error) {
+	var p Playlist
+	err := r.db.QueryRowContext(ctx,
+		`SELECT p.id, p.title, p.content_type, `+playlistCountExpr+`,
+		        p.created_at, p.updated_at
+		 FROM playlists p
+		 WHERE p.id = ? AND p.member_id = ?`, id, memberID,
+	).Scan(&p.ID, &p.Title, &p.ContentType, &p.ItemCount, &p.CreatedAt, &p.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Playlist{}, ErrNotFound
+	}
+	if err != nil {
+		return Playlist{}, err
+	}
+	if p.ContentType == "" {
+		p.ContentType = ContentAudiobook
+	}
+	return p, nil
+}
+
+func (r *Repo) CreatePlaylist(ctx context.Context, memberID int64, title, contentType string) (Playlist, error) {
 	title = strings.TrimSpace(title)
 	if title == "" {
 		return Playlist{}, errors.New("playlist title is empty")
 	}
+	if contentType == "" {
+		contentType = ContentAudiobook
+	}
+	parsed, ok := ParseContentType(contentType)
+	if !ok {
+		return Playlist{}, errors.New("content_type must be audiobook or music")
+	}
+
 	ts := nowISO()
 	res, err := r.db.ExecContext(ctx,
-		`INSERT INTO playlists (member_id, title, created_at, updated_at) VALUES (?, ?, ?, ?)`,
-		memberID, title, ts, ts)
+		`INSERT INTO playlists (member_id, title, content_type, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?)`,
+		memberID, title, parsed, ts, ts)
 	if err != nil {
 		return Playlist{}, err
 	}
@@ -55,7 +105,7 @@ func (r *Repo) CreatePlaylist(ctx context.Context, memberID int64, title string)
 	if err != nil {
 		return Playlist{}, err
 	}
-	return Playlist{ID: id, Title: title, CreatedAt: ts, UpdatedAt: ts}, nil
+	return Playlist{ID: id, Title: title, ContentType: parsed, CreatedAt: ts, UpdatedAt: ts}, nil
 }
 
 func (r *Repo) RenamePlaylist(ctx context.Context, memberID, id int64, title string) error {
@@ -87,18 +137,42 @@ func (r *Repo) DeletePlaylist(ctx context.Context, memberID, id int64) error {
 	return nil
 }
 
-func (r *Repo) PlaylistWorks(ctx context.Context, memberID, id int64, sourceIDs []int64) ([]Work, error) {
-	// 先确认归属，避免越权读别人的书单。
+// ownedPlaylist 校验列表属于该用户，并且类型符合预期。
+func (r *Repo) ownedPlaylist(ctx context.Context, memberID, playlistID int64, want string) error {
 	var owner int64
-	if err := r.db.QueryRowContext(ctx,
-		`SELECT member_id FROM playlists WHERE id = ?`, id).Scan(&owner); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, ErrNotFound
-		}
-		return nil, err
+	var contentType string
+	err := r.db.QueryRowContext(ctx,
+		`SELECT member_id, content_type FROM playlists WHERE id = ?`, playlistID,
+	).Scan(&owner, &contentType)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
 	}
 	if owner != memberID {
-		return nil, ErrNotFound
+		return ErrNotFound
+	}
+	if contentType == "" {
+		contentType = ContentAudiobook
+	}
+	if contentType != want {
+		return ErrPlaylistKind
+	}
+	return nil
+}
+
+func (r *Repo) touchPlaylist(ctx context.Context, playlistID int64) error {
+	_, err := r.db.ExecContext(ctx,
+		`UPDATE playlists SET updated_at = ? WHERE id = ?`, nowISO(), playlistID)
+	return err
+}
+
+// ---------- 书单：条目是作品 ----------
+
+func (r *Repo) PlaylistWorks(ctx context.Context, memberID, id int64, sourceIDs []int64) ([]Work, error) {
+	if err := r.ownedPlaylist(ctx, memberID, id, ContentAudiobook); err != nil {
+		return nil, err
 	}
 
 	clause, filterArgs := sourceClause(sourceIDs)
@@ -127,16 +201,8 @@ func (r *Repo) PlaylistWorks(ctx context.Context, memberID, id int64, sourceIDs 
 }
 
 func (r *Repo) AddPlaylistItem(ctx context.Context, memberID, playlistID, workID int64) error {
-	var owner int64
-	if err := r.db.QueryRowContext(ctx,
-		`SELECT member_id FROM playlists WHERE id = ?`, playlistID).Scan(&owner); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
-		}
+	if err := r.ownedPlaylist(ctx, memberID, playlistID, ContentAudiobook); err != nil {
 		return err
-	}
-	if owner != memberID {
-		return ErrNotFound
 	}
 
 	var next int
@@ -153,22 +219,12 @@ func (r *Repo) AddPlaylistItem(ctx context.Context, memberID, playlistID, workID
 		return err
 	}
 
-	_, err := r.db.ExecContext(ctx,
-		`UPDATE playlists SET updated_at = ? WHERE id = ?`, nowISO(), playlistID)
-	return err
+	return r.touchPlaylist(ctx, playlistID)
 }
 
 func (r *Repo) RemovePlaylistItem(ctx context.Context, memberID, playlistID, workID int64) error {
-	var owner int64
-	if err := r.db.QueryRowContext(ctx,
-		`SELECT member_id FROM playlists WHERE id = ?`, playlistID).Scan(&owner); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
-		}
+	if err := r.ownedPlaylist(ctx, memberID, playlistID, ContentAudiobook); err != nil {
 		return err
-	}
-	if owner != memberID {
-		return ErrNotFound
 	}
 
 	if _, err := r.db.ExecContext(ctx,
@@ -176,7 +232,122 @@ func (r *Repo) RemovePlaylistItem(ctx context.Context, memberID, playlistID, wor
 		playlistID, workID); err != nil {
 		return err
 	}
-	_, err := r.db.ExecContext(ctx,
-		`UPDATE playlists SET updated_at = ? WHERE id = ?`, nowISO(), playlistID)
-	return err
+	return r.touchPlaylist(ctx, playlistID)
+}
+
+// ---------- 歌单：条目是音轨 ----------
+
+// PlaylistTracks 返回歌单里的歌曲，按列表内顺序排序。
+// 复用 Song 结构，字段与 /music/songs 一致。
+func (r *Repo) PlaylistTracks(ctx context.Context, memberID, id int64, sourceIDs []int64) ([]Song, error) {
+	if err := r.ownedPlaylist(ctx, memberID, id, ContentMusic); err != nil {
+		return nil, err
+	}
+
+	clause, filterArgs := sourceClause(sourceIDs)
+	args := append([]any{id}, filterArgs...)
+
+	rows, err := r.db.QueryContext(ctx,
+		`SELECT t.id, t.work_id, t.ordinal, t.title, t.file_path, t.duration_ms, t.byte_size,
+		        w.title, w.author, w.cover_path
+		 FROM playlist_tracks pt
+		 JOIN tracks t ON t.id = pt.track_id
+		 JOIN works w  ON w.id = t.work_id
+		 WHERE pt.playlist_id = ?`+clause+`
+		 ORDER BY pt.position, t.id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []Song{}
+	for rows.Next() {
+		var s Song
+		var cover sql.NullString
+		if err := rows.Scan(&s.TrackID, &s.WorkID, &s.Ordinal, &s.Title, &s.FilePath,
+			&s.DurationMS, &s.ByteSize, &s.AlbumTitle, &s.Artist, &cover); err != nil {
+			return nil, err
+		}
+		if cover.Valid {
+			s.CoverPath = &cover.String
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+func (r *Repo) AddPlaylistTrack(ctx context.Context, memberID, playlistID, trackID int64) error {
+	if err := r.ownedPlaylist(ctx, memberID, playlistID, ContentMusic); err != nil {
+		return err
+	}
+
+	// 只有音乐库的音轨能进歌单。
+	var ok int
+	if err := r.db.QueryRowContext(ctx,
+		`SELECT COUNT(1) FROM tracks t JOIN works w ON w.id = t.work_id
+		 WHERE t.id = ? AND w.content_type = 'music'`, trackID).Scan(&ok); err != nil {
+		return err
+	}
+	if ok == 0 {
+		return ErrPlaylistKind
+	}
+
+	var next int
+	if err := r.db.QueryRowContext(ctx,
+		`SELECT COALESCE(MAX(position), 0) + 1 FROM playlist_tracks WHERE playlist_id = ?`,
+		playlistID).Scan(&next); err != nil {
+		return err
+	}
+
+	if _, err := r.db.ExecContext(ctx,
+		`INSERT INTO playlist_tracks (playlist_id, track_id, position) VALUES (?, ?, ?)
+		 ON CONFLICT (playlist_id, track_id) DO NOTHING`,
+		playlistID, trackID, next); err != nil {
+		return err
+	}
+	return r.touchPlaylist(ctx, playlistID)
+}
+
+func (r *Repo) RemovePlaylistTrack(ctx context.Context, memberID, playlistID, trackID int64) error {
+	if err := r.ownedPlaylist(ctx, memberID, playlistID, ContentMusic); err != nil {
+		return err
+	}
+
+	if _, err := r.db.ExecContext(ctx,
+		`DELETE FROM playlist_tracks WHERE playlist_id = ? AND track_id = ?`,
+		playlistID, trackID); err != nil {
+		return err
+	}
+	return r.touchPlaylist(ctx, playlistID)
+}
+
+// ReorderPlaylistTracks 按给定的音轨 id 顺序重排歌单。
+// 只调整 position，不要求把所有条目都传上来；没传的保持相对顺序留在末尾前面不会乱。
+func (r *Repo) ReorderPlaylistTracks(ctx context.Context, memberID, playlistID int64, trackIDs []int64) error {
+	if err := r.ownedPlaylist(ctx, memberID, playlistID, ContentMusic); err != nil {
+		return err
+	}
+
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	for i, trackID := range trackIDs {
+		res, err := tx.ExecContext(ctx,
+			`UPDATE playlist_tracks SET position = ? WHERE playlist_id = ? AND track_id = ?`,
+			i+1, playlistID, trackID)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrPlaylistKind
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	return r.touchPlaylist(ctx, playlistID)
 }

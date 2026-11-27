@@ -8,8 +8,11 @@ import (
 )
 
 // WorksInCollection 列出某个系列下的作品。
-func (r *Repo) WorksInCollection(ctx context.Context, collectionID int64, sourceIDs []int64, limit, offset int) ([]Work, int, error) {
+func (r *Repo) WorksInCollection(ctx context.Context, collectionID int64, sourceIDs []int64, contentType string, limit, offset int) ([]Work, int, error) {
 	clause, filterArgs := sourceClause(sourceIDs)
+	ctClause, ctArgs := contentTypeClause(contentType)
+	clause += ctClause
+	filterArgs = append(filterArgs, ctArgs...)
 
 	countArgs := append([]any{collectionID}, filterArgs...)
 	var total int

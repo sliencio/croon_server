@@ -8,7 +8,8 @@ import (
 
 // WorksList 是「按媒体源过滤」的作品查询。sourceIDs 为 nil 表示不限制；
 // 非 nil 时只返回这些源下的作品（空切片会直接返回空结果）。
-func (r *Repo) WorksList(ctx context.Context, query string, sourceIDs []int64, limit, offset int) ([]Work, int, error) {
+// contentType 为空表示不按内容类型筛选。
+func (r *Repo) WorksList(ctx context.Context, query string, sourceIDs []int64, contentType string, limit, offset int) ([]Work, int, error) {
 	where := ""
 	args := []any{}
 
@@ -25,6 +26,16 @@ func (r *Repo) WorksList(ctx context.Context, query string, sourceIDs []int64, l
 			args = append(args, id)
 		}
 		where = " WHERE w.source_id IN (" + placeholders + ")"
+	}
+
+	if contentType != "" {
+		if where == "" {
+			where = " WHERE "
+		} else {
+			where += " AND "
+		}
+		where += "w.content_type = ?"
+		args = append(args, contentType)
 	}
 
 	if q := strings.TrimSpace(query); q != "" {
@@ -99,23 +110,37 @@ func sourceClause(ids []int64) (string, []any) {
 }
 
 // HistorySummary 是「我的历史」页顶部的汇总。
+// 与作品列表一样，受媒体源权限与内容类型约束。
 type HistorySummary struct {
 	Books      int   `json:"books"`
 	Chapters   int   `json:"chapters"`
 	PositionMS int64 `json:"position_ms"`
 }
 
-func (r *Repo) HistorySummary(ctx context.Context, memberID int64) (HistorySummary, error) {
+func (r *Repo) HistorySummary(ctx context.Context, memberID int64, sourceIDs []int64, contentType string) (HistorySummary, error) {
 	var s HistorySummary
 
+	clause, filterArgs := sourceClause(sourceIDs)
+	ctClause, ctArgs := contentTypeClause(contentType)
+	clause += ctClause
+	args := append([]any{memberID}, filterArgs...)
+	args = append(args, ctArgs...)
+
 	if err := r.db.QueryRowContext(ctx,
-		`SELECT COUNT(1), COALESCE(SUM(offset_ms), 0) FROM listening WHERE member_id = ?`,
-		memberID).Scan(&s.Books, &s.PositionMS); err != nil {
+		`SELECT COUNT(1), COALESCE(SUM(l.offset_ms), 0)
+		 FROM listening l JOIN works w ON w.id = l.work_id
+		 WHERE l.member_id = ?`+clause,
+		args...).Scan(&s.Books, &s.PositionMS); err != nil {
 		return s, err
 	}
 
 	if err := r.db.QueryRowContext(ctx,
-		`SELECT COUNT(1) FROM read_marks WHERE member_id = ?`, memberID).Scan(&s.Chapters); err != nil {
+		`SELECT COUNT(1)
+		 FROM read_marks rm
+		 JOIN tracks t ON t.id = rm.track_id
+		 JOIN works w  ON w.id = t.work_id
+		 WHERE rm.member_id = ?`+clause,
+		args...).Scan(&s.Chapters); err != nil {
 		return s, err
 	}
 

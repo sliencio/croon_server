@@ -211,7 +211,7 @@ func (s *Scanner) ScanSource(ctx context.Context, sourceID int64) (result Result
 			title = filepath.Base(relDir)
 		}
 
-		workID, err := s.repo.UpsertWork(ctx, src.ID, relDir, title)
+		workID, err := s.repo.UpsertWorkTyped(ctx, src.ID, relDir, title, src.ContentType)
 		if err != nil {
 			return result, err
 		}

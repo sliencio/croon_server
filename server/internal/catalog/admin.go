@@ -12,16 +12,52 @@ import (
 
 // SourceUpdate 是部分更新：nil 表示这一项不动。
 type SourceUpdate struct {
-	Title    *string
-	RootPath *string
-	Config   *string
-	Layout   *string
-	Enabled  *bool
+	Title       *string
+	RootPath    *string
+	Config      *string
+	Layout      *string
+	Enabled     *bool
+	ContentType *string
 }
 
 func (r *Repo) UpdateSource(ctx context.Context, id int64, u SourceUpdate) (Source, error) {
 	var sets []string
 	var args []any
+
+	// 音乐源必须按目录切专辑；只改 layout 也要拦住。
+	if u.Layout != nil || u.ContentType != nil {
+		var curType, curLayout string
+		err := r.db.QueryRowContext(ctx,
+			`SELECT content_type, layout FROM sources WHERE id = ?`, id).Scan(&curType, &curLayout)
+		if errors.Is(err, sql.ErrNoRows) {
+			return Source{}, ErrNotFound
+		}
+		if err != nil {
+			return Source{}, err
+		}
+		effectiveType := curType
+		if u.ContentType != nil {
+			parsed, ok := ParseContentType(*u.ContentType)
+			if !ok {
+				return Source{}, errors.New("content_type must be audiobook or music")
+			}
+			effectiveType = parsed
+		}
+		effectiveLayout := curLayout
+		if u.Layout != nil {
+			effectiveLayout = *u.Layout
+		}
+		if effectiveType == ContentMusic && effectiveLayout != "dir" {
+			if u.Layout != nil && *u.Layout != "dir" {
+				return Source{}, errors.New("music sources require layout dir")
+			}
+			// 没显式给 layout 时自动切到 dir：音乐本来就按目录分专辑。
+			if u.Layout == nil && curLayout != "dir" {
+				sets = append(sets, "layout = ?")
+				args = append(args, "dir")
+			}
+		}
+	}
 
 	if u.Title != nil {
 		title := strings.TrimSpace(*u.Title)
@@ -55,6 +91,14 @@ func (r *Repo) UpdateSource(ctx context.Context, id int64, u SourceUpdate) (Sour
 		sets = append(sets, "enabled = ?")
 		args = append(args, boolInt(*u.Enabled))
 	}
+	if u.ContentType != nil {
+		parsed, ok := ParseContentType(*u.ContentType)
+		if !ok {
+			return Source{}, errors.New("content_type must be audiobook or music")
+		}
+		sets = append(sets, "content_type = ?")
+		args = append(args, parsed)
+	}
 
 	if len(sets) == 0 {
 		return r.GetSource(ctx, id)
@@ -68,6 +112,15 @@ func (r *Repo) UpdateSource(ctx context.Context, id int64, u SourceUpdate) (Sour
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return Source{}, ErrNotFound
+	}
+	// 改内容类型要同步到它下面的作品；单独改某部作品的类型会被这次覆盖。
+	if u.ContentType != nil {
+		parsed, _ := ParseContentType(*u.ContentType)
+		if _, err := r.db.ExecContext(ctx,
+			`UPDATE works SET content_type = ?, updated_at = ? WHERE source_id = ?`,
+			parsed, nowISO(), id); err != nil {
+			return Source{}, fmt.Errorf("cascade content type: %w", err)
+		}
 	}
 	return r.GetSource(ctx, id)
 }
