@@ -10,6 +10,7 @@ import (
 	"croon/server/internal/events"
 	"croon/server/internal/hls"
 	"croon/server/internal/logbuf"
+	"croon/server/internal/plugin"
 	"croon/server/internal/scanner"
 	"croon/server/internal/store"
 	"croon/server/internal/webhook"
@@ -41,6 +42,7 @@ type Server struct {
 	hooks         *webhook.Dispatcher
 	hls           *hls.Manager
 	logs          *logbuf.Buffer
+	plugins       *plugin.Client
 	vaultKey      []byte
 	dataDir       string
 	allowSignup   bool
@@ -67,6 +69,7 @@ func New(opts Options) http.Handler {
 		hooks:         opts.Hooks,
 		hls:           opts.HLS,
 		logs:          opts.Logs,
+		plugins:       plugin.NewClient(),
 		vaultKey:      opts.VaultKey,
 		dataDir:       opts.DataDir,
 		allowSignup:   opts.AllowSignup,
@@ -190,6 +193,9 @@ func New(opts Options) http.Handler {
 	// --- 插件与刮削 ---
 	mux.HandleFunc("GET /plugins", s.requireAuth(requireAdmin(s.listPlugins)))
 	mux.HandleFunc("POST /plugins", s.requireAuth(requireAdmin(s.createPlugin)))
+	mux.HandleFunc("POST /plugins/wasm", s.requireAuth(requireAdmin(s.createWasmPlugin)))
+	mux.HandleFunc("PATCH /plugins/{id}", s.requireAuth(requireAdmin(s.patchPlugin)))
+	mux.HandleFunc("PUT /plugins/{id}/wasm", s.requireAuth(requireAdmin(s.replacePluginWasm)))
 	mux.HandleFunc("DELETE /plugins/{id}", s.requireAuth(requireAdmin(s.deletePlugin)))
 	mux.HandleFunc("POST /works/{id}/scrape", s.requireAuth(requireAdmin(s.scrapeWork)))
 	mux.HandleFunc("POST /works/{id}/scrape/apply", s.requireAuth(requireAdmin(s.applyScrape)))
