@@ -19,6 +19,7 @@ func (s *Server) patchWork(w http.ResponseWriter, r *http.Request) {
 		Author          *string `json:"author"`
 		Narrator        *string `json:"narrator"`
 		Summary         *string `json:"summary"`
+		ContentType     *string `json:"content_type"`
 		CollectionID    *int64  `json:"collection_id"`
 		ClearCollection bool    `json:"clear_collection"`
 	}
@@ -26,13 +27,21 @@ func (s *Server) patchWork(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if body.ContentType != nil {
+		if _, ok := catalog.ParseContentType(*body.ContentType); !ok {
+			writeError(w, http.StatusBadRequest, "bad_request", "content_type must be audiobook or music")
+			return
+		}
+	}
+
 	patch := catalog.WorkPatch{
-		Title:      body.Title,
-		Author:     body.Author,
-		Narrator:   body.Narrator,
-		Summary:    body.Summary,
-		Collection: body.CollectionID,
-		ClearColl:  body.ClearCollection,
+		Title:       body.Title,
+		Author:      body.Author,
+		Narrator:    body.Narrator,
+		Summary:     body.Summary,
+		ContentType: body.ContentType,
+		Collection:  body.CollectionID,
+		ClearColl:   body.ClearCollection,
 	}
 
 	work, err := s.catalog.UpdateWork(r.Context(), workID, patch)

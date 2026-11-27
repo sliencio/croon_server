@@ -1,0 +1,114 @@
+package httpapi
+
+import (
+	"net/http"
+
+	"croon/server/internal/auth"
+	"croon/server/internal/catalog"
+)
+
+// ---------- 音乐浏览 ----------
+// 专辑就是 content_type=music 的作品，用 /works?content_type=music 列；
+// 这里补的是按歌手聚合和按歌曲平铺两种视图。
+
+type musicArtistView struct {
+	Name       string `json:"name"`
+	AlbumCount int    `json:"album_count"`
+	TrackCount int    `json:"track_count"`
+	TotalMS    int64  `json:"total_ms"`
+}
+
+type songView struct {
+	ID         int64   `json:"id"`
+	WorkID     int64   `json:"work_id"`
+	Ordinal    int     `json:"ordinal"`
+	Title      string  `json:"title"`
+	DurationMS int64   `json:"duration_ms"`
+	ByteSize   int64   `json:"byte_size"`
+	AlbumTitle string  `json:"album_title"`
+	Artist     string  `json:"artist"`
+	CoverPath  *string `json:"cover_path"`
+}
+
+func viewSong(s catalog.Song) songView {
+	return songView{
+		ID: s.TrackID, WorkID: s.WorkID, Ordinal: s.Ordinal,
+		Title:      displayTrackTitle(s.FilePath, s.Title),
+		DurationMS: s.DurationMS, ByteSize: s.ByteSize,
+		AlbumTitle: s.AlbumTitle, Artist: s.Artist, CoverPath: s.CoverPath,
+	}
+}
+
+func (s *Server) listMusicArtists(w http.ResponseWriter, r *http.Request) {
+	p, _ := auth.FromContext(r.Context())
+	limit := clamp(queryInt(r, "limit", 100), 1, 200)
+	offset := clamp(queryInt(r, "offset", 0), 0, 1<<20)
+
+	ids, restricted, err := s.allowedSourceIDs(r.Context(), p)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "could not load permissions")
+		return
+	}
+	var filter []int64
+	if restricted {
+		filter = ids
+	}
+
+	artists, total, err := s.catalog.ListMusicArtists(
+		r.Context(), r.URL.Query().Get("q"), filter, limit, offset)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "could not list artists")
+		return
+	}
+
+	views := make([]musicArtistView, 0, len(artists))
+	for _, a := range artists {
+		views = append(views, musicArtistView{
+			Name: a.Name, AlbumCount: a.AlbumCount,
+			TrackCount: a.TrackCount, TotalMS: a.TotalMS,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"artists": views, "total": total, "limit": limit, "offset": offset,
+	})
+}
+
+func (s *Server) listMusicSongs(w http.ResponseWriter, r *http.Request) {
+	p, _ := auth.FromContext(r.Context())
+	limit := clamp(queryInt(r, "limit", 50), 1, 200)
+	offset := clamp(queryInt(r, "offset", 0), 0, 1<<20)
+
+	ids, restricted, err := s.allowedSourceIDs(r.Context(), p)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "could not load permissions")
+		return
+	}
+	var filter []int64
+	if restricted {
+		filter = ids
+	}
+
+	f := catalog.SongFilter{
+		Query:   r.URL.Query().Get("q"),
+		Artist:  r.URL.Query().Get("artist"),
+		AlbumID: int64(queryInt(r, "album_id", 0)),
+	}
+	if f.AlbumID < 0 {
+		writeError(w, http.StatusBadRequest, "bad_request", "album_id must not be negative")
+		return
+	}
+
+	songs, total, err := s.catalog.ListMusicSongs(r.Context(), f, filter, limit, offset)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "could not list songs")
+		return
+	}
+
+	views := make([]songView, 0, len(songs))
+	for _, song := range songs {
+		views = append(views, viewSong(song))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"songs": views, "total": total, "limit": limit, "offset": offset,
+	})
+}

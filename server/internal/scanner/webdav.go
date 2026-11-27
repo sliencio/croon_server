@@ -105,7 +105,7 @@ func (s *Scanner) scanWebDAV(ctx context.Context, src catalog.Source, ignored []
 			title = path.Base(dir)
 		}
 
-		workID, err := s.repo.UpsertWork(ctx, src.ID, dir, title)
+		workID, err := s.repo.UpsertWorkTyped(ctx, src.ID, dir, title, src.ContentType)
 		if err != nil {
 			return result, err
 		}

@@ -7,18 +7,23 @@ import (
 
 // workColumnsAliased 与 workColumns 同序，用于 JOIN 场景。
 const workColumnsAliased = `w.id, w.source_id, w.rel_path, w.title, w.author, w.narrator,
-                            w.summary, w.cover_path, w.accent, w.collection_id, w.track_count, w.total_ms`
+                            w.summary, w.content_type, w.cover_path, w.accent, w.collection_id,
+                            w.track_count, w.total_ms`
 
 func scanAliasedWork(rows *sql.Rows, dest *Work, tail ...any) error {
 	var cover, accent sql.NullString
 	var collection sql.NullInt64
 	targets := []any{
 		&dest.ID, &dest.SourceID, &dest.RelPath, &dest.Title, &dest.Author, &dest.Narrator,
-		&dest.Summary, &cover, &accent, &collection, &dest.TrackCount, &dest.TotalMS,
+		&dest.Summary, &dest.ContentType, &cover, &accent, &collection,
+		&dest.TrackCount, &dest.TotalMS,
 	}
 	targets = append(targets, tail...)
 	if err := rows.Scan(targets...); err != nil {
 		return err
+	}
+	if dest.ContentType == "" {
+		dest.ContentType = ContentAudiobook
 	}
 	if cover.Valid {
 		dest.CoverPath = &cover.String
@@ -62,8 +67,11 @@ func (r *Repo) IsFavorite(ctx context.Context, memberID, workID int64) (bool, er
 	return n > 0, err
 }
 
-func (r *Repo) ListFavorites(ctx context.Context, memberID int64, sourceIDs []int64, limit, offset int) ([]Favored, int, error) {
+func (r *Repo) ListFavorites(ctx context.Context, memberID int64, sourceIDs []int64, contentType string, limit, offset int) ([]Favored, int, error) {
 	clause, filterArgs := sourceClause(sourceIDs)
+	ctClause, ctArgs := contentTypeClause(contentType)
+	clause += ctClause
+	filterArgs = append(filterArgs, ctArgs...)
 
 	countArgs := append([]any{memberID}, filterArgs...)
 	var total int
@@ -105,8 +113,11 @@ type Recent struct {
 	Position Position
 }
 
-func (r *Repo) ListRecent(ctx context.Context, memberID int64, sourceIDs []int64, limit, offset int) ([]Recent, int, error) {
+func (r *Repo) ListRecent(ctx context.Context, memberID int64, sourceIDs []int64, contentType string, limit, offset int) ([]Recent, int, error) {
 	clause, filterArgs := sourceClause(sourceIDs)
+	ctClause, ctArgs := contentTypeClause(contentType)
+	clause += ctClause
+	filterArgs = append(filterArgs, ctArgs...)
 
 	countArgs := append([]any{memberID}, filterArgs...)
 	var total int
