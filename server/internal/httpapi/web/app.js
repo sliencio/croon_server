@@ -844,6 +844,7 @@ function renderDetail(detail, collections = []) {
           <button class="primary" id="play-from-start">从头播放</button>
           ${state.position && state.position.track_id ? `<button id="play-resume">继续收听</button>` : ''}
           <button id="toggle-fav">${detail.favorite ? '取消收藏' : '收藏'}</button>
+          ${state.member.admin ? `<button id="scrape-work" class="ghost">刮削元数据</button>` : ''}
           ${state.member.admin ? `<button id="delete-work" class="ghost danger">从库中移除</button>` : ''}
           ${state.member.admin ? `
             <span class="muted" style="align-self:center">系列</span>
@@ -900,6 +901,23 @@ function renderDetail(detail, collections = []) {
       toast(ex.message);
     }
   });
+
+  const scrapeBtn = $('#scrape-work');
+  if (scrapeBtn) {
+    scrapeBtn.addEventListener('click', async () => {
+      scrapeBtn.disabled = true;
+      scrapeBtn.textContent = '刮削中…';
+      try {
+        const result = await api('/works/' + w.id + '/scrape', { method: 'POST', body: {} });
+        openScrapeResults(w, result);
+      } catch (ex) {
+        toast(ex.message);
+      } finally {
+        scrapeBtn.disabled = false;
+        scrapeBtn.textContent = '刮削元数据';
+      }
+    });
+  }
 
   const deleteWork = $('#delete-work');
   if (deleteWork) {
@@ -1972,6 +1990,83 @@ function showModal(html, onMount) {
 
   onMount(back);
   return back;
+}
+
+// openScrapeResults 展示所有插件返回的候选，选一个写回作品。
+function openScrapeResults(work, result) {
+  const candidates = result.candidates || [];
+  const failures = result.failures || [];
+
+  if (!candidates.length) {
+    showModal(`
+      <h3 style="margin:0 0 12px">没有找到候选</h3>
+      <p class="muted">插件没有返回可用的元数据${failures.length ? '：' : '。'}</p>
+      ${failures.map((f) => `<p class="muted">· ${esc(f)}</p>`).join('')}
+      <div class="row" style="margin-top:16px">
+        <button id="scrape-close" class="ghost">关闭</button>
+      </div>
+    `, (back) => {
+      $('#scrape-close', back).addEventListener('click', () => back.remove());
+    });
+    return;
+  }
+
+  const items = candidates.map((c, i) => `
+    <label class="check-item" style="align-items:flex-start;gap:10px;padding:10px 0;border-bottom:1px solid rgba(255,255,255,.08)">
+      <input type="radio" name="scrape-candidate" value="${i}"${i === 0 ? ' checked' : ''}>
+      <span style="display:flex;gap:12px;flex:1;min-width:0">
+        ${c.cover_url ? `<img src="${esc(c.cover_url)}" alt="" referrerpolicy="no-referrer"
+          style="width:56px;height:76px;object-fit:cover;border-radius:6px;flex:none">` : ''}
+        <span style="min-width:0">
+          <strong>${esc(c.title || '(无标题)')}</strong>
+          <span class="muted" style="display:block">${esc(c.plugin)}${c.author ? ' · ' + esc(c.author) : ''}${c.narrator ? ' · 演播 ' + esc(c.narrator) : ''}</span>
+          ${c.summary ? `<span class="muted" style="display:block;margin-top:4px;max-height:4.5em;overflow:hidden">${esc(c.summary)}</span>` : ''}
+        </span>
+      </span>
+    </label>`).join('');
+
+  showModal(`
+    <h3 style="margin:0 0 6px">刮削结果 · ${esc(work.title)}</h3>
+    <p class="muted" style="margin:0 0 10px">选一个候选应用，空字段不会覆盖现有内容。</p>
+    <div style="max-height:50vh;overflow:auto">${items}</div>
+    ${failures.length ? `<p class="muted" style="margin-top:10px">部分插件失败：${failures.map(esc).join('；')}</p>` : ''}
+    <div class="row" style="margin-top:16px">
+      <button id="scrape-apply" class="primary">应用所选</button>
+      <button id="scrape-cancel" class="ghost">取消</button>
+    </div>
+  `, (back) => {
+    $('#scrape-cancel', back).addEventListener('click', () => back.remove());
+    $('#scrape-apply', back).addEventListener('click', async () => {
+      const picked = back.querySelector('input[name="scrape-candidate"]:checked');
+      const c = candidates[Number(picked ? picked.value : 0)];
+      if (!c) {
+        toast('先选一个候选');
+        return;
+      }
+
+      const body = {};
+      if (c.title && c.title !== work.title) body.title = c.title;
+      if (c.author) body.author = c.author;
+      if (c.narrator) body.narrator = c.narrator;
+      if (c.summary) body.summary = c.summary;
+      if (!Object.keys(body).length) {
+        toast('这个候选没有可应用的字段');
+        return;
+      }
+
+      const btn = $('#scrape-apply', back);
+      btn.disabled = true;
+      try {
+        await api('/works/' + work.id + '/scrape/apply', { method: 'POST', body });
+        back.remove();
+        toast('元数据已应用');
+        await openWork(work.id);
+      } catch (ex) {
+        toast(ex.message);
+        btn.disabled = false;
+      }
+    });
+  });
 }
 
 function openPluginConfig(p) {
