@@ -69,39 +69,30 @@ jobs:
             -o "$out/croon-server" ./cmd/reader
           file "$out/croon-server"
 
-      - name: Bundle static ffprobe
+      - name: Fetch bundled ffprobe
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SUFFIX: ${{ matrix.suffix }}
+          # 由 ffprobe.yml 只编译一次并发布成 Release 资产，这里直接复用。
+          FFPROBE_TAG: ffprobe-min-7.1
         run: |
           set -euo pipefail
-          # 只带 ffprobe：时长探测要用它，体积也还能接受。
-          # 转码用的 ffmpeg 不再随包分发，由系统提供（可用 CROON_FFMPEG 指定）。
-          #
-          # johnvansickle 在并发高时会返回截断的文件，curl 也不报错，
-          # 到 tar 才炸。所以下载后先做一次完整性校验，失败就重试。
-          url="https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-${{ matrix.goarch }}-static.tar.xz"
-          ok=0
-          for attempt in 1 2 3; do
-            if curl -fsSL --retry 3 --retry-delay 2 "$url" -o /tmp/ffmpeg.tar.xz \
-              && tar -tJf /tmp/ffmpeg.tar.xz >/dev/null 2>&1; then
-              ok=1
-              break
-            fi
-            echo "ffmpeg 压缩包下载或校验失败（第 ${attempt} 次），重试"
-            rm -f /tmp/ffmpeg.tar.xz
-            sleep 5
-          done
-          if [ "$ok" != "1" ]; then
-            echo "::error::无法获取可用的 ffmpeg 静态包，请检查网络"
-            exit 1
-          fi
+          # 精简版 ffprobe 只有约 2MB，替代了原来 80MB 的完整静态包；
+          # 转码用的 ffmpeg 不随包分发，由系统提供（可用 CROON_FFMPEG 指定）。
+          mkdir -p /tmp/ffprobe
+          gh release download "$FFPROBE_TAG" \
+            --pattern "ffprobe-min-*-${SUFFIX}" \
+            --pattern "ffprobe-min-*-${SUFFIX}.sha256" \
+            --dir /tmp/ffprobe
+          cd /tmp/ffprobe
+          sha256sum -c ./*.sha256
 
-          mkdir -p /tmp/ffmpeg
-          tar -xJf /tmp/ffmpeg.tar.xz -C /tmp/ffmpeg --strip-components=1
-
-          mkdir -p packaging/fpk/app/server/bin
-          cp /tmp/ffmpeg/ffprobe packaging/fpk/app/server/bin/
-          chmod +x packaging/fpk/app/server/bin/*
-          packaging/fpk/app/server/bin/ffprobe -version | head -1
-          du -sh packaging/fpk/app/server/bin
+          mkdir -p "$GITHUB_WORKSPACE/packaging/fpk/app/server/bin"
+          cp ffprobe-min-*-"${SUFFIX}" "$GITHUB_WORKSPACE/packaging/fpk/app/server/bin/ffprobe"
+          chmod +x "$GITHUB_WORKSPACE"/packaging/fpk/app/server/bin/*
+          "$GITHUB_WORKSPACE"/packaging/fpk/app/server/bin/ffprobe -version | head -1
+          du -sh "$GITHUB_WORKSPACE"/packaging/fpk/app/server/bin
 
       - name: Assemble package
         run: |
