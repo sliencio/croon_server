@@ -101,6 +101,7 @@ func New(opts Options) http.Handler {
 	mux.HandleFunc("GET /library/sources/{id}/scan", s.requireAuth(s.scanStatus))
 	mux.HandleFunc("DELETE /library/sources/{id}/scan", s.requireAuth(requireAdmin(s.cancelScan)))
 	mux.HandleFunc("GET /library/folders", s.requireAuth(requireAdmin(s.browseFolders)))
+	mux.HandleFunc("GET /library/roots", s.requireAuth(requireAdmin(s.listRoots)))
 
 	// --- 作品 ---
 	mux.HandleFunc("GET /works", s.requireAuth(s.listWorks))
