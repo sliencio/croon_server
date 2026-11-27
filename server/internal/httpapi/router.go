@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"net/http"
+	"runtime"
 
 	"croon/server/internal/account"
 	"croon/server/internal/auth"
@@ -26,6 +27,8 @@ type Options struct {
 	VaultKey    []byte
 	DataDir     string
 	AllowSignup bool
+	// Version 是构建时注入的版本号，关于页和启动日志用。
+	Version string
 	// GatewayPrefix 是 fnOS 网关转发时带的路径前缀（如 /app/croon-server），空表示直连。
 	GatewayPrefix string
 	// Shutdown 由进程入口注入：备份恢复要重启才能换掉数据库，这里只负责通知。
@@ -46,6 +49,7 @@ type Server struct {
 	vaultKey      []byte
 	dataDir       string
 	allowSignup   bool
+	version       string
 	gatewayPrefix string
 	shutdown      func()
 }
@@ -73,6 +77,7 @@ func New(opts Options) http.Handler {
 		vaultKey:      opts.VaultKey,
 		dataDir:       opts.DataDir,
 		allowSignup:   opts.AllowSignup,
+		version:       opts.Version,
 		gatewayPrefix: opts.GatewayPrefix,
 		shutdown:      opts.Shutdown,
 	}
@@ -81,6 +86,7 @@ func New(opts Options) http.Handler {
 
 	// --- 公开 ---
 	mux.HandleFunc("GET /healthz", s.health)
+	mux.HandleFunc("GET /about", s.about)
 	mux.HandleFunc("POST /session", s.login)
 	mux.HandleFunc("POST /signup", s.signup)
 
@@ -227,6 +233,21 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// about 是公开的版本信息：登录页和关于页都要用，不含任何敏感内容。
+func (s *Server) about(w http.ResponseWriter, r *http.Request) {
+	version := s.version
+	if version == "" {
+		version = "dev"
+	}
+	writeJSON(w, http.StatusOK, map[string]string{
+		"name":    "croon-server",
+		"version": version,
+		"go":      runtime.Version(),
+		"os":      runtime.GOOS,
+		"arch":    runtime.GOARCH,
+	})
 }
 
 // recoverPanic 兜底：任何 handler panic 都转成 500 JSON，避免连接被直接掐断。
