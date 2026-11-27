@@ -67,6 +67,7 @@ file=@plugin.wasm
 | --- | --- |
 | `http_get(url_ptr, url_len) -> i64` | GET，返回 `(ptr<<32)|len`，0 表示失败 |
 | `http_post(url_ptr, url_len, body_ptr, body_len, ctype_ptr, ctype_len) -> i64` | POST |
+| `http_request(json_ptr, json_len) -> i64` | 接收 JSON 请求，返回 JSON 响应；0 表示失败 |
 | `log(level, ptr, len)` | `0` debug / `1` info / `2` warn / `3` error |
 | `config() -> i64` | 注册时填的配置 JSON |
 | `last_error() -> i64` | 最近一次 host 调用的错误文本 |
@@ -74,6 +75,17 @@ file=@plugin.wasm
 所有返回的指针都指向服务端通过 `alloc` 分配、已经写好的内存。
 字符串都是 UTF-8，长度是字节数，不是字符数。
 
+### 结构化 HTTP 请求
+
+`http_request` 的输入是 UTF-8 JSON，例如：
+
+```json
+{"method":"GET","url":"https://example.com/search?q=book","headers":{"Platform":"10","AppId":"50"},"timeout_ms":10000}
+```
+
+`method` 可省略，默认 `GET`，支持 `GET`、`HEAD`、`POST`、`PUT`、`PATCH`、`DELETE`、`OPTIONS`。`headers` 是字符串键值表；`body` 是 UTF-8 字符串，二进制请求体可用 `body_base64`，两者不能同时提供。`timeout_ms` 默认为 15000，上限 15000。`url` 必须是 HTTP(S)，不能包含用户名或密码。保留的连接控制请求头不能由插件设置。
+
+成功时返回 UTF-8 JSON，包含 HTTP `status`、`headers`（每个头对应字符串数组），以及文本 `body` 或二进制 `body_base64`。非 2xx 状态也会作为响应返回，由插件自行判断。请求失败返回 0，可通过 `last_error` 读取错误；不会自动跟随重定向，插件可根据状态和响应头决定如何处理。请求体上限 1 MiB，响应体上限 4 MiB，请求头最多 32 个、合计 16 KiB。旧的 `http_get` 和 `http_post` 接口保持不变。
 ### 限制
 
 - 单次刮削 30 秒，超时直接终止模块（`WithCloseOnContextDone`）
