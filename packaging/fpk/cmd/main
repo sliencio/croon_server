@@ -11,6 +11,8 @@ export CROON_DATA_DIR="$DATA_DIR"
 export CROON_ALLOW_SIGNUP=0
 # fnOS 桌面入口通过 unix socket 网关访问界面
 export CROON_SOCKET="${TRIM_APPDEST}/croon-server.sock"
+# 网关转发时带上的前缀，需与 ui/config 里的 gatewayPrefix 一致
+export CROON_GATEWAY_PREFIX="/app/croon-server"
 
 log_msg() {
     if [ -n "$LOG_FILE" ]; then

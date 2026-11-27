@@ -63,7 +63,9 @@ async function api(path, opts = {}) {
     body = JSON.stringify(body);
   }
 
-  const res = await fetch(path, { method: opts.method || 'GET', headers, body });
+  // 相对路径：直连端口时从 / 解析，经 fnOS 网关时靠页面里的 <base> 解析到前缀下。
+  const url = path.startsWith('/') ? path.slice(1) : path;
+  const res = await fetch(url, { method: opts.method || 'GET', headers, body });
 
   if (res.status === 401) {
     logout();
@@ -292,7 +294,7 @@ function pickResume(savedTrackID, savedOffset) {
 
 function coverHTML(work, className = 'cover') {
   if (work.cover_path) {
-    return `<div class="${className}"><img src="/works/${work.id}/cover?token=${encodeURIComponent(state.token)}" alt=""></div>`;
+    return `<div class="${className}"><img src="works/${work.id}/cover?token=${encodeURIComponent(state.token)}" alt=""></div>`;
   }
   const initial = esc((work.title || '?').slice(0, 1));
   return `<div class="${className}">${initial}</div>`;
@@ -371,7 +373,7 @@ function seriesCardHTML(group) {
   const count = group.works.length;
 
   const cover = first.cover_path
-    ? `<img src="/works/${first.id}/cover?token=${encodeURIComponent(state.token)}" alt="">`
+    ? `<img src="works/${first.id}/cover?token=${encodeURIComponent(state.token)}" alt="">`
     : esc((group.collection.title || '?').slice(0, 1));
 
   return `
@@ -994,8 +996,8 @@ function startPlayback(index, offsetMs) {
 function loadTrackSource(track, resumeAt, transcoded) {
   const token = encodeURIComponent(state.token);
   const url = transcoded
-    ? `/tracks/${track.id}/transcode?token=${token}`
-    : `/tracks/${track.id}/audio?token=${token}`;
+    ? `tracks/${track.id}/transcode?token=${token}`
+    : `tracks/${track.id}/audio?token=${token}`;
 
   audio.onerror = null;
   if (!transcoded) {
@@ -1043,7 +1045,7 @@ async function savePosition(finished = false) {
   const offset = Math.max(0, Math.floor(audio.currentTime * 1000));
 
   try {
-    const res = await fetch(`/works/${state.current.id}/position`, {
+    const res = await fetch(`works/${state.current.id}/position`, {
       method: 'PUT',
       headers: {
         Authorization: 'Bearer ' + state.token,
@@ -1331,7 +1333,7 @@ async function loadAdmin() {
       </div>
       <div class="row" style="margin-top:10px">
         <span class="grow muted">备份包含数据库和配置；恢复后服务会自动重启</span>
-        <a class="btn-like" href="/admin/backup?token=${encodeURIComponent(state.token)}" download>下载备份</a>
+        <a class="btn-like" href="admin/backup?token=${encodeURIComponent(state.token)}" download>下载备份</a>
         <button id="restore-backup" class="ghost">从备份恢复</button>
         <input id="restore-file" type="file" accept=".gz,.tgz,.tar.gz" hidden>
       </div>
@@ -1501,7 +1503,7 @@ function bindRestore(root) {
     btn.textContent = '上传中…';
 
     try {
-      const res = await fetch('/admin/backup/restore', {
+      const res = await fetch('admin/backup/restore', {
         method: 'POST',
         headers: { Authorization: 'Bearer ' + state.token },
         body: form,
@@ -1538,7 +1540,7 @@ function loadLogs() {
         <option value="debug">debug</option>
       </select>
       <button id="load-logs">刷新</button>
-      <a class="btn-like" id="download-logs" href="/logs/download?limit=1000" download>导出</a>
+      <a class="btn-like" id="download-logs" href="logs/download?limit=1000" download>导出</a>
       <label class="check-item" style="margin-left:auto">
         <input type="checkbox" id="log-follow" checked><span>自动刷新</span>
       </label>
