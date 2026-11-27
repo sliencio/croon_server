@@ -155,6 +155,13 @@ async function bootstrap() {
   $('#shell').hidden = false;
   $('#me-name').textContent = state.member.display_name || state.member.handle;
   $('#nav-admin').hidden = !state.member.admin;
+  $('#nav-library').hidden = !state.member.admin;
+  $('#nav-plugins').hidden = !state.member.admin;
+
+  try {
+    const about = await api('/about');
+    $('#me-version').textContent = 'v' + about.version;
+  } catch (_) { /* 旧版服务端没有 /about，忽略 */ }
 
   await loadHome();
   loadStats();
@@ -184,7 +191,7 @@ $('#logout').addEventListener('click', logout);
 /* ---------- 视图切换 ---------- */
 
 function showView(name) {
-  for (const view of ['home', 'shelf', 'favorites', 'playlists', 'recent', 'detail', 'logs', 'admin']) {
+  for (const view of ['home', 'shelf', 'favorites', 'playlists', 'recent', 'detail', 'logs', 'library', 'plugins', 'admin']) {
     $('#view-' + view).hidden = view !== name;
   }
   if (name !== 'logs') stopLogFollow();
@@ -201,6 +208,8 @@ $$('#nav button').forEach((btn) => {
     if (view === 'favorites') loadFavorites();
     if (view === 'playlists') loadPlaylists();
     if (view === 'recent') loadRecent();
+    if (view === 'library') loadLibrary();
+    if (view === 'plugins') loadPlugins();
     if (view === 'admin') loadAdmin();
   });
 });
@@ -1433,24 +1442,20 @@ async function loadRootOptions() {
   }
 }
 
-async function loadAdmin() {
-  const root = $('#view-admin');
+/* ---------- 媒体库管理 ---------- */
+
+async function loadLibrary() {
+  const root = $('#view-library');
   root.innerHTML = '<p class="empty">加载中…</p>';
   loadRootOptions();
 
-  const [sources, members, stats, plugins] = await Promise.all([
-    api('/library/sources'),
-    state.member.admin ? api('/members') : Promise.resolve({ members: [] }),
-    api('/stats'),
-    state.member.admin ? api('/plugins') : Promise.resolve({ plugins: [] }),
-  ]);
-
+  const sources = await api('/library/sources');
   const sourceRows = sources.sources.map((s) => `
     <div class="source-item">
       <div class="row">
         <span class="grow"><strong>${esc(s.title)}</strong><br>
           <span class="muted">${esc(s.root_path)}</span></span>
-        <span class="muted">${kindLabel(s.kind)} · ${s.layout === 'book' ? '按书' : '按目录'}</span>
+        <span class="muted">${s.content_type === 'music' ? '音乐' : '有声书'} · ${kindLabel(s.kind)} · ${s.layout === 'book' ? '按书' : '按目录'}</span>
         <span class="muted">${s.scanned_at ? '已扫描 ' + esc(s.scanned_at.slice(0, 10)) : '未扫描'}</span>
         <button data-scan="${s.id}">扫描</button>
         <button data-edit-source="${s.id}">编辑</button>
@@ -1464,59 +1469,19 @@ async function loadAdmin() {
       </div>
     </div>`).join('');
 
-  const sourceName = (id) => {
-    const hit = sources.sources.find((s) => s.id === id);
-    return hit ? hit.title : `#${id}`;
-  };
-
-  const memberRows = members.members.map((m) => {
-    const access = (m.allowed_sources || []).length
-      ? '可访问：' + m.allowed_sources.map(sourceName).join('、')
-      : '全部媒体源';
-
-    return `
-      <div class="row">
-        <span class="grow">${esc(m.handle)} <span class="muted">${esc(m.display_name || '')}</span></span>
-        <span class="muted">${access}</span>
-        <span class="muted">${m.admin ? '管理员' : '普通用户'}</span>
-        <button data-edit-member="${m.id}">编辑</button>
-      </div>`;
-  }).join('');
-
-  const pluginRows = plugins.plugins.map((p) => {
-    const detail = p.kind === 'wasm'
-      ? `WASM · ${Math.max(1, Math.round(p.wasm_size / 1024))} KB`
-      : `HTTP · ${esc(p.base_url)}`;
-    return `
-      <div class="row">
-        <span class="grow"><strong>${esc(p.name)}</strong><br>
-          <span class="muted">${detail}</span></span>
-        <span class="muted">${p.enabled ? '已启用' : '已停用'}</span>
-        <span class="muted">${p.last_seen ? '上次使用 ' + esc(p.last_seen.slice(0, 10)) : '还没用过'}</span>
-        <button data-toggle-plugin="${p.id}" data-enabled="${p.enabled ? 1 : 0}">${p.enabled ? '停用' : '启用'}</button>
-        <button data-config-plugin="${p.id}">配置</button>
-        ${p.kind === 'wasm' ? `<button data-replace-plugin="${p.id}">替换文件</button>` : ''}
-        <button data-del-plugin="${p.id}" class="ghost">删除</button>
-      </div>`;
-  }).join('');
-
   root.innerHTML = `
     <div class="panel">
-      <h2>概况</h2>
-      <div class="kv">
-        <div><strong>${stats.works}</strong><span>作品</span></div>
-        <div><strong>${stats.tracks}</strong><span>音轨</span></div>
-        <div><strong>${stats.members}</strong><span>用户</span></div>
-        <div><strong>${fmtDur(stats.total_ms)}</strong><span>总时长</span></div>
-        <div><strong>${(stats.total_bytes / 1048576).toFixed(0)} MB</strong><span>占用</span></div>
-      </div>
-    </div>
-
-    <div class="panel">
       <h2>媒体源</h2>
+      <p class="muted">添加时先选内容类型：音乐源按目录组织（一个目录是一张专辑，里面的音频是歌曲）；
+        有声书源可以选择按书或按目录分组。</p>
       ${sourceRows || '<p class="empty">还没有媒体源</p>'}
-      <div class="row" style="margin-top:12px">
+
+      <div class="row" style="margin-top:14px">
         <input id="new-source-title" placeholder="名称" style="width:120px">
+        <select id="new-source-content">
+          <option value="audiobook">有声书</option>
+          <option value="music">音乐</option>
+        </select>
         <select id="new-source-kind">
           <option value="local">本地目录</option>
           <option value="strm">STRM 目录</option>
@@ -1535,70 +1500,6 @@ async function loadAdmin() {
       <div class="row">
         <button id="add-source" class="primary">添加</button>
         <span class="muted" id="layout-hint"></span>
-      </div>
-    </div>
-
-    ${state.member.admin ? `
-    <div class="panel">
-      <h2>用户</h2>
-      ${memberRows || '<p class="empty">没有用户</p>'}
-      <div class="row" style="margin-top:12px">
-        <input id="new-member-handle" placeholder="账号" style="width:110px">
-        <input id="new-member-secret" type="password" placeholder="密码" style="width:130px">
-        <input id="new-member-name" placeholder="显示名（可选）" style="width:130px">
-        <select id="new-member-role">
-          <option value="user">普通用户</option>
-          <option value="admin">管理员</option>
-        </select>
-        <button id="add-member" class="primary">添加用户</button>
-      </div>
-      <div style="margin-top:10px">
-        <span class="muted" style="font-size:12px">可访问的媒体源（不选 = 全部，管理员不受限制）</span>
-        <div class="check-list" id="new-member-sources" style="margin-top:8px">
-          ${sources.sources.map((s) => `
-            <label class="check-item">
-              <input type="checkbox" value="${s.id}"><span>${esc(s.title)}</span>
-            </label>`).join('') || '<span class="muted">还没有媒体源</span>'}
-        </div>
-      </div>
-    </div>` : ''}
-
-    ${state.member.admin ? `
-    <div class="panel">
-      <h2>刮削插件</h2>
-      <p class="muted">WASM 插件在服务端沙箱里执行；HTTP 插件是独立服务，实现 POST /scrape。
-        刮削时并发询问所有启用的插件，结果合并后给你挑。</p>
-      ${pluginRows || '<p class="empty">还没有安装插件</p>'}
-
-      <div class="row" style="margin-top:14px">
-        <input id="new-wasm-name" placeholder="插件名称" style="width:150px">
-        <input id="new-wasm-file" type="file" accept=".wasm,application/wasm" class="grow">
-        <button id="install-wasm" class="primary">上传 WASM 插件</button>
-      </div>
-      <div class="row">
-        <input id="new-wasm-config" class="grow"
-          placeholder='配置（可选，JSON，如 {"base_url":"https://example.com"}）'>
-      </div>
-
-      <div class="row" style="margin-top:14px">
-        <input id="new-http-name" placeholder="HTTP 插件名称" style="width:150px">
-        <input id="new-http-url" class="grow" placeholder="http://127.0.0.1:9000">
-        <input id="new-http-token" placeholder="Token（可选）" style="width:130px">
-        <button id="install-http" class="primary">添加 HTTP 插件</button>
-      </div>
-    </div>` : ''}
-
-    <div class="panel">
-      <h2>运维</h2>
-      <div class="row">
-        <span class="grow muted">查看最近的运行日志，排查扫描、播放、WebDAV 之类的问题</span>
-        <button id="open-logs" class="primary">查看系统日志</button>
-      </div>
-      <div class="row" style="margin-top:10px">
-        <span class="grow muted">备份包含数据库和配置；恢复后服务会自动重启</span>
-        <a class="btn-like" href="admin/backup?token=${encodeURIComponent(state.token)}" download>下载备份</a>
-        <button id="restore-backup" class="ghost">从备份恢复</button>
-        <input id="restore-file" type="file" accept=".gz,.tgz,.tar.gz" hidden>
       </div>
     </div>
   `;
@@ -1628,7 +1529,7 @@ async function loadAdmin() {
         await pollScan(sourceId);
         toast(`扫描完成：${r.works} 部作品 / ${r.tracks} 章`);
         await loadShelf();
-        await loadAdmin();
+        await loadLibrary();
       } catch (ex) {
         toast(ex.message);
         await pollScan(sourceId);
@@ -1651,58 +1552,315 @@ async function loadAdmin() {
       if (!confirm('删除媒体源会连同它下面的作品一起删除，确认？')) return;
       try {
         await api('/library/sources/' + btn.dataset.delSource, { method: 'DELETE' });
-        await loadAdmin();
+        await loadLibrary();
       } catch (ex) { toast(ex.message); }
     });
   });
 
   const kindSelect = $('#new-source-kind');
+  const contentSelect = $('#new-source-content');
   const layoutSelect = $('#new-source-layout');
 
   function syncSourceForm() {
+    const music = contentSelect.value === 'music';
     const isRemote = kindSelect.value === 'webdav';
+
+    // 音乐源后端只接受 dir 布局，这里直接锁死，免得提交后报错。
+    if (music) layoutSelect.value = 'dir';
+    layoutSelect.disabled = music;
+
     $('#webdav-extra').hidden = !isRemote;
     $('#new-source-target').placeholder = isRemote
       ? 'https://dav.example.com/books'
-      : '/path/to/audiobooks';
+      : (music ? '/path/to/music/专辑目录' : '/path/to/audiobooks');
 
-    $('#layout-hint').textContent = layoutSelect.value === 'book'
-      ? '按书目录：源下一级目录算一部书，内部分卷会合并'
-      : '按音频目录：每个含音频文件的目录各算一部';
+    $('#layout-hint').textContent = music
+      ? '音乐源固定按目录：一个目录是一张专辑，目录里的音频是歌曲'
+      : layoutSelect.value === 'book'
+        ? '按书目录：源下一级目录算一部书，内部分卷会合并'
+        : '按音频目录：每个含音频文件的目录各算一部';
   }
 
-  if (kindSelect) {
-    kindSelect.addEventListener('change', syncSourceForm);
-    layoutSelect.addEventListener('change', syncSourceForm);
-    syncSourceForm();
-  }
+  contentSelect.addEventListener('change', syncSourceForm);
+  kindSelect.addEventListener('change', syncSourceForm);
+  layoutSelect.addEventListener('change', syncSourceForm);
+  syncSourceForm();
 
-  const addSource = $('#add-source');
-  if (addSource) {
-    addSource.addEventListener('click', async () => {
-      const kind = $('#new-source-kind').value;
-      const target = $('#new-source-target').value.trim();
-      const payload = {
-        title: $('#new-source-title').value.trim() || '媒体库',
-        kind,
-        layout: $('#new-source-layout').value,
-      };
+  $('#add-source').addEventListener('click', async () => {
+    const kind = kindSelect.value;
+    const contentType = contentSelect.value;
+    const target = $('#new-source-target').value.trim();
+    const payload = {
+      title: $('#new-source-title').value.trim() || '媒体库',
+      kind,
+      content_type: contentType,
+      layout: contentType === 'music' ? 'dir' : layoutSelect.value,
+    };
 
-      if (kind === 'webdav') {
-        payload.url = target;
-        payload.username = $('#new-source-user').value.trim();
-        payload.password = $('#new-source-pass').value;
-      } else {
-        payload.root_path = target;
-      }
+    if (kind === 'webdav') {
+      payload.url = target;
+      payload.username = $('#new-source-user').value.trim();
+      payload.password = $('#new-source-pass').value;
+    } else {
+      payload.root_path = target;
+    }
 
+    try {
+      await api('/library/sources', { method: 'POST', body: payload });
+      toast('已添加，点「扫描」开始索引');
+      await loadLibrary();
+    } catch (ex) { toast(ex.message); }
+  });
+
+  showView('library');
+}
+
+/* ---------- 刮削插件 ---------- */
+
+async function loadPlugins() {
+  const root = $('#view-plugins');
+  root.innerHTML = '<p class="empty">加载中…</p>';
+
+  const plugins = await api('/plugins');
+  const pluginRows = plugins.plugins.map((p) => {
+    const detail = p.kind === 'wasm'
+      ? `WASM · ${Math.max(1, Math.round(p.wasm_size / 1024))} KB`
+      : `HTTP · ${esc(p.base_url)}`;
+    return `
+      <div class="row">
+        <span class="grow"><strong>${esc(p.name)}</strong><br>
+          <span class="muted">${detail}</span></span>
+        <span class="muted">${p.enabled ? '已启用' : '已停用'}</span>
+        <span class="muted">${p.last_seen ? '上次使用 ' + esc(p.last_seen.slice(0, 10)) : '还没用过'}</span>
+        <button data-toggle-plugin="${p.id}" data-enabled="${p.enabled ? 1 : 0}">${p.enabled ? '停用' : '启用'}</button>
+        <button data-config-plugin="${p.id}">配置</button>
+        ${p.kind === 'wasm' ? `<button data-replace-plugin="${p.id}">替换文件</button>` : ''}
+        <button data-del-plugin="${p.id}" class="ghost">删除</button>
+      </div>`;
+  }).join('');
+
+  root.innerHTML = `
+    <div class="panel">
+      <h2>刮削插件</h2>
+      <p class="muted">WASM 插件在服务端沙箱里执行；HTTP 插件是独立服务，实现 POST /scrape。
+        刮削时并发询问所有启用的插件，结果合并后给你挑。</p>
+      ${pluginRows || '<p class="empty">还没有安装插件</p>'}
+
+      <div class="row" style="margin-top:14px">
+        <input id="new-wasm-name" placeholder="插件名称" style="width:150px">
+        <input id="new-wasm-file" type="file" accept=".wasm,application/wasm" class="grow">
+        <button id="install-wasm" class="primary">上传 WASM 插件</button>
+      </div>
+      <div class="row">
+        <input id="new-wasm-config" class="grow"
+          placeholder='配置（可选，JSON，如 {"base_url":"https://example.com"}）'>
+      </div>
+
+      <div class="row" style="margin-top:14px">
+        <input id="new-http-name" placeholder="HTTP 插件名称" style="width:150px">
+        <input id="new-http-url" class="grow" placeholder="http://127.0.0.1:9000">
+        <input id="new-http-token" placeholder="Token（可选）" style="width:130px">
+        <button id="install-http" class="primary">添加 HTTP 插件</button>
+      </div>
+    </div>
+  `;
+
+  $$('[data-toggle-plugin]', root).forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const next = btn.dataset.enabled !== '1';
       try {
-        await api('/library/sources', { method: 'POST', body: payload });
-        toast('已添加，点「扫描」开始索引');
-        await loadAdmin();
+        await api('/plugins/' + btn.dataset.togglePlugin, {
+          method: 'PATCH',
+          body: { enabled: next },
+        });
+        await loadPlugins();
       } catch (ex) { toast(ex.message); }
     });
-  }
+  });
+
+  $$('[data-config-plugin]', root).forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const p = plugins.plugins.find((it) => it.id === Number(btn.dataset.configPlugin));
+      if (p) openPluginConfig(p);
+    });
+  });
+
+  $$('[data-replace-plugin]', root).forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = '.wasm,application/wasm';
+      input.addEventListener('change', async () => {
+        const file = input.files[0];
+        if (!file) return;
+        try {
+          await apiRaw('/plugins/' + btn.dataset.replacePlugin + '/wasm',
+            'PUT', file, 'application/wasm');
+          toast('插件文件已更新');
+          await loadPlugins();
+        } catch (ex) { toast(ex.message); }
+      });
+      input.click();
+    });
+  });
+
+  $$('[data-del-plugin]', root).forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (!confirm('删除插件？已装的 wasm 文件会一起删掉。')) return;
+      try {
+        await api('/plugins/' + btn.dataset.delPlugin, { method: 'DELETE' });
+        await loadPlugins();
+      } catch (ex) { toast(ex.message); }
+    });
+  });
+
+  const installWasm = $('#install-wasm', root);
+  if (installWasm) installWasm.addEventListener('click', async () => {
+    const name = $('#new-wasm-name').value.trim();
+    const file = $('#new-wasm-file').files[0];
+    if (!name || !file) {
+      toast('填个名称并选择 .wasm 文件');
+      return;
+    }
+
+    const form = new FormData();
+    form.append('name', name);
+    const config = $('#new-wasm-config').value.trim();
+    if (config) form.append('config', config);
+    form.append('file', file);
+
+    installWasm.disabled = true;
+    try {
+      await api('/plugins/wasm', { method: 'POST', body: form });
+      toast('插件已安装');
+      await loadPlugins();
+    } catch (ex) {
+      toast(ex.message);
+    } finally {
+      installWasm.disabled = false;
+    }
+  });
+
+  const installHTTP = $('#install-http', root);
+  if (installHTTP) installHTTP.addEventListener('click', async () => {
+    const name = $('#new-http-name').value.trim();
+    const baseURL = $('#new-http-url').value.trim();
+    if (!name || !baseURL) {
+      toast('填个名称和地址');
+      return;
+    }
+    try {
+      await api('/plugins', {
+        method: 'POST',
+        body: {
+          name,
+          base_url: baseURL,
+          token: $('#new-http-token').value.trim(),
+        },
+      });
+      toast('插件已添加');
+      await loadPlugins();
+    } catch (ex) { toast(ex.message); }
+  });
+
+  showView('plugins');
+}
+
+/* ---------- 设置与管理 ---------- */
+
+async function loadAdmin() {
+  const root = $('#view-admin');
+  root.innerHTML = '<p class="empty">加载中…</p>';
+
+  const [sources, members, stats, about] = await Promise.all([
+    api('/library/sources'),
+    state.member.admin ? api('/members') : Promise.resolve({ members: [] }),
+    api('/stats'),
+    api('/about').catch(() => ({ version: 'dev' })),
+  ]);
+
+  const sourceName = (id) => {
+    const hit = sources.sources.find((s) => s.id === id);
+    return hit ? hit.title : `#${id}`;
+  };
+
+  const memberRows = members.members.map((m) => {
+    const access = (m.allowed_sources || []).length
+      ? '可访问：' + m.allowed_sources.map(sourceName).join('、')
+      : '全部媒体源';
+
+    return `
+      <div class="row">
+        <span class="grow">${esc(m.handle)} <span class="muted">${esc(m.display_name || '')}</span></span>
+        <span class="muted">${access}</span>
+        <span class="muted">${m.admin ? '管理员' : '普通用户'}</span>
+        <button data-edit-member="${m.id}">编辑</button>
+      </div>`;
+  }).join('');
+
+  const version = about.version || 'dev';
+
+  root.innerHTML = `
+    <div class="panel">
+      <h2>概况</h2>
+      <div class="kv">
+        <div><strong>${stats.works}</strong><span>作品</span></div>
+        <div><strong>${stats.tracks}</strong><span>音轨</span></div>
+        <div><strong>${stats.members}</strong><span>用户</span></div>
+        <div><strong>${fmtDur(stats.total_ms)}</strong><span>总时长</span></div>
+        <div><strong>${(stats.total_bytes / 1048576).toFixed(0)} MB</strong><span>占用</span></div>
+      </div>
+    </div>
+
+    ${state.member.admin ? `
+    <div class="panel">
+      <h2>用户</h2>
+      ${memberRows || '<p class="empty">没有用户</p>'}
+      <div class="row" style="margin-top:12px">
+        <input id="new-member-handle" placeholder="账号" style="width:110px">
+        <input id="new-member-secret" type="password" placeholder="密码" style="width:130px">
+        <input id="new-member-name" placeholder="显示名（可选）" style="width:130px">
+        <select id="new-member-role">
+          <option value="user">普通用户</option>
+          <option value="admin">管理员</option>
+        </select>
+        <button id="add-member" class="primary">添加用户</button>
+      </div>
+      <div style="margin-top:10px">
+        <span class="muted" style="font-size:12px">可访问的媒体源（不选 = 全部，管理员不受限制）</span>
+        <div class="check-list" id="new-member-sources" style="margin-top:8px">
+          ${sources.sources.map((s) => `
+            <label class="check-item">
+              <input type="checkbox" value="${s.id}"><span>${esc(s.title)}</span>
+            </label>`).join('') || '<span class="muted">还没有媒体源</span>'}
+        </div>
+      </div>
+    </div>` : ''}
+
+    <div class="panel">
+      <h2>运维</h2>
+      <div class="row">
+        <span class="grow muted">查看最近的运行日志，排查扫描、播放、WebDAV 之类的问题</span>
+        <button id="open-logs" class="primary">查看系统日志</button>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <span class="grow muted">备份包含数据库和配置；恢复后服务会自动重启</span>
+        <a class="btn-like" href="admin/backup?token=${encodeURIComponent(state.token)}" download>下载备份</a>
+        <button id="restore-backup" class="ghost">从备份恢复</button>
+        <input id="restore-file" type="file" accept=".gz,.tgz,.tar.gz" hidden>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>关于</h2>
+      <div class="kv">
+        <div><strong>${esc(version)}</strong><span>版本</span></div>
+        <div><strong>${esc(about.go || '')}</strong><span>Go</span></div>
+        <div><strong>${esc((about.os || '') + '/' + (about.arch || ''))}</strong><span>平台</span></div>
+      </div>
+      <p class="muted" style="margin-top:12px">Croon · 自托管有声书与音乐服务</p>
+    </div>
+  `;
 
   const addMember = $('#add-member');
   if (addMember) {
@@ -1735,104 +1893,6 @@ async function loadAdmin() {
 
   const openLogs = $('#open-logs', root);
   if (openLogs) openLogs.addEventListener('click', loadLogs);
-
-  $$('[data-toggle-plugin]', root).forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const next = btn.dataset.enabled !== '1';
-      try {
-        await api('/plugins/' + btn.dataset.togglePlugin, {
-          method: 'PATCH',
-          body: { enabled: next },
-        });
-        await loadAdmin();
-      } catch (ex) { toast(ex.message); }
-    });
-  });
-
-  $$('[data-config-plugin]', root).forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const p = plugins.plugins.find((it) => it.id === Number(btn.dataset.configPlugin));
-      if (p) openPluginConfig(p);
-    });
-  });
-
-  $$('[data-replace-plugin]', root).forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const input = document.createElement('input');
-      input.type = 'file';
-      input.accept = '.wasm,application/wasm';
-      input.addEventListener('change', async () => {
-        const file = input.files[0];
-        if (!file) return;
-        try {
-          await apiRaw('/plugins/' + btn.dataset.replacePlugin + '/wasm',
-            'PUT', file, 'application/wasm');
-          toast('插件文件已更新');
-          await loadAdmin();
-        } catch (ex) { toast(ex.message); }
-      });
-      input.click();
-    });
-  });
-
-  $$('[data-del-plugin]', root).forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      if (!confirm('删除插件？已装的 wasm 文件会一起删掉。')) return;
-      try {
-        await api('/plugins/' + btn.dataset.delPlugin, { method: 'DELETE' });
-        await loadAdmin();
-      } catch (ex) { toast(ex.message); }
-    });
-  });
-
-  const installWasm = $('#install-wasm', root);
-  if (installWasm) installWasm.addEventListener('click', async () => {
-    const name = $('#new-wasm-name').value.trim();
-    const file = $('#new-wasm-file').files[0];
-    if (!name || !file) {
-      toast('填个名称并选择 .wasm 文件');
-      return;
-    }
-
-    const form = new FormData();
-    form.append('name', name);
-    const config = $('#new-wasm-config').value.trim();
-    if (config) form.append('config', config);
-    form.append('file', file);
-
-    installWasm.disabled = true;
-    try {
-      await api('/plugins/wasm', { method: 'POST', body: form });
-      toast('插件已安装');
-      await loadAdmin();
-    } catch (ex) {
-      toast(ex.message);
-    } finally {
-      installWasm.disabled = false;
-    }
-  });
-
-  const installHTTP = $('#install-http', root);
-  if (installHTTP) installHTTP.addEventListener('click', async () => {
-    const name = $('#new-http-name').value.trim();
-    const baseURL = $('#new-http-url').value.trim();
-    if (!name || !baseURL) {
-      toast('填个名称和地址');
-      return;
-    }
-    try {
-      await api('/plugins', {
-        method: 'POST',
-        body: {
-          name,
-          base_url: baseURL,
-          token: $('#new-http-token').value.trim(),
-        },
-      });
-      toast('插件已添加');
-      await loadAdmin();
-    } catch (ex) { toast(ex.message); }
-  });
 
   bindRestore(root);
 
@@ -2093,7 +2153,7 @@ function openPluginConfig(p) {
         await api('/plugins/' + p.id, { method: 'PATCH', body: { config } });
         back.remove();
         toast('配置已保存');
-        await loadAdmin();
+        await loadPlugins();
       } catch (ex) { toast(ex.message); }
     });
   });
@@ -2184,6 +2244,13 @@ function openSourceEditor(src) {
         <input id="src-title" value="${esc(src.title)}">
       </label>
 
+      <label>内容类型
+        <select id="src-content">
+          <option value="audiobook"${src.content_type === 'music' ? '' : ' selected'}>有声书</option>
+          <option value="music"${src.content_type === 'music' ? ' selected' : ''}>音乐（按专辑目录）</option>
+        </select>
+      </label>
+
       <label>${isRemote ? 'WebDAV 地址' : '目录'}
         <span class="input-row">
           <input id="src-path" value="${esc(src.root_path)}" list="root-options">
@@ -2228,6 +2295,17 @@ function openSourceEditor(src) {
   loadRootOptions();
   const el = back.querySelector('.modal');
 
+  // 音乐源只能是按目录布局，选了音乐就把布局锁死。
+  const contentSelect = el.querySelector('#src-content');
+  const layoutEl = el.querySelector('#src-layout');
+  const syncContentType = () => {
+    const music = contentSelect.value === 'music';
+    if (music) layoutEl.value = 'dir';
+    layoutEl.disabled = music;
+  };
+  contentSelect.addEventListener('change', syncContentType);
+  syncContentType();
+
   el.querySelector('[data-cancel]').addEventListener('click', () => back.remove());
 
   const browse = el.querySelector('#src-browse');
@@ -2264,6 +2342,7 @@ function openSourceEditor(src) {
   el.querySelector('[data-save]').addEventListener('click', async () => {
     const body = {
       title: el.querySelector('#src-title').value.trim(),
+      content_type: el.querySelector('#src-content').value,
       layout: el.querySelector('#src-layout').value,
       enabled: el.querySelector('#src-enabled').value === '1',
     };
@@ -2282,7 +2361,7 @@ function openSourceEditor(src) {
       await api('/library/sources/' + src.id, { method: 'PATCH', body });
       toast('已保存，重新扫描后生效');
       back.remove();
-      await loadAdmin();
+      await loadLibrary();
     } catch (ex) {
       toast(ex.message);
     }

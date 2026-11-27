@@ -137,6 +137,23 @@ func TestHealthOK(t *testing.T) {
 	}
 }
 
+func TestAbout(t *testing.T) {
+	h := newHarness(t)
+
+	resp := h.doJSON(t, http.MethodGet, "/about", nil, "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	body := decode[map[string]string](t, resp)
+	if body["name"] != "croon-server" {
+		t.Fatalf("name = %q", body["name"])
+	}
+	// 测试里没注入版本，回退成 dev，不能是空串。
+	if body["version"] != "dev" {
+		t.Fatalf("version = %q, want dev", body["version"])
+	}
+}
+
 func TestUnknownRoute(t *testing.T) {
 	h := newHarness(t)
 
