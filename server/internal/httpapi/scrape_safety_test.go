@@ -1,8 +1,12 @@
 package httpapi_test
 
 import (
+	"bytes"
 	"croon/server/internal/wasmtest"
+	"io"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"testing"
 )
 
@@ -45,5 +49,32 @@ func TestScrapeRejectsDifferentTitleAndPreservesMetadata(t *testing.T) {
 	}](t, resp)
 	if work.Title != title || work.Author != "existing" || work.Summary != "summary" {
 		t.Fatalf("unexpected work: %+v", work)
+	}
+}
+
+func TestScrapedCoverCanBeLoadedByBrowser(t *testing.T) {
+	h := newHarness(t)
+	token := h.tokenFor(t, h.seedAdmin(t, "admin", "pw"))
+	seedLibrary(t, h, token)
+	id, title := firstWork(t, h, token)
+	image := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01")
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(image) }))
+	defer source.Close()
+	resp := h.doJSON(t, http.MethodPost, "/works/"+itoa(id)+"/scrape/apply", map[string]any{"title": title, "cover_url": source.URL}, token)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("apply cover: %d", resp.StatusCode)
+	}
+	resp, err := http.Get(h.server.URL + "/works/" + itoa(id) + "/cover?token=" + url.QueryEscape(token))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	if err != nil || resp.StatusCode != http.StatusOK || !bytes.Equal(data, image) {
+		t.Fatalf("cover status %d, content %q, err %v", resp.StatusCode, data, err)
+	}
+	resp = h.doJSON(t, http.MethodGet, "/works/"+itoa(id)+"/cover", nil, "")
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated cover: %d", resp.StatusCode)
 	}
 }

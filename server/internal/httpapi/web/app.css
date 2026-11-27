@@ -1224,3 +1224,7 @@ main { padding: 0 40px calc(var(--player-h) + 38px); }
 .plugin-help-content { position: absolute; z-index: 20; top: 28px; left: 0; width: min(320px, 75vw); padding: 14px; color: var(--text); background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow-2); line-height: 1.5; }
 .plugin-help-content p { margin: 8px 0 0; }
 .plugin-help-content code { overflow-wrap: anywhere; }
+
+.song-album-link { cursor: pointer; }
+.song-album-link:hover, .song-album-link:focus { color: var(--accent); text-decoration: underline; }
+.scrape-run-details { max-height: 220px; overflow: auto; color: var(--muted); font-size: 13px; line-height: 1.7; }

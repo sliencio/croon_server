@@ -326,11 +326,15 @@ async function loadMusicLibrary(tab = state.musicTab || 'songs', artist = '') {
 
 function songsHTML(songs) {
   if (!songs.length) return '';
-  return `<div class="music-list"><div class="song-row song-head"><span>歌曲</span><span>歌手</span><span>专辑</span><span>时长</span></div>${songs.map((s, i) => `<button class="song-row" data-song="${i}"><span class="song-name">${coverHTML({ id: s.work_id, title: s.album_title, cover_path: s.cover_path }, 'cover song-cover')}<span class="song-index">${String(i + 1).padStart(2, '0')}</span><strong>${esc(s.title)}</strong></span><span>${esc(s.artist || '未知歌手')}</span><span>${esc(s.album_title)}</span><span>${fmtDur(s.duration_ms)}</span></button>`).join('')}</div>`;
+  return `<div class="music-list"><div class="song-row song-head"><span>歌曲</span><span>歌手</span><span>专辑</span><span>时长</span></div>${songs.map((s, i) => `<button class="song-row" data-song="${i}"><span class="song-name">${coverHTML({ id: s.work_id, title: s.album_title, cover_path: s.cover_path }, 'cover song-cover')}<span class="song-index">${String(i + 1).padStart(2, '0')}</span><strong>${esc(s.title)}</strong></span><span>${esc(s.artist || '未知歌手')}</span><span class="song-album-link" role="link" tabindex="0" data-album-work="${s.work_id}" title="打开专辑">${esc(s.album_title)}</span><span>${fmtDur(s.duration_ms)}</span></button>`).join('')}</div>`;
 }
 
 function bindSongs(root, songs) {
   $$('[data-song]', root).forEach((el) => el.addEventListener('click', () => playSong(songs[Number(el.dataset.song)], songs)));
+  $$('[data-album-work]', root).forEach(el => {
+    const open = e => { e.stopPropagation(); e.preventDefault(); openWork(Number(el.dataset.albumWork)); };
+    el.addEventListener('click', open); el.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') open(e); });
+  });
 }
 
 async function playSong(song, queue, alreadySaved = false) {
@@ -863,7 +867,7 @@ function renderDetail(detail, collections = []) {
           <button class="primary" id="play-from-start">从头播放</button>
           ${state.position && state.position.track_id ? `<button id="play-resume">继续收听</button>` : ''}
           <button id="toggle-fav">${detail.favorite ? '取消收藏' : '收藏'}</button>
-          ${state.member.admin ? `<button id="scrape-auto">⚡ 一键刮削</button>` : ''}
+          ${state.member.admin ? `<button id="edit-metadata">编辑资料</button>` : ''}
           ${state.member.admin ? `<button id="scrape-work">刮削元数据</button>` : ''}
           ${state.member.admin ? `<button id="delete-work" class="ghost danger">从库中移除</button>` : ''}
           ${state.member.admin ? `
@@ -922,41 +926,17 @@ function renderDetail(detail, collections = []) {
     }
   });
 
-  // 一键刮削：直接应用最匹配的候选，不弹窗。规则见 pickBestCandidate。
-  const autoScrapeBtn = $('#scrape-auto');
-  if (autoScrapeBtn) {
-    autoScrapeBtn.addEventListener('click', async () => {
-      autoScrapeBtn.disabled = true;
-      autoScrapeBtn.textContent = '刮削中…';
-      try {
-        const list = await api('/plugins');
-        const chosen = list.plugins.find(p => p.enabled && p.content_type === w.content_type && p.scrape_default);
-        if (!chosen) { toast('请先设置该类型的默认插件'); return; }
-        const result = await api('/works/' + w.id + '/scrape', { method: 'POST', body: { plugin_id: chosen.id } });
-        const candidates = result.candidates || [];
-        if (!candidates.length) {
-          toast((result.failures && result.failures[0]) || '没有找到候选');
-          return;
-        }
-
-        const best = pickBestCandidate(w, candidates);
-        const body = scrapeApplyBody(w, best);
-        if (!Object.keys(body).length) {
-          toast('最匹配的候选没有可应用的新字段');
-          return;
-        }
-
-        await api('/works/' + w.id + '/scrape/apply', { method: 'POST', body });
-        toast('已应用：' + (best.title || w.title));
-        await openWork(w.id);
-      } catch (ex) {
-        toast(ex.message);
-      } finally {
-        autoScrapeBtn.disabled = false;
-        autoScrapeBtn.textContent = '⚡ 一键刮削';
-      }
+  $('#edit-metadata')?.addEventListener('click', () => {
+    showModal(`<h3>编辑作品资料</h3><div class="form-grid"><label>书名 / 专辑名<input id="meta-title" value="${esc(w.title)}"></label><label>作者 / 歌手<input id="meta-author" value="${esc(w.author || '')}"></label><label>演播<input id="meta-narrator" value="${esc(w.narrator || '')}"></label></div><label>简介<textarea id="meta-summary" rows="5" style="width:100%">${esc(w.summary || '')}</textarea></label><div class="scrape-footer"><button id="meta-cancel">取消</button><button id="meta-save" class="primary">保存</button></div>`, back => {
+      $('#meta-cancel', back).onclick = () => back.remove();
+      $('#meta-save', back).onclick = async () => {
+        const title = $('#meta-title', back).value.trim(); if (!title) { toast('请输入名称'); return; }
+        const btn = $('#meta-save', back); btn.disabled = true;
+        try { await api('/works/' + w.id, {method: 'PATCH', body: {title, author: $('#meta-author', back).value.trim(), narrator: $('#meta-narrator', back).value.trim(), summary: $('#meta-summary', back).value.trim()}}); back.remove(); toast('资料已保存'); await openWork(w.id); }
+        catch (ex) { toast(ex.message); btn.disabled = false; }
+      };
     });
-  }
+  });
 
   const scrapeBtn = $('#scrape-work');
   if (scrapeBtn) {
@@ -967,7 +947,7 @@ function renderDetail(detail, collections = []) {
         const list = await api('/plugins');
         const available = list.plugins.filter(p => p.enabled && p.content_type === w.content_type);
         if (!available.length) { toast('没有适用于此类型的已启用插件'); return; }
-        showModal(`<h3>选择刮削插件</h3><select id="scrape-plugin"><option value="">全部适用插件</option>${available.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select><div class="scrape-footer"><button id="scrape-plugin-cancel">取消</button><button id="scrape-plugin-start" class="primary">开始刮削</button></div>`, back => {
+        showModal(`<h3>选择刮削插件</h3><select id="scrape-plugin"><option value="">全部适用插件</option>${available.map(p => `<option value="${p.id}"${p.scrape_default ? ' selected' : ''}>${esc(p.name)}${p.scrape_default ? '（默认）' : ''}</option>`).join('')}</select><div class="scrape-footer"><button id="scrape-plugin-cancel">取消</button><button id="scrape-plugin-start" class="primary">开始刮削</button></div>`, back => {
           $('#scrape-plugin-cancel', back).onclick = () => back.remove();
           $('#scrape-plugin-start', back).onclick = async () => {
             const id = $('#scrape-plugin', back).value; const btn = $('#scrape-plugin-start', back); btn.disabled = true;
@@ -1705,7 +1685,7 @@ async function loadPlugins() {
       <h2>刮削插件 ${pluginHelpHTML()}</h2>
       <p class="muted">WASM 插件在服务端沙箱里执行；HTTP 插件是独立服务，实现 POST /scrape。
         为有声书和音乐分别设置默认插件，详情页可选择其他适用插件。</p>
-      <button id="scrape-all" class="primary">刮削所有书籍</button> <span id="scrape-all-status" class="muted"></span>
+      <div class="row"><button data-scrape-all="audiobook" class="primary">刮削所有书籍</button><button data-scrape-all="music">刮削所有音乐专辑</button><span id="scrape-all-status" class="muted"></span></div><div id="scrape-all-details" class="scrape-run-details" aria-live="polite"></div>
       ${pluginRows || '<p class="empty">还没有安装插件</p>'}
 
       <div class="row" style="margin-top:14px">
@@ -1733,29 +1713,35 @@ async function loadPlugins() {
   $$('[data-default-plugin]', root).forEach(el => el.addEventListener('change', async () => {
     try { await api('/plugins/' + el.dataset.defaultPlugin, {method: 'PATCH', body: {scrape_default: true}}); await loadPlugins(); } catch (ex) { toast(ex.message); }
   }));
-  $('#scrape-all', root).addEventListener('click', async (event) => {
-    const selected = plugins.plugins.find(p => p.enabled && p.content_type === 'audiobook' && p.scrape_default);
-    if (!selected) { toast('请先设置并启用有声书默认插件'); return; }
-    const btn = event.currentTarget, status = $('#scrape-all-status', root); btn.disabled = true;
-    let offset = 0, done = 0, updated = 0, failed = 0, total = 0;
+  $$('[data-scrape-all]', root).forEach(button => button.addEventListener('click', async () => {
+    const type = button.dataset.scrapeAll;
+    const selected = plugins.plugins.find(p => p.enabled && p.content_type === type && p.scrape_default);
+    if (!selected) { toast('请先设置并启用' + (type === 'music' ? '音乐' : '有声书') + '默认插件'); return; }
+    const buttons = $$('[data-scrape-all]', root), status = $('#scrape-all-status', root), details = $('#scrape-all-details', root);
+    buttons.forEach(b => b.disabled = true); details.replaceChildren();
+    let offset = 0, done = 0, updated = 0, failed = 0, unmatched = 0, total = 0;
+    const addDetail = message => { const line = document.createElement('div'); line.textContent = message; details.prepend(line); };
     try {
       do {
-        const page = await api('/works?content_type=audiobook&limit=200&offset=' + offset); total = page.total;
+        const page = await api('/works?content_type=' + type + '&limit=200&offset=' + offset); total = page.total;
         if (!page.works.length) break;
         for (const work of page.works) {
+          status.textContent = `正在刮削 ${done + 1}/${total}：《${work.title}》`;
           try {
             const result = await api('/works/' + work.id + '/scrape', {method: 'POST', body: {plugin_id: selected.id}});
             const best = pickBestCandidate(work, result.candidates || []);
-            if (best) { await api('/works/' + work.id + '/scrape/apply', {method: 'POST', body: scrapeApplyBody(work, best)}); updated++; }
-            else if ((result.failures || []).length) failed++;
-          } catch (_) { failed++; }
-          done++; status.textContent = `已处理 ${done}/${total}，匹配 ${updated}，失败 ${failed}`;
+            if (best) { await api('/works/' + work.id + '/scrape/apply', {method: 'POST', body: scrapeApplyBody(work, best)}); updated++; addDetail(`成功：《${work.title}》`); }
+            else if ((result.failures || []).length) { failed++; addDetail(`失败：《${work.title}》 — ${result.failures.join('；')}`); }
+            else { unmatched++; addDetail(`未找到同名结果：《${work.title}》`); }
+          } catch (ex) { failed++; addDetail(`失败：《${work.title}》 — ${ex.message}`); }
+          done++;
         }
         offset += page.works.length;
       } while (offset < total);
-      toast(`全量刮削完成：处理 ${done}，匹配 ${updated}，失败 ${failed}`);
-    } catch (ex) { toast(ex.message); } finally { btn.disabled = false; }
-  });
+      status.textContent = `完成：${done} 项，成功 ${updated}，未匹配 ${unmatched}，失败 ${failed}`;
+      toast(status.textContent);
+    } catch (ex) { status.textContent = `中断：${ex.message}`; addDetail(status.textContent); } finally { buttons.forEach(b => b.disabled = false); }
+  }));
 
   $$('[data-toggle-plugin]', root).forEach((btn) => {
     btn.addEventListener('click', async () => {
@@ -2045,7 +2031,8 @@ function loadLogs() {
   root.innerHTML = `
     <div class="row" style="border:0;padding:0 0 12px">
       <button id="back-admin" class="ghost">← 管理</button>
-      <strong style="font-size:16px">系统日志</strong>
+      <strong style="font-size:16px">日志</strong>
+      <button data-log-tab="system" class="primary">系统</button><button data-log-tab="plugin">插件</button>
       <select id="log-level">
         <option value="info" selected>info 及以上</option>
         <option value="warn">warn 及以上</option>
@@ -2064,7 +2051,7 @@ function loadLogs() {
   // 导出走普通链接，但带不上 Authorization 头，所以把 token 拼在查询串里。
   $('#download-logs', root).setAttribute(
     'href',
-    '/logs/download?limit=1000&token=' + encodeURIComponent(state.token),
+    'logs/download?limit=1000&category=system&token=' + encodeURIComponent(state.token),
   );
 
   $('#back-admin', root).addEventListener('click', () => {
@@ -2097,11 +2084,12 @@ function bindLogs(root) {
   const view = $('#log-view', root);
   const levelSelect = $('#log-level', root);
   const follow = $('#log-follow', root);
+  let category = 'system';
   if (!view) return;
 
   const refresh = async () => {
     try {
-      const data = await api(`/logs?limit=200&level=${levelSelect.value}`);
+      const data = await api(`/logs?limit=200&level=${levelSelect.value}&category=${category}`);
       const lines = (data.entries || []).map(fmtLogEntry);
       const atBottom = view.scrollTop + view.clientHeight >= view.scrollHeight - 24;
 
@@ -2112,6 +2100,12 @@ function bindLogs(root) {
     }
   };
 
+  $$('[data-log-tab]', root).forEach(btn => btn.addEventListener('click', () => {
+    category = btn.dataset.logTab;
+    $$('[data-log-tab]', root).forEach(b => b.classList.toggle('primary', b === btn));
+    $('#download-logs', root).href = 'logs/download?limit=1000&category=' + category + '&token=' + encodeURIComponent(state.token);
+    refresh();
+  }));
   $('#load-logs', root).addEventListener('click', refresh);
   levelSelect.addEventListener('change', refresh);
 
