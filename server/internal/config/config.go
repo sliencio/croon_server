@@ -19,7 +19,7 @@ type Config struct {
 
 func FromEnv() Config {
 	c := Config{
-		Addr:        env("CROON_ADDR", "0.0.0.0:8080"),
+		Addr:        env("CROON_ADDR", "0.0.0.0:4966"),
 		Socket:      strings.TrimSpace(os.Getenv("CROON_SOCKET")),
 		DataDir:     env("CROON_DATA_DIR", "./data"),
 		JWTSecret:   env("CROON_JWT_SECRET", ""),

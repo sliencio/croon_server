@@ -21,11 +21,11 @@ RUN apk add --no-cache ffmpeg ca-certificates tzdata
 WORKDIR /app
 COPY --from=build /out/croon-server /app/croon-server
 
-ENV CROON_ADDR=0.0.0.0:8080 \
+ENV CROON_ADDR=0.0.0.0:4966 \
     CROON_DATA_DIR=/app/data
 
 RUN mkdir -p /app/data
 VOLUME ["/app/data"]
-EXPOSE 8080
+EXPOSE 4966
 
 ENTRYPOINT ["/app/croon-server"]

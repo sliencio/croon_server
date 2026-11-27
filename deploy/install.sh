@@ -42,7 +42,7 @@ systemctl enable --now croon-server
 
 echo
 echo "安装完成。"
-echo "  访问： http://<本机IP>:8080"
+echo "  访问： http://<本机IP>:4966"
 echo "  账号： admin / admin123   （登录后立刻改密码）"
 echo "  日志： journalctl -u croon-server -f"
 echo "  媒体目录：在「管理 → 媒体源」里填写服务器上的有声书路径"

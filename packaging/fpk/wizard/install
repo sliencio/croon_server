@@ -6,7 +6,7 @@
                 "type": "text",
                 "field": "wizard_port",
                 "label": "${install.portLabel}",
-                "initValue": "8080",
+                "initValue": "4966",
                 "rules": [
                     {
                         "required": true,

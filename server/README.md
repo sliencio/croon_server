@@ -11,7 +11,7 @@ cd server
 go run ./cmd/reader
 ```
 
-打开 <http://localhost:8080>，默认管理员 `admin / admin123`。**登录后立刻改密码。**
+打开 <http://localhost:4966>，默认管理员 `admin / admin123`。**登录后立刻改密码。**
 
 ### Docker
 
@@ -30,7 +30,7 @@ sudo ../deploy/install.sh bin/croon-server-linux-amd64
 
 | 变量 | 默认值 | 说明 |
 |---|---|---|
-| `CROON_ADDR` | `0.0.0.0:8080` | 监听地址 |
+| `CROON_ADDR` | `0.0.0.0:4966` | 监听地址 |
 | `CROON_DATA_DIR` | `./data` | 数据库、封面、转码缓存 |
 | `CROON_JWT_SECRET` | 随机生成 | 不配则每次启动随机，重启后登录全失效 |
 | `CROON_SCAN_WORKERS` | `4` | 扫描并发探测数 |

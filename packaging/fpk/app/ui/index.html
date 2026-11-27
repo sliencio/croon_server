@@ -44,9 +44,9 @@
     <a id="link" href="./">打开界面</a>
   </div>
   <script>
-    // 安装时选的端口不一定写在页面里，这里默认按 8080 打开；
+    // 安装时选的端口不一定写在页面里，这里默认按 4966 打开；
     // 用户改过端口的话，点下面按钮后手动把端口换成自己的。
-    var port = new URLSearchParams(location.search).get('port') || '8080';
+    var port = new URLSearchParams(location.search).get('port') || '4966';
     var url = location.protocol + '//' + location.hostname + ':' + port + '/';
     document.getElementById('hint').textContent = '默认端口 ' + port;
     document.getElementById('link').href = url;
