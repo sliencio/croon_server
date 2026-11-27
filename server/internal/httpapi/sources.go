@@ -109,6 +109,12 @@ func (s *Server) createSource(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "invalid_root", "root_path must be an existing directory")
 			return
 		}
+		// 飞牛上只有被授权的目录可读写，提前拦住，免得存进去之后扫描全是权限错误。
+		if roots := fnosRoots(); !withinAuthorizedRoots(abs, roots) {
+			writeError(w, http.StatusBadRequest, "root_not_authorized",
+				"directory is outside the folders this app is authorized to access")
+			return
+		}
 
 		src, err := s.catalog.CreateSource(r.Context(), catalog.SourceSpec{
 			Title:       body.Title,

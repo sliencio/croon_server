@@ -1214,9 +1214,29 @@ async function pollScan(sourceId) {
   return null;
 }
 
+// 目录下拉：飞牛上只会返回应用被授权的共享目录，其它环境是常见挂载点。
+// 用 datalist 而不是 select，仍然允许手动输入。
+async function loadRootOptions() {
+  let list = document.getElementById('root-options');
+  if (!list) {
+    list = document.createElement('datalist');
+    list.id = 'root-options';
+    document.body.appendChild(list);
+  }
+  try {
+    const data = await api('/library/roots');
+    list.innerHTML = (data.roots || [])
+      .map((r) => `<option value="${esc(r.path)}">${esc(r.source)}</option>`)
+      .join('');
+  } catch (ex) {
+    // 接口不可用时保持手动输入，不影响其它功能。
+  }
+}
+
 async function loadAdmin() {
   const root = $('#view-admin');
   root.innerHTML = '<p class="empty">加载中…</p>';
+  loadRootOptions();
 
   const [sources, members, stats] = await Promise.all([
     api('/library/sources'),
@@ -1288,7 +1308,7 @@ async function loadAdmin() {
           <option value="book">按书目录</option>
           <option value="dir">按音频目录</option>
         </select>
-        <input id="new-source-target" placeholder="/path/to/audiobooks" class="grow">
+        <input id="new-source-target" placeholder="/path/to/audiobooks" class="grow" list="root-options">
       </div>
       <div class="row" id="webdav-extra" hidden>
         <input id="new-source-user" placeholder="用户名（可选）" style="width:150px">
@@ -1718,7 +1738,7 @@ function openSourceEditor(src) {
 
       <label>${isRemote ? 'WebDAV 地址' : '目录'}
         <span class="input-row">
-          <input id="src-path" value="${esc(src.root_path)}">
+          <input id="src-path" value="${esc(src.root_path)}" list="root-options">
           ${isRemote ? '' : '<button type="button" id="src-browse" class="ghost">浏览…</button>'}
         </span>
       </label>
@@ -1757,6 +1777,7 @@ function openSourceEditor(src) {
     </div>
   `, () => {});
 
+  loadRootOptions();
   const el = back.querySelector('.modal');
 
   el.querySelector('[data-cancel]').addEventListener('click', () => back.remove());

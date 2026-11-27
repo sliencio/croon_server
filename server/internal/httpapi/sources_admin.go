@@ -67,6 +67,11 @@ func (s *Server) patchSource(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "invalid_root", "root_path must be an existing directory")
 			return
 		}
+		if roots := fnosRoots(); !withinAuthorizedRoots(abs, roots) {
+			writeError(w, http.StatusBadRequest, "root_not_authorized",
+				"directory is outside the folders this app is authorized to access")
+			return
+		}
 		update.RootPath = &abs
 	}
 
@@ -299,9 +304,15 @@ func (s *Server) browseFolders(w http.ResponseWriter, r *http.Request) {
 	raw := strings.TrimSpace(r.URL.Query().Get("path"))
 
 	if raw == "" {
+		// 起点用「当前账号/应用真正能访问的目录」：飞牛上就是被授权的共享目录，
+		// 其它环境退回常见挂载点。
+		roots := make([]string, 0, 8)
+		for _, r := range accessibleRoots() {
+			roots = append(roots, r.Path)
+		}
 		writeJSON(w, http.StatusOK, folderListing{
 			Entries: []folderEntry{},
-			Roots:   startRoots(),
+			Roots:   roots,
 		})
 		return
 	}
