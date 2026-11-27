@@ -656,6 +656,88 @@ main {
   background: var(--accent-soft);
 }
 
+/* 刮削结果：卡片列表，选中项用主题色描边 */
+.modal.scrape-modal { width: min(680px, 100%); }
+
+.scrape-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 56vh;
+  overflow: auto;
+  padding: 2px 4px 2px 2px;
+}
+
+.scrape-item {
+  display: flex;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--panel-2);
+  cursor: pointer;
+  transition: border-color var(--speed) var(--ease), background var(--speed) var(--ease);
+}
+.scrape-item:hover { background: var(--panel-3); }
+.scrape-item.selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.scrape-item input[type="radio"] {
+  margin: 4px 0 0;
+  accent-color: var(--accent);
+  flex: none;
+}
+
+.scrape-cover {
+  width: 62px;
+  height: 86px;
+  flex: none;
+  object-fit: cover;
+  border-radius: var(--r-sm);
+  background: var(--panel-3);
+}
+.scrape-cover-empty {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px dashed var(--line);
+  color: var(--muted-2);
+  font-size: 11px;
+}
+
+.scrape-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+.scrape-title { font-weight: 600; font-size: 14.5px; line-height: 1.35; }
+.scrape-meta { display: flex; flex-wrap: wrap; gap: 6px; }
+.scrape-chip {
+  font-size: 11.5px;
+  line-height: 1;
+  padding: 4px 8px;
+  border-radius: var(--r-pill);
+  background: var(--panel-3);
+  color: var(--muted);
+}
+.scrape-item.selected .scrape-chip { background: rgba(0, 0, 0, .18); color: var(--text); }
+
+.scrape-summary {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.scrape-failures { margin: 12px 0 0; font-size: 12.5px; color: var(--muted); }
+.scrape-footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+
 /* ==========================================================================
    详情
    ========================================================================== */
