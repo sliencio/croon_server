@@ -24,17 +24,23 @@ import (
 // WASM 插件走另一套进程内协议，见 wasm.go。
 
 type Query struct {
-	Title  string `json:"title"`
-	Author string `json:"author"`
+	Title       string `json:"title"`
+	Author      string `json:"author"`
+	ContentType string `json:"content_type,omitempty"`
+	Album       string `json:"album,omitempty"`
 }
 
 type Candidate struct {
-	Plugin   string `json:"plugin"`
-	Title    string `json:"title"`
-	Author   string `json:"author"`
-	Narrator string `json:"narrator"`
-	Summary  string `json:"summary"`
-	CoverURL string `json:"cover_url"`
+	Plugin      string `json:"plugin"`
+	Title       string `json:"title"`
+	Author      string `json:"author"`
+	Narrator    string `json:"narrator"`
+	Summary     string `json:"summary"`
+	CoverURL    string `json:"cover_url"`
+	Album       string `json:"album"`
+	AlbumArtist string `json:"album_artist"`
+	AlbumID     string `json:"album_id"`
+	Lyrics      string `json:"lyrics"`
 }
 
 // Source 是一次刮削要用到的插件：HTTP 插件看 Plugin.BaseURL，

@@ -282,7 +282,7 @@ func (h *wasmHost) fail(err error) {
 	h.mu.Lock()
 	h.lastErr = err.Error()
 	h.mu.Unlock()
-	slog.Warn("wasm plugin call failed", "plugin", h.name, "error", err)
+	slog.Warn("wasm plugin call failed", "category", "plugin", "plugin", h.name, "error", err)
 }
 
 func (h *wasmHost) lastError() []byte {
@@ -370,7 +370,7 @@ func (c *Client) hostLog(ctx context.Context, m api.Module, level, ptr, size uin
 	if err != nil {
 		return
 	}
-	attrs := []any{"plugin", h.name, "msg", string(msg)}
+	attrs := []any{"category", "plugin", "plugin", h.name, "detail", string(msg)}
 	switch level {
 	case 0:
 		slog.Debug("wasm plugin", attrs...)
