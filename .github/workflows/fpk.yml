@@ -69,18 +69,21 @@ jobs:
             -o "$out/croon-server" ./cmd/reader
           file "$out/croon-server"
 
-      - name: Bundle static ffmpeg
+      - name: Bundle static ffprobe
         run: |
           set -euo pipefail
+          # 只带 ffprobe：时长探测要用它，体积也还能接受。
+          # 转码用的 ffmpeg 不再随包分发，由系统提供（可用 CROON_FFMPEG 指定）。
           url="https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-${{ matrix.goarch }}-static.tar.xz"
           curl -fsSL --retry 3 --retry-delay 2 "$url" -o /tmp/ffmpeg.tar.xz
           mkdir -p /tmp/ffmpeg
           tar -xJf /tmp/ffmpeg.tar.xz -C /tmp/ffmpeg --strip-components=1
 
           mkdir -p packaging/fpk/app/server/bin
-          cp /tmp/ffmpeg/ffmpeg /tmp/ffmpeg/ffprobe packaging/fpk/app/server/bin/
+          cp /tmp/ffmpeg/ffprobe packaging/fpk/app/server/bin/
           chmod +x packaging/fpk/app/server/bin/*
           packaging/fpk/app/server/bin/ffprobe -version | head -1
+          du -sh packaging/fpk/app/server/bin
 
       - name: Assemble package
         run: |

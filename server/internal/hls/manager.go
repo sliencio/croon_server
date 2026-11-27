@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"sync"
 	"time"
+
+	"croon/server/internal/toolbin"
 )
 
 var segmentPattern = regexp.MustCompile(`^seg\d{5}\.ts$`)
@@ -41,9 +43,15 @@ func NewManager(dataDir string, logger *slog.Logger) *Manager {
 	if logger == nil {
 		logger = slog.Default()
 	}
+	// 发布包不自带 ffmpeg，用系统安装的那份；也可以用 CROON_FFMPEG 指定。
+	ffmpeg, ok := toolbin.Resolve("CROON_FFMPEG", "ffmpeg")
+	if !ok {
+		logger.Warn("ffmpeg not found; HLS and transcoding are unavailable",
+			"hint", "install ffmpeg or set CROON_FFMPEG")
+	}
 	return &Manager{
 		dataDir:  dataDir,
-		ffmpeg:   "ffmpeg",
+		ffmpeg:   ffmpeg,
 		idleTTL:  defaultIdleTTL,
 		logger:   logger,
 		sessions: map[int64]*session{},
