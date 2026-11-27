@@ -13,26 +13,56 @@ import (
 
 var ErrNotFound = errors.New("not found")
 
+// 内容类型。旧数据与默认值都是有声书。
+// 音乐库的约定：目录 = 专辑（作品），文件 = 歌曲（音轨），works.author 存歌手。
+const (
+	ContentAudiobook = "audiobook"
+	ContentMusic     = "music"
+)
+
+// ParseContentType 校验并归一化内容类型。
+// 空串返回 ok=false，调用方自行决定是「不限制」还是「用默认值」。
+func ParseContentType(v string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case ContentAudiobook:
+		return ContentAudiobook, true
+	case ContentMusic:
+		return ContentMusic, true
+	}
+	return "", false
+}
+
+// contentTypeClause 生成用于 JOIN 查询的内容类型过滤片段。
+// 空串表示不限制。
+func contentTypeClause(ct string) (string, []any) {
+	if ct == "" {
+		return "", nil
+	}
+	return " AND w.content_type = ?", []any{ct}
+}
+
 type Source struct {
-	ID        int64
-	Title     string
-	Kind      string // local | webdav（传输方式）
-	Media     string // "" 普通音频；strm 以 .strm 指针为主
-	RootPath  string
-	Config    string
-	Layout    string
-	Enabled   bool
-	ScannedAt *string
+	ID          int64
+	Title       string
+	Kind        string // local | webdav（传输方式）
+	Media       string // "" 普通音频；strm 以 .strm 指针为主
+	ContentType string // audiobook | music
+	RootPath    string
+	Config      string
+	Layout      string
+	Enabled     bool
+	ScannedAt   *string
 }
 
 // SourceSpec 是创建媒体源需要的全部字段。
 // Kind 可以直接写 strm，落库时会拆成 kind=local + media=strm。
 type SourceSpec struct {
-	Title    string
-	Kind     string // local | strm | webdav
-	RootPath string
-	Config   string
-	Layout   string // dir | book
+	Title       string
+	Kind        string // local | strm | webdav
+	RootPath    string
+	Config      string
+	Layout      string // dir | book
+	ContentType string // audiobook | music；空 = audiobook
 }
 
 type Work struct {
@@ -43,6 +73,7 @@ type Work struct {
 	Author       string
 	Narrator     string
 	Summary      string
+	ContentType  string
 	CoverPath    *string
 	Accent       *string
 	CollectionID *int64
@@ -81,9 +112,28 @@ func (r *Repo) CreateSource(ctx context.Context, spec SourceSpec) (Source, error
 	if configJSON == "" {
 		configJSON = "{}"
 	}
+
+	contentType := ContentAudiobook
+	if spec.ContentType != "" {
+		parsed, ok := ParseContentType(spec.ContentType)
+		if !ok {
+			return Source{}, fmt.Errorf("content_type must be %s or %s", ContentAudiobook, ContentMusic)
+		}
+		contentType = parsed
+	}
+
 	layout := spec.Layout
 	if layout != "dir" && layout != "book" {
-		layout = "book"
+		// 音乐库天然是「一张专辑一个目录」，默认按目录切；
+		// 有声书默认按源根下的一级目录切（兼容分卷目录）。
+		if contentType == ContentMusic {
+			layout = "dir"
+		} else {
+			layout = "book"
+		}
+	}
+	if contentType == ContentMusic && layout != "dir" {
+		return Source{}, fmt.Errorf("music sources require layout dir")
 	}
 
 	// sources.kind 有 CHECK 约束，只允许 local / webdav。
@@ -96,9 +146,9 @@ func (r *Repo) CreateSource(ctx context.Context, spec SourceSpec) (Source, error
 	}
 
 	res, err := r.db.ExecContext(ctx,
-		`INSERT INTO sources (title, kind, root_path, config, layout, media, enabled, created_at)
-		 VALUES (?, ?, ?, ?, ?, ?, 1, ?)`,
-		spec.Title, kind, spec.RootPath, configJSON, layout, media, nowISO())
+		`INSERT INTO sources (title, kind, root_path, config, layout, media, content_type, enabled, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+		spec.Title, kind, spec.RootPath, configJSON, layout, media, contentType, nowISO())
 	if err != nil {
 		return Source{}, fmt.Errorf("insert source: %w", err)
 	}
@@ -114,9 +164,9 @@ func (r *Repo) GetSource(ctx context.Context, id int64) (Source, error) {
 	var enabled int
 	var scanned sql.NullString
 	err := r.db.QueryRowContext(ctx,
-		`SELECT id, title, kind, media, root_path, config, layout, enabled, scanned_at
+		`SELECT id, title, kind, media, content_type, root_path, config, layout, enabled, scanned_at
 		 FROM sources WHERE id = ?`, id,
-	).Scan(&s.ID, &s.Title, &s.Kind, &s.Media, &s.RootPath, &s.Config, &s.Layout, &enabled, &scanned)
+	).Scan(&s.ID, &s.Title, &s.Kind, &s.Media, &s.ContentType, &s.RootPath, &s.Config, &s.Layout, &enabled, &scanned)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Source{}, ErrNotFound
 	}
@@ -132,7 +182,7 @@ func (r *Repo) GetSource(ctx context.Context, id int64) (Source, error) {
 
 func (r *Repo) ListSources(ctx context.Context) ([]Source, error) {
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT id, title, kind, media, root_path, config, layout, enabled, scanned_at
+		`SELECT id, title, kind, media, content_type, root_path, config, layout, enabled, scanned_at
 		 FROM sources ORDER BY id`)
 	if err != nil {
 		return nil, err
@@ -144,7 +194,7 @@ func (r *Repo) ListSources(ctx context.Context) ([]Source, error) {
 		var s Source
 		var enabled int
 		var scanned sql.NullString
-		if err := rows.Scan(&s.ID, &s.Title, &s.Kind, &s.Media, &s.RootPath, &s.Config, &s.Layout, &enabled, &scanned); err != nil {
+		if err := rows.Scan(&s.ID, &s.Title, &s.Kind, &s.Media, &s.ContentType, &s.RootPath, &s.Config, &s.Layout, &enabled, &scanned); err != nil {
 			return nil, err
 		}
 		s.Enabled = enabled != 0
@@ -193,14 +243,20 @@ func (r *Repo) MarkScanned(ctx context.Context, id int64) error {
 
 // ---------- works ----------
 
+// UpsertWork 建立或更新作品记录。contentType 为空表示沿用源的内容类型；
+// 显式传入时以传进来的为准（管理员单独改过的作品，重扫不应被冲掉）。
 func (r *Repo) UpsertWork(ctx context.Context, sourceID int64, relPath, title string) (int64, error) {
+	return r.UpsertWorkTyped(ctx, sourceID, relPath, title, "")
+}
+
+func (r *Repo) UpsertWorkTyped(ctx context.Context, sourceID int64, relPath, title, contentType string) (int64, error) {
 	ts := nowISO()
 	_, err := r.db.ExecContext(ctx,
-		`INSERT INTO works (source_id, rel_path, title, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?)
+		`INSERT INTO works (source_id, rel_path, title, content_type, created_at, updated_at)
+		 VALUES (?, ?, ?, COALESCE(NULLIF(?,''), (SELECT content_type FROM sources WHERE id = ?)), ?, ?)
 		 ON CONFLICT (source_id, rel_path) DO UPDATE SET
 		   updated_at = excluded.updated_at`,
-		sourceID, relPath, title, ts, ts)
+		sourceID, relPath, title, contentType, sourceID, ts, ts)
 	if err != nil {
 		return 0, fmt.Errorf("upsert work %q: %w", relPath, err)
 	}
@@ -250,16 +306,19 @@ func (r *Repo) ReplaceTracks(ctx context.Context, workID int64, tracks []Track) 
 }
 
 const workColumns = `id, source_id, rel_path, title, author, narrator, summary,
-                     cover_path, accent, collection_id, track_count, total_ms`
+                     content_type, cover_path, accent, collection_id, track_count, total_ms`
 
 func scanWork(row interface{ Scan(...any) error }) (Work, error) {
 	var w Work
 	var cover, accent sql.NullString
 	var collection sql.NullInt64
 	err := row.Scan(&w.ID, &w.SourceID, &w.RelPath, &w.Title, &w.Author, &w.Narrator,
-		&w.Summary, &cover, &accent, &collection, &w.TrackCount, &w.TotalMS)
+		&w.Summary, &w.ContentType, &cover, &accent, &collection, &w.TrackCount, &w.TotalMS)
 	if err != nil {
 		return Work{}, err
+	}
+	if w.ContentType == "" {
+		w.ContentType = ContentAudiobook
 	}
 	if cover.Valid {
 		w.CoverPath = &cover.String

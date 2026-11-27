@@ -74,11 +74,24 @@ sudo ../deploy/install.sh bin/croon-server-linux-amd64
 | 方法 | 路径 | 权限 | 说明 |
 |---|---|---|---|
 | GET | `/library/sources` | 用户 | |
-| POST | `/library/sources` | 管理员 | 本地：`{title, kind:"local", root_path}`<br>远程：`{title, kind:"webdav", url, username, password}` |
+| POST | `/library/sources` | 管理员 | 本地：`{title, kind:"local", root_path, content_type?, layout?}`<br>远程：`{title, kind:"webdav", url, username, password, content_type?, layout?}` |
+| PATCH | `/library/sources/{id}` | 管理员 | 改标题/路径/分组/启用/内容类型 |
 | DELETE | `/library/sources/{id}` | 管理员 | 级联删作品 |
 | POST | `/library/sources/{id}/scan` | 管理员 | 返回 `{works, tracks}` |
 
 WebDAV 口令用 AES-GCM 加密后入库，密钥在数据目录的 `secret.key`。
+
+#### 内容类型
+
+媒体源的 `content_type` 是 `audiobook`（默认）或 `music`，扫描时写到作品上，
+之后可用 `?content_type=` 在作品、收藏、最近收听、历史汇总和系列作品里筛选；
+`/stats` 会额外返回 `audiobook_works`、`music_albums`、`music_tracks`、`audiobook_tracks`。
+
+- 有声书沿用原来的分组规则（`layout` 默认 `book`）。
+- 音乐约定 **目录 = 专辑（作品）、文件 = 歌曲（音轨）**，`layout` 固定为 `dir`，
+  歌手复用 `works.author`；旧数据在迁移时全部按有声书回填。
+- 改源的类型会级联改它下面所有作品（单独改过的作品也会被覆盖）；
+  单部作品的类型可以用 `PATCH /works/{id}` 的 `content_type` 改。
 
 ### `.strm` 指针文件
 
@@ -100,11 +113,25 @@ https://cdn.example.com/audio/01.mp3
 
 | 方法 | 路径 | 权限 | 说明 |
 |---|---|---|---|
-| GET | `/works` | 用户 | `?q=&limit=&offset=`，搜索覆盖标题/作者/演播者/标签 |
+| GET | `/works` | 用户 | `?q=&content_type=&limit=&offset=`，搜索覆盖标题/作者/演播者/标签 |
 | GET | `/works/{id}` | 用户 | 详情 + 标签 + 收藏状态 + 进度 |
-| PATCH | `/works/{id}` | 管理员 | 改元数据 |
+| PATCH | `/works/{id}` | 管理员 | 改元数据（含 `content_type`） |
 | GET | `/works/{id}/tracks` | 用户 | |
 | GET / POST | `/works/{id}/cover` | 用户 / 管理员 | 封面 |
+
+### 音乐浏览
+
+专辑就是 `content_type=music` 的作品（`GET /works?content_type=music`）；
+以下两个接口提供歌手聚合和歌曲平铺视图，均受 `allowed_sources` 权限约束。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/music/artists` | `?q=&limit=&offset=`，按 `works.author` 聚合，返回专辑数 / 歌曲数 / 总时长 |
+| GET | `/music/songs` | `?q=&artist=&album_id=&limit=&offset=`，返回歌曲及其专辑、歌手、封面 |
+
+- 歌手为空的作品归到 `name: ""` 下，由客户端决定怎么显示（「未知歌手」）。
+- 歌曲按专辑名、`ordinal` 排序；封面是专辑级的 `cover_path`。
+- `q` 同时匹配歌曲名、专辑名和歌手。
 
 ### 播放
 
@@ -127,10 +154,21 @@ https://cdn.example.com/audio/01.mp3
 | GET / POST | `/playlists` |
 | GET / PATCH / DELETE | `/playlists/{id}` |
 | PUT / DELETE | `/playlists/{id}/items/{workId}` |
+| PUT / DELETE | `/playlists/{id}/tracks/{trackId}` |
+| PUT | `/playlists/{id}/tracks/order` |
 | GET / POST | `/works/{id}/bookmarks` |
 | DELETE | `/bookmarks/{id}` |
 | GET | `/works/{id}/read-marks` |
 | PUT / DELETE | `/works/{id}/read-marks/{trackId}` |
+
+书单和歌单是两种列表，由 `content_type` 区分：
+
+- 书单（`audiobook`，默认）：条目是作品，用 `/items/{workId}`；读取时返回 `works`。
+- 歌单（`music`）：条目是音轨，用 `/tracks/{trackId}`；读取时返回 `songs`，
+  重排用 `/tracks/order`（body：`{track_ids: [...]}`）。
+- `GET /playlists?content_type=music` 可按类型筛选。
+- 往歌单加作品、往书单加音轨、往歌单加有声书音轨都会返回 400。
+- 两种列表都受 `allowed_sources` 权限过滤。
 
 ### 分类
 

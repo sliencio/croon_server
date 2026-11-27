@@ -109,6 +109,10 @@ func New(opts Options) http.Handler {
 	mux.HandleFunc("GET /works/{id}/cover", s.requireAuth(s.serveCover))
 	mux.HandleFunc("POST /works/{id}/cover", s.requireAuth(requireAdmin(s.uploadCover)))
 
+	// --- 音乐浏览：专辑即作品，这里补歌手聚合与歌曲平铺 ---
+	mux.HandleFunc("GET /music/artists", s.requireAuth(s.listMusicArtists))
+	mux.HandleFunc("GET /music/songs", s.requireAuth(s.listMusicSongs))
+
 	// --- 进度 ---
 	mux.HandleFunc("GET /works/{id}/position", s.requireAuth(s.getPosition))
 	mux.HandleFunc("PUT /works/{id}/position", s.requireAuth(s.putPosition))
@@ -161,6 +165,9 @@ func New(opts Options) http.Handler {
 	mux.HandleFunc("DELETE /playlists/{id}", s.requireAuth(s.deletePlaylist))
 	mux.HandleFunc("PUT /playlists/{id}/items/{work}", s.requireAuth(s.addPlaylistItem))
 	mux.HandleFunc("DELETE /playlists/{id}/items/{work}", s.requireAuth(s.removePlaylistItem))
+	mux.HandleFunc("PUT /playlists/{id}/tracks/order", s.requireAuth(s.reorderPlaylistTracks))
+	mux.HandleFunc("PUT /playlists/{id}/tracks/{track}", s.requireAuth(s.addPlaylistTrack))
+	mux.HandleFunc("DELETE /playlists/{id}/tracks/{track}", s.requireAuth(s.removePlaylistTrack))
 
 	// --- Webhook ---
 	mux.HandleFunc("GET /webhooks", s.requireAuth(requireAdmin(s.listWebhooks)))

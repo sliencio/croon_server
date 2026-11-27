@@ -187,14 +187,15 @@ func (r *Repo) DeleteCollection(ctx context.Context, id int64) error {
 // ---------- 元数据编辑 ----------
 
 type WorkPatch struct {
-	Title      *string
-	Author     *string
-	Narrator   *string
-	Summary    *string
-	Collection *int64
-	ClearColl  bool
-	CoverPath  *string
-	ClearCover bool
+	Title       *string
+	Author      *string
+	Narrator    *string
+	Summary     *string
+	Collection  *int64
+	ClearColl   bool
+	CoverPath   *string
+	ClearCover  bool
+	ContentType *string
 }
 
 func (r *Repo) UpdateWork(ctx context.Context, id int64, p WorkPatch) (Work, error) {
@@ -217,6 +218,13 @@ func (r *Repo) UpdateWork(ctx context.Context, id int64, p WorkPatch) (Work, err
 	}
 	if p.Summary != nil {
 		add("summary = ?", *p.Summary)
+	}
+	if p.ContentType != nil {
+		parsed, ok := ParseContentType(*p.ContentType)
+		if !ok {
+			return Work{}, errors.New("content_type must be audiobook or music")
+		}
+		add("content_type = ?", parsed)
 	}
 	switch {
 	case p.ClearColl:
