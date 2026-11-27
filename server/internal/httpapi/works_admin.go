@@ -102,3 +102,99 @@ func (s *Server) getWorkDetail(w http.ResponseWriter, r *http.Request) {
 		"position": pos,
 	})
 }
+
+// deleteWork 把一本书从库里移除。磁盘上的音频一个字节都不动，
+// 同时把它的相对路径记进忽略表，下次扫描不会又冒出来。
+func (s *Server) deleteWork(w http.ResponseWriter, r *http.Request) {
+	workID, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+
+	deleted, err := s.catalog.DeleteWork(r.Context(), workID)
+	if errors.Is(err, catalog.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "not_found", "work does not exist")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "could not delete work")
+		return
+	}
+
+	if err := s.catalog.IgnorePath(r.Context(), deleted.SourceID, deleted.RelPath); err != nil {
+		// 记录失败不影响这次删除，只是下次扫描可能会重新扫出来。
+		s.emit(r.Context(), "work.delete_ignore_failed", map[string]any{
+			"work_id": workID, "error": err.Error(),
+		})
+	}
+
+	w.WriteHeader(http.StatusNoContent)
+	s.emit(r.Context(), "work.deleted", map[string]any{
+		"work_id": workID, "rel_path": deleted.RelPath,
+	})
+}
+
+// ---------- 章节维护 ----------
+
+func (s *Server) patchTrack(w http.ResponseWriter, r *http.Request) {
+	trackID, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+
+	var body struct {
+		Title string `json:"title"`
+	}
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+
+	track, err := s.catalog.RenameTrack(r.Context(), trackID, body.Title)
+	if errors.Is(err, catalog.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "not_found", "track does not exist")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+
+	writeJSON(w, http.StatusOK, viewTrack(track))
+	s.emit(r.Context(), "track.updated", map[string]any{"track_id": trackID})
+}
+
+// reorderTracks 接收整本书的章节 id 顺序，按顺序重排。
+func (s *Server) reorderTracks(w http.ResponseWriter, r *http.Request) {
+	workID, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+
+	var body struct {
+		TrackIDs []int64 `json:"track_ids"`
+	}
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	if len(body.TrackIDs) == 0 {
+		writeError(w, http.StatusBadRequest, "bad_request", "track_ids must not be empty")
+		return
+	}
+
+	if err := s.catalog.ReorderTracks(r.Context(), workID, body.TrackIDs); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+
+	tracks, err := s.catalog.ListTracks(r.Context(), workID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "could not list tracks")
+		return
+	}
+	views := make([]trackView, 0, len(tracks))
+	for _, t := range tracks {
+		views = append(views, viewTrack(t))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"tracks": views})
+	s.emit(r.Context(), "tracks.reordered", map[string]any{"work_id": workID})
+}

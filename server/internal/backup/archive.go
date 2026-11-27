@@ -3,6 +3,7 @@ package backup
 import (
 	"archive/tar"
 	"compress/gzip"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -125,4 +126,38 @@ func Extract(r io.Reader, dataDir string) error {
 			f.Close()
 		}
 	}
+}
+
+// Validate 只读一遍归档的目录，确认它确实是一份 Croon 备份。
+// 恢复前先过这一关：传错了文件（比如随手选了个 zip）也不该让服务起不来。
+func Validate(r io.Reader) error {
+	gz, err := gzip.NewReader(r)
+	if err != nil {
+		return fmt.Errorf("not a gzip archive: %w", err)
+	}
+	defer gz.Close()
+
+	tr := tar.NewReader(gz)
+	sawDB := false
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("read archive: %w", err)
+		}
+
+		name := filepath.Clean(hdr.Name)
+		if filepath.IsAbs(name) || strings.HasPrefix(name, "..") {
+			return fmt.Errorf("refusing unsafe path in archive: %s", hdr.Name)
+		}
+		if name == "croon.db" {
+			sawDB = true
+		}
+	}
+	if !sawDB {
+		return errors.New("archive does not contain a croon.db")
+	}
+	return nil
 }

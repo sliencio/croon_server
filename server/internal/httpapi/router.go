@@ -25,6 +25,8 @@ type Options struct {
 	VaultKey    []byte
 	DataDir     string
 	AllowSignup bool
+	// Shutdown 由进程入口注入：备份恢复要重启才能换掉数据库，这里只负责通知。
+	Shutdown func()
 }
 
 type Server struct {
@@ -40,6 +42,7 @@ type Server struct {
 	vaultKey    []byte
 	dataDir     string
 	allowSignup bool
+	shutdown    func()
 }
 
 // emit 是 webhook 的安全包装：测试里没挂派发器时什么都不做。
@@ -64,6 +67,7 @@ func New(opts Options) http.Handler {
 		vaultKey:    opts.VaultKey,
 		dataDir:     opts.DataDir,
 		allowSignup: opts.AllowSignup,
+		shutdown:    opts.Shutdown,
 	}
 
 	mux := http.NewServeMux()
@@ -86,15 +90,22 @@ func New(opts Options) http.Handler {
 	// --- 媒体源 ---
 	mux.HandleFunc("GET /library/sources", s.requireAuth(s.listSources))
 	mux.HandleFunc("POST /library/sources", s.requireAuth(requireAdmin(s.createSource)))
+	mux.HandleFunc("PATCH /library/sources/{id}", s.requireAuth(requireAdmin(s.patchSource)))
 	mux.HandleFunc("DELETE /library/sources/{id}", s.requireAuth(requireAdmin(s.deleteSource)))
+	mux.HandleFunc("POST /library/sources/test", s.requireAuth(requireAdmin(s.testSource)))
 	mux.HandleFunc("POST /library/sources/{id}/scan", s.requireAuth(requireAdmin(s.scanSource)))
 	mux.HandleFunc("GET /library/sources/{id}/scan", s.requireAuth(s.scanStatus))
+	mux.HandleFunc("DELETE /library/sources/{id}/scan", s.requireAuth(requireAdmin(s.cancelScan)))
+	mux.HandleFunc("GET /library/folders", s.requireAuth(requireAdmin(s.browseFolders)))
 
 	// --- 作品 ---
 	mux.HandleFunc("GET /works", s.requireAuth(s.listWorks))
 	mux.HandleFunc("GET /works/{id}", s.requireAuth(s.getWorkDetail))
 	mux.HandleFunc("PATCH /works/{id}", s.requireAuth(requireAdmin(s.patchWork)))
+	mux.HandleFunc("DELETE /works/{id}", s.requireAuth(requireAdmin(s.deleteWork)))
 	mux.HandleFunc("GET /works/{id}/tracks", s.requireAuth(s.listWorkTracks))
+	mux.HandleFunc("PUT /works/{id}/tracks/order", s.requireAuth(requireAdmin(s.reorderTracks)))
+	mux.HandleFunc("PATCH /tracks/{id}", s.requireAuth(requireAdmin(s.patchTrack)))
 	mux.HandleFunc("GET /works/{id}/cover", s.requireAuth(s.serveCover))
 	mux.HandleFunc("POST /works/{id}/cover", s.requireAuth(requireAdmin(s.uploadCover)))
 
@@ -158,8 +169,11 @@ func New(opts Options) http.Handler {
 	mux.HandleFunc("POST /webhooks/{id}/test", s.requireAuth(requireAdmin(s.testWebhook)))
 
 	// --- 运维 ---
-	mux.HandleFunc("GET /admin/backup", s.requireAuth(requireAdmin(s.backupAll)))
+	// 这两个是给浏览器直接点下载的，用 <a href> 带不了请求头，所以和音频一样接受 ?token=。
+	mux.HandleFunc("GET /admin/backup", s.requireAudioAuth(requireAdmin(s.backupAll)))
+	mux.HandleFunc("POST /admin/backup/restore", s.requireAuth(requireAdmin(s.restoreBackup)))
 	mux.HandleFunc("GET /logs", s.requireAuth(requireAdmin(s.listLogs)))
+	mux.HandleFunc("GET /logs/download", s.requireAudioAuth(requireAdmin(s.downloadLogs)))
 
 	// --- 插件与刮削 ---
 	mux.HandleFunc("GET /plugins", s.requireAuth(requireAdmin(s.listPlugins)))

@@ -14,6 +14,8 @@ const state = {
   tracks: [],
   readMarks: new Set(),
   chapterEdit: false,
+  // 编辑章节时的草稿：顺序和标题先改在本地，点「完成」才提交。
+  chapterDraft: null,
   detailCollections: [],
   index: 0,
   position: null,
@@ -655,15 +657,36 @@ async function openWork(id) {
   }
 }
 
+// orderedTracks 在编辑态返回草稿顺序，否则就是服务端给的顺序。
+function orderedTracks() {
+  if (!state.chapterEdit || !state.chapterDraft) return state.tracks;
+
+  const byID = new Map(state.tracks.map((t) => [t.id, t]));
+  return state.chapterDraft.order.map((id) => byID.get(id)).filter(Boolean);
+}
+
 function renderDetail(detail, collections = []) {
   const w = detail.work;
   const labels = (detail.labels || []).map((l) => `<span class="muted">#${esc(l)}</span>`).join(' ');
 
-  const tracksHTML = state.tracks.map((t, i) => {
+  const tracksHTML = orderedTracks().map((t, i) => {
     const read = state.readMarks.has(t.id);
+    if (state.chapterEdit) {
+      const title = state.chapterDraft.titles.get(t.id) ?? t.title;
+      return `
+      <div class="track editing${read ? ' read' : ''}" data-i="${i}" data-track="${t.id}">
+        <input type="checkbox" class="pick-ch" data-ch="${t.id}"${read ? ' checked' : ''}>
+        <span class="track-idx">${i + 1}</span>
+        <input class="ch-title" data-title="${t.id}" value="${esc(title)}">
+        <span class="track-dur">${fmtDur(t.duration_ms)}</span>
+        <span class="ch-move">
+          <button class="ghost" data-move="${t.id}" data-dir="-1" title="上移"${i === 0 ? ' disabled' : ''}>↑</button>
+          <button class="ghost" data-move="${t.id}" data-dir="1" title="下移"${i === state.tracks.length - 1 ? ' disabled' : ''}>↓</button>
+        </span>
+      </div>`;
+    }
     return `
-      <div class="track${read ? ' read' : ''}${state.chapterEdit ? ' editing' : ''}" data-i="${i}">
-        ${state.chapterEdit ? `<input type="checkbox" class="pick-ch" data-ch="${t.id}"${read ? ' checked' : ''}>` : ''}
+      <div class="track${read ? ' read' : ''}" data-i="${i}" data-track="${t.id}">
         <span class="track-idx">${t.ordinal}</span>
         <span class="track-title">${esc(t.title)}${read ? '<span class="read-tag">已读</span>' : ''}</span>
         <span class="track-dur">${fmtDur(t.duration_ms)}</span>
@@ -696,6 +719,7 @@ function renderDetail(detail, collections = []) {
           <button class="primary" id="play-from-start">从头播放</button>
           ${state.position && state.position.track_id ? `<button id="play-resume">继续收听</button>` : ''}
           <button id="toggle-fav">${detail.favorite ? '取消收藏' : '收藏'}</button>
+          ${state.member.admin ? `<button id="delete-work" class="ghost danger">从库中移除</button>` : ''}
           ${state.member.admin ? `
             <span class="muted" style="align-self:center">系列</span>
             <select id="series-select" style="min-width:150px">
@@ -741,9 +765,26 @@ function renderDetail(detail, collections = []) {
     }
   });
 
+  const deleteWork = $('#delete-work');
+  if (deleteWork) {
+    deleteWork.addEventListener('click', async () => {
+      const ok = confirm(
+        '从库中移除《' + w.title + '》？\n\n'
+        + '磁盘上的音频文件不会被删除，只是不再显示，重新扫描也不会再出现。',
+      );
+      if (!ok) return;
+
+      try {
+        await api('/works/' + w.id, { method: 'DELETE' });
+        toast('已从库中移除');
+        await loadShelf();
+        showView('shelf');
+      } catch (ex) { toast(ex.message); }
+    });
+  }
+
   const saveSeries = $('#save-series');
-  if (saveSeries) {
-    saveSeries.addEventListener('click', async () => {
+  if (saveSeries) {    saveSeries.addEventListener('click', async () => {
       const value = $('#series-select').value;
       try {
         let collectionID = null;
@@ -783,8 +824,9 @@ function renderDetail(detail, collections = []) {
 
       const box = row.querySelector('.pick-ch');
 
-      // 点勾选框时浏览器已经切换过了，这里再翻一次就抵消了，直接放行。
-      if (e.target === box || e.target.closest('button')) {
+      // 点勾选框、输入框或按钮时浏览器已经处理过了，这里直接放行，
+      // 否则会把用户刚点的勾又翻回去、或者抢走输入框焦点。
+      if (e.target === box || e.target.closest('button, input')) {
         e.stopPropagation();
         return;
       }
@@ -809,8 +851,16 @@ function syncChapterCount() {
 function bindChapterBar(root, detail) {
   const toggle = $('#toggle-chapter-edit', root);
   if (toggle) {
-    toggle.addEventListener('click', () => {
-      state.chapterEdit = !state.chapterEdit;
+    toggle.addEventListener('click', async () => {
+      if (state.chapterEdit) {
+        await saveChapterEdit(detail);
+        return;
+      }
+      state.chapterEdit = true;
+      state.chapterDraft = {
+        order: state.tracks.map((t) => t.id),
+        titles: new Map(state.tracks.map((t) => [t.id, t.title])),
+      };
       renderDetail(detail, state.detailCollections || []);
     });
   }
@@ -833,6 +883,71 @@ function bindChapterBar(root, detail) {
 
   $$('.pick-ch', root).forEach((b) => b.addEventListener('change', syncChapterCount));
   syncChapterCount();
+
+  // 编辑态：标题改在草稿里，上下箭头只调草稿顺序，点「完成」时一起提交。
+  $$('.ch-title', root).forEach((input) => {
+    input.addEventListener('input', () => {
+      if (state.chapterDraft) {
+        state.chapterDraft.titles.set(Number(input.dataset.title), input.value);
+      }
+    });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') input.blur();
+    });
+    // 行点击会触发播放，输入框里不该被带跑。
+    input.addEventListener('click', (e) => e.stopPropagation());
+  });
+
+  $$('[data-move]', root).forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const draft = state.chapterDraft;
+      if (!draft) return;
+
+      const id = Number(btn.dataset.move);
+      const dir = Number(btn.dataset.dir);
+      const from = draft.order.indexOf(id);
+      const to = from + dir;
+      if (from < 0 || to < 0 || to >= draft.order.length) return;
+
+      draft.order.splice(from, 1);
+      draft.order.splice(to, 0, id);
+      renderDetail(detail, state.detailCollections || []);
+    });
+  });
+}
+
+// saveChapterEdit 提交标题和顺序，两个都是幂等的，没改就不发请求。
+async function saveChapterEdit(detail) {
+  const draft = state.chapterDraft;
+  state.chapterEdit = false;
+  state.chapterDraft = null;
+  if (!draft) return;
+
+  const renamed = [];
+  for (const t of state.tracks) {
+    const want = (draft.titles.get(t.id) ?? '').trim();
+    if (want && want !== t.title) renamed.push({ id: t.id, title: want });
+  }
+  const reordered = draft.order.some((id, i) => id !== state.tracks[i].id);
+
+  try {
+    await Promise.all(renamed.map((r) => api('/tracks/' + r.id, {
+      method: 'PATCH',
+      body: { title: r.title },
+    })));
+    if (reordered) {
+      await api(`/works/${detail.work.id}/tracks/order`, {
+        method: 'PUT',
+        body: { track_ids: draft.order },
+      });
+    }
+    if (renamed.length || reordered) toast('章节已更新');
+  } catch (ex) {
+    toast(ex.message);
+  }
+
+  await openWork(detail.work.id);
 }
 
 async function setChaptersRead(detail, read) {
@@ -1105,6 +1220,7 @@ async function loadAdmin() {
         <span class="muted">${kindLabel(s.kind)} · ${s.layout === 'book' ? '按书' : '按目录'}</span>
         <span class="muted">${s.scanned_at ? '已扫描 ' + esc(s.scanned_at.slice(0, 10)) : '未扫描'}</span>
         <button data-scan="${s.id}">扫描</button>
+        <button data-edit-source="${s.id}">编辑</button>
         <button data-del-source="${s.id}" class="ghost">删除</button>
       </div>
       <div class="row scan-line" data-progress="${s.id}" hidden>
@@ -1203,6 +1319,12 @@ async function loadAdmin() {
         <span class="grow muted">查看最近的运行日志，排查扫描、播放、WebDAV 之类的问题</span>
         <button id="open-logs" class="primary">查看系统日志</button>
       </div>
+      <div class="row" style="margin-top:10px">
+        <span class="grow muted">备份包含数据库和配置；恢复后服务会自动重启</span>
+        <a class="btn-like" href="/admin/backup?token=${encodeURIComponent(state.token)}" download>下载备份</a>
+        <button id="restore-backup" class="ghost">从备份恢复</button>
+        <input id="restore-file" type="file" accept=".gz,.tgz,.tar.gz" hidden>
+      </div>
     </div>
   `;
 
@@ -1212,6 +1334,20 @@ async function loadAdmin() {
       btn.disabled = true;
       btn.textContent = '扫描中…';
       updateScanProgress(sourceId, 0, 0, '索引中…');
+
+      // 扫描期间这个按钮兼作「取消」，省得再摆一个按钮。
+      const cancel = document.createElement('button');
+      cancel.textContent = '取消';
+      cancel.className = 'ghost';
+      cancel.addEventListener('click', async () => {
+        cancel.disabled = true;
+        try {
+          await api(`/library/sources/${sourceId}/scan`, { method: 'DELETE' });
+          toast('已请求取消');
+        } catch (ex) { toast(ex.message); }
+      });
+      btn.after(cancel);
+
       try {
         const r = await api(`/library/sources/${sourceId}/scan`, { method: 'POST' });
         await pollScan(sourceId);
@@ -1220,9 +1356,18 @@ async function loadAdmin() {
         await loadAdmin();
       } catch (ex) {
         toast(ex.message);
+        await pollScan(sourceId);
         btn.disabled = false;
         btn.textContent = '扫描';
+        cancel.remove();
       }
+    });
+  });
+
+  $$('[data-edit-source]', root).forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const src = sources.sources.find((s) => s.id === Number(btn.dataset.editSource));
+      if (src) openSourceEditor(src);
     });
   });
 
@@ -1316,7 +1461,55 @@ async function loadAdmin() {
   const openLogs = $('#open-logs', root);
   if (openLogs) openLogs.addEventListener('click', loadLogs);
 
+  bindRestore(root);
+
   showView('admin');
+}
+
+// bindRestore 把上传的备份交给服务端，等服务端重启后再提示用户。
+function bindRestore(root) {
+  const btn = $('#restore-backup', root);
+  const input = $('#restore-file', root);
+  if (!btn || !input) return;
+
+  btn.addEventListener('click', () => input.click());
+
+  input.addEventListener('change', async () => {
+    const file = input.files && input.files[0];
+    if (!file) return;
+
+    const ok = confirm(
+      '恢复会用备份覆盖当前数据（旧数据会留在数据目录的 .pre-restore-* 里）。\n'
+      + '服务将自动重启，需要重新登录。确认继续？',
+    );
+    if (!ok) { input.value = ''; return; }
+
+    const form = new FormData();
+    form.append('file', file);
+
+    btn.disabled = true;
+    btn.textContent = '上传中…';
+
+    try {
+      const res = await fetch('/admin/backup/restore', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + state.token },
+        body: form,
+      });
+      if (!res.ok) {
+        const detail = await res.json().catch(() => null);
+        throw new Error((detail && detail.error && detail.error.message) || '恢复失败');
+      }
+      const data = await res.json();
+      toast(data.message || '备份已接收，服务即将重启');
+      btn.textContent = '等待重启…';
+    } catch (ex) {
+      toast(ex.message);
+      btn.disabled = false;
+      btn.textContent = '从备份恢复';
+      input.value = '';
+    }
+  });
 }
 
 /* ---------- 系统日志 ---------- */
@@ -1335,12 +1528,19 @@ function loadLogs() {
         <option value="debug">debug</option>
       </select>
       <button id="load-logs">刷新</button>
+      <a class="btn-like" id="download-logs" href="/logs/download?limit=1000" download>导出</a>
       <label class="check-item" style="margin-left:auto">
         <input type="checkbox" id="log-follow" checked><span>自动刷新</span>
       </label>
     </div>
     <pre class="log-view log-view-full" id="log-view">加载中…</pre>
   `;
+
+  // 导出走普通链接，但带不上 Authorization 头，所以把 token 拼在查询串里。
+  $('#download-logs', root).setAttribute(
+    'href',
+    '/logs/download?limit=1000&token=' + encodeURIComponent(state.token),
+  );
 
   $('#back-admin', root).addEventListener('click', () => {
     stopLogFollow();
@@ -1488,3 +1688,195 @@ bootstrap().catch((ex) => {
   console.error(ex);
   showLogin();
 });
+
+/* ---------- 媒体源编辑 ---------- */
+
+// openSourceEditor 编辑已有媒体源：改名、换目录、换分组方式、改 WebDAV 口令。
+// 保存后不自动扫描，避免管理员只是想改个名字却触发一次全库遍历。
+function openSourceEditor(src) {
+  const isRemote = src.kind === 'webdav';
+
+  const back = showModal(`
+    <h3 style="margin:0 0 18px">编辑媒体源</h3>
+
+    <div class="form-grid">
+      <label>名称
+        <input id="src-title" value="${esc(src.title)}">
+      </label>
+
+      <label>${isRemote ? 'WebDAV 地址' : '目录'}
+        <span class="input-row">
+          <input id="src-path" value="${esc(src.root_path)}">
+          ${isRemote ? '' : '<button type="button" id="src-browse" class="ghost">浏览…</button>'}
+        </span>
+      </label>
+
+      ${isRemote ? `
+      <label>用户名
+        <input id="src-user" value="${esc(src.username || '')}" placeholder="可选">
+      </label>
+      <label>密码（留空表示不修改）
+        <input id="src-pass" type="password" placeholder="••••••">
+      </label>` : ''}
+
+      <label>分组方式
+        <select id="src-layout">
+          <option value="book"${src.layout === 'book' ? ' selected' : ''}>按书目录（一级目录算一部书）</option>
+          <option value="dir"${src.layout === 'dir' ? ' selected' : ''}>按音频目录（每个目录各算一部）</option>
+        </select>
+      </label>
+
+      <label>状态
+        <select id="src-enabled">
+          <option value="1"${src.enabled ? ' selected' : ''}>启用</option>
+          <option value="0"${src.enabled ? '' : ' selected'}>停用（暂停扫描与播放）</option>
+        </select>
+      </label>
+    </div>
+
+    <div class="row" style="border:0;padding:14px 0 0">
+      <button type="button" id="src-test" class="ghost">测试连接</button>
+      <span class="muted" id="src-test-result"></span>
+    </div>
+
+    <div class="row" style="border:0;justify-content:flex-end;margin-top:16px">
+      <button type="button" data-cancel class="ghost">取消</button>
+      <button type="button" data-save class="primary">保存</button>
+    </div>
+  `, () => {});
+
+  const el = back.querySelector('.modal');
+
+  el.querySelector('[data-cancel]').addEventListener('click', () => back.remove());
+
+  const browse = el.querySelector('#src-browse');
+  if (browse) {
+    browse.addEventListener('click', () => {
+      openFolderPicker(el.querySelector('#src-path').value.trim(), (picked) => {
+        el.querySelector('#src-path').value = picked;
+      });
+    });
+  }
+
+  el.querySelector('#src-test').addEventListener('click', async () => {
+    const out = el.querySelector('#src-test-result');
+    out.textContent = '测试中…';
+
+    const body = { id: src.id, kind: src.kind };
+    const path = el.querySelector('#src-path').value.trim();
+    if (isRemote) {
+      body.url = path;
+      body.username = el.querySelector('#src-user').value.trim();
+      body.password = el.querySelector('#src-pass').value;
+    } else {
+      body.root_path = path;
+    }
+
+    try {
+      const r = await api('/library/sources/test', { method: 'POST', body });
+      out.textContent = r.ok ? `✓ ${r.message}${r.detail ? ' · ' + r.detail : ''}` : `✗ ${r.message}`;
+    } catch (ex) {
+      out.textContent = '✗ ' + ex.message;
+    }
+  });
+
+  el.querySelector('[data-save]').addEventListener('click', async () => {
+    const body = {
+      title: el.querySelector('#src-title').value.trim(),
+      layout: el.querySelector('#src-layout').value,
+      enabled: el.querySelector('#src-enabled').value === '1',
+    };
+
+    const path = el.querySelector('#src-path').value.trim();
+    if (isRemote) {
+      body.url = path;
+      body.username = el.querySelector('#src-user').value.trim();
+      const pass = el.querySelector('#src-pass').value;
+      if (pass) body.password = pass;
+    } else {
+      body.root_path = path;
+    }
+
+    try {
+      await api('/library/sources/' + src.id, { method: 'PATCH', body });
+      toast('已保存，重新扫描后生效');
+      back.remove();
+      await loadAdmin();
+    } catch (ex) {
+      toast(ex.message);
+    }
+  });
+}
+
+/* ---------- 目录选择 ---------- */
+
+// openFolderPicker 服务端目录浏览。浏览器拿不到服务器的文件系统，
+// 所以只能让服务端列目录。
+function openFolderPicker(startPath, onPick) {
+  const back = showModal('<div class="folder-head"></div><div class="folder-list"></div>', () => {});
+  const head = back.querySelector('.folder-head');
+  const list = back.querySelector('.folder-list');
+
+  const open = async (path) => {
+    head.innerHTML = '<p class="empty">读取中…</p>';
+    list.innerHTML = '';
+
+    let data;
+    try {
+      data = await api('/library/folders?path=' + encodeURIComponent(path || ''));
+    } catch (ex) {
+      head.innerHTML = `<p class="error">${esc(ex.message)}</p>`;
+      return;
+    }
+
+    if (!path) {
+      // 起点：根目录、家目录、常见挂载点。
+      head.innerHTML = `
+        <h3 style="margin:0 0 4px">选择目录</h3>
+        <p class="muted" style="font-size:12px">这里是服务端能看到的路径。Docker 部署时请确认目录已挂载进容器。</p>`;
+      list.innerHTML = (data.roots || []).map((r) => `
+        <div class="folder-row" data-go="${esc(r)}">
+          <span class="folder-icon">▸</span><span>${esc(r)}</span>
+        </div>`).join('') || '<p class="empty">没有可用的起点</p>';
+      bindRows(list, open, onPick, back);
+      return;
+    }
+
+    head.innerHTML = `
+      <div class="row" style="border:0;padding:0 0 8px">
+        <button type="button" class="ghost" id="fp-back">${data.parent ? '← 上一级' : '← 起点'}</button>
+        <span class="grow muted" style="font-size:12px;word-break:break-all">${esc(data.path)}</span>
+      </div>
+      ${data.error ? `<p class="error">${esc(data.error)}</p>` : ''}
+      <div class="row" style="border:0;padding:0 0 8px">
+        <button type="button" class="primary" id="fp-pick">选择这个目录</button>
+      </div>`;
+
+    head.querySelector('#fp-back').addEventListener('click', () => open(data.parent));
+
+    const pick = head.querySelector('#fp-pick');
+    if (pick) {
+      pick.addEventListener('click', () => {
+        onPick(data.path);
+        back.remove();
+      });
+    }
+
+    list.innerHTML = (data.entries || []).map((e) => `
+      <div class="folder-row" data-go="${esc(e.path)}">
+        <span class="folder-icon">${e.has_tracks ? '♪' : '▸'}</span>
+        <span class="grow">${esc(e.name)}</span>
+        ${e.has_tracks ? '<span class="muted" style="font-size:11px">含音频</span>' : ''}
+      </div>`).join('') || '<p class="empty">这里没有子目录</p>';
+
+    bindRows(list, open, onPick, back);
+  };
+
+  open(startPath || '');
+}
+
+function bindRows(list, open, onPick, back) {
+  list.querySelectorAll('[data-go]').forEach((row) => {
+    row.addEventListener('click', () => open(row.dataset.go));
+  });
+}

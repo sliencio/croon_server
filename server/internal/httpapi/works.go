@@ -49,10 +49,20 @@ func viewTrack(t catalog.Track) trackView {
 	}
 }
 
-// displayTrackTitle 取文件名（去扩展名）作为章节标题。
-// 扫描时可能把分卷目录前缀一起存进了 title（如 "001-400/001"），
-// 界面上只需要文件名，所以这里从 file_path 重新算，不用重扫数据库。
+// displayTrackTitle 决定章节在界面上的标题。
+//
+// 优先用库里存的 title：用户手改过的名字必须原样显示。
+// 只有两种情况回退到从 file_path 推名字：
+//   - title 为空（早期数据的兜底）
+//   - title 里带着目录前缀（旧版本扫描时把 "001-400/001" 整段存了进去）
+//
+// 扫描现在存的就是纯文件名，所以新库不会走第二条分支。
 func displayTrackTitle(filePath, fallback string) string {
+	title := strings.TrimSpace(fallback)
+	if title != "" && !strings.ContainsAny(title, `/\`) {
+		return title
+	}
+
 	name := filePath
 	name = strings.TrimPrefix(name, "strm:")
 	name = strings.TrimPrefix(name, "dav:")
@@ -64,7 +74,7 @@ func displayTrackTitle(filePath, fallback string) string {
 		name = name[:idx]
 	}
 	if name == "" {
-		return fallback
+		return title
 	}
 	return name
 }
