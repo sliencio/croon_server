@@ -36,9 +36,9 @@ jobs:
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: server/go.mod
           cache-dependency-path: server/go.sum
@@ -121,7 +121,7 @@ jobs:
           set -euo pipefail
           fnpack build --directory packaging/fpk
           mkdir -p dist
-          find . -name '*.fpk' -not -path './.git/*' -exec mv {} dist/ \;
+          find . -name '*.fpk' -not -path './.git/*' -not -path './dist/*' -exec mv {} dist/ \;
           if [ -z "$(ls -A dist 2>/dev/null)" ]; then
             echo "::error::fnpack 没有产出 .fpk"
             exit 1
@@ -133,7 +133,7 @@ jobs:
           done
           ls -lh dist/
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: fpk-${{ matrix.suffix }}
           path: dist/*.fpk
@@ -148,7 +148,7 @@ jobs:
       contents: write
     steps:
       - name: Download packages
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
