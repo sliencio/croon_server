@@ -35,6 +35,19 @@ sudo ../deploy/install.sh bin/croon-server-linux-amd64
 | `CROON_JWT_SECRET` | 随机生成 | 不配则每次启动随机，重启后登录全失效 |
 | `CROON_SCAN_WORKERS` | `4` | 扫描并发探测数 |
 | `CROON_ALLOW_SIGNUP` | `0` | `1` 允许自助注册 |
+| `CROON_FFMPEG` | 自动查找 | 转码用的 ffmpeg，发布包**不再内置** |
+| `CROON_FFPROBE` | 自动查找 | 时长探测用的 ffprobe，发布包内置 |
+
+外部工具（`ffmpeg` / `ffprobe`）的查找顺序：
+
+1. 环境变量 `CROON_FFMPEG` / `CROON_FFPROBE`
+2. 可执行文件旁的 `bin/`（发布包把 ffprobe 放在这里）
+3. 可执行文件同目录
+4. `PATH`
+
+找不到 ffprobe 时扫描照常进行，只是时长显示为 0；找不到 ffmpeg 时转码与 HLS
+不可用，启动日志会给出提示。`.fpk` 只带 ffprobe，ffmpeg 请装到系统上
+（飞牛等 NAS 一般已自带）。
 
 ## 功能
 
