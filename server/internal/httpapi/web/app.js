@@ -92,6 +92,33 @@ async function api(path, opts = {}) {
   return type.includes('json') ? res.json() : res.text();
 }
 
+// apiRaw 发原始字节（上传 .wasm 用），不走 JSON.stringify。
+async function apiRaw(path, method, body, contentType) {
+  const url = path.startsWith('/') ? path.slice(1) : path;
+  const res = await fetch(url, {
+    method,
+    headers: {
+      Authorization: 'Bearer ' + state.token,
+      'Content-Type': contentType,
+    },
+    body,
+  });
+
+  if (res.status === 401) {
+    logout();
+    throw new Error('登录已过期');
+  }
+  if (!res.ok) {
+    let msg = `请求失败 (${res.status})`;
+    try {
+      const data = await res.json();
+      if (data && data.error && data.error.message) msg = data.error.message;
+    } catch (_) { /* 非 JSON 响应 */ }
+    throw new Error(msg);
+  }
+  return res.status === 204 ? null : res.json();
+}
+
 /* ---------- 登录 ---------- */
 
 function showLogin() {
@@ -1393,10 +1420,11 @@ async function loadAdmin() {
   root.innerHTML = '<p class="empty">加载中…</p>';
   loadRootOptions();
 
-  const [sources, members, stats] = await Promise.all([
+  const [sources, members, stats, plugins] = await Promise.all([
     api('/library/sources'),
     state.member.admin ? api('/members') : Promise.resolve({ members: [] }),
     api('/stats'),
+    state.member.admin ? api('/plugins') : Promise.resolve({ plugins: [] }),
   ]);
 
   const sourceRows = sources.sources.map((s) => `
@@ -1434,6 +1462,23 @@ async function loadAdmin() {
         <span class="muted">${access}</span>
         <span class="muted">${m.admin ? '管理员' : '普通用户'}</span>
         <button data-edit-member="${m.id}">编辑</button>
+      </div>`;
+  }).join('');
+
+  const pluginRows = plugins.plugins.map((p) => {
+    const detail = p.kind === 'wasm'
+      ? `WASM · ${Math.max(1, Math.round(p.wasm_size / 1024))} KB`
+      : `HTTP · ${esc(p.base_url)}`;
+    return `
+      <div class="row">
+        <span class="grow"><strong>${esc(p.name)}</strong><br>
+          <span class="muted">${detail}</span></span>
+        <span class="muted">${p.enabled ? '已启用' : '已停用'}</span>
+        <span class="muted">${p.last_seen ? '上次使用 ' + esc(p.last_seen.slice(0, 10)) : '还没用过'}</span>
+        <button data-toggle-plugin="${p.id}" data-enabled="${p.enabled ? 1 : 0}">${p.enabled ? '停用' : '启用'}</button>
+        <button data-config-plugin="${p.id}">配置</button>
+        ${p.kind === 'wasm' ? `<button data-replace-plugin="${p.id}">替换文件</button>` : ''}
+        <button data-del-plugin="${p.id}" class="ghost">删除</button>
       </div>`;
   }).join('');
 
@@ -1497,6 +1542,31 @@ async function loadAdmin() {
               <input type="checkbox" value="${s.id}"><span>${esc(s.title)}</span>
             </label>`).join('') || '<span class="muted">还没有媒体源</span>'}
         </div>
+      </div>
+    </div>` : ''}
+
+    ${state.member.admin ? `
+    <div class="panel">
+      <h2>刮削插件</h2>
+      <p class="muted">WASM 插件在服务端沙箱里执行；HTTP 插件是独立服务，实现 POST /scrape。
+        刮削时并发询问所有启用的插件，结果合并后给你挑。</p>
+      ${pluginRows || '<p class="empty">还没有安装插件</p>'}
+
+      <div class="row" style="margin-top:14px">
+        <input id="new-wasm-name" placeholder="插件名称" style="width:150px">
+        <input id="new-wasm-file" type="file" accept=".wasm,application/wasm" class="grow">
+        <button id="install-wasm" class="primary">上传 WASM 插件</button>
+      </div>
+      <div class="row">
+        <input id="new-wasm-config" class="grow"
+          placeholder='配置（可选，JSON，如 {"base_url":"https://example.com"}）'>
+      </div>
+
+      <div class="row" style="margin-top:14px">
+        <input id="new-http-name" placeholder="HTTP 插件名称" style="width:150px">
+        <input id="new-http-url" class="grow" placeholder="http://127.0.0.1:9000">
+        <input id="new-http-token" placeholder="Token（可选）" style="width:130px">
+        <button id="install-http" class="primary">添加 HTTP 插件</button>
       </div>
     </div>` : ''}
 
@@ -1647,6 +1717,104 @@ async function loadAdmin() {
 
   const openLogs = $('#open-logs', root);
   if (openLogs) openLogs.addEventListener('click', loadLogs);
+
+  $$('[data-toggle-plugin]', root).forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const next = btn.dataset.enabled !== '1';
+      try {
+        await api('/plugins/' + btn.dataset.togglePlugin, {
+          method: 'PATCH',
+          body: { enabled: next },
+        });
+        await loadAdmin();
+      } catch (ex) { toast(ex.message); }
+    });
+  });
+
+  $$('[data-config-plugin]', root).forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const p = plugins.plugins.find((it) => it.id === Number(btn.dataset.configPlugin));
+      if (p) openPluginConfig(p);
+    });
+  });
+
+  $$('[data-replace-plugin]', root).forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = '.wasm,application/wasm';
+      input.addEventListener('change', async () => {
+        const file = input.files[0];
+        if (!file) return;
+        try {
+          await apiRaw('/plugins/' + btn.dataset.replacePlugin + '/wasm',
+            'PUT', file, 'application/wasm');
+          toast('插件文件已更新');
+          await loadAdmin();
+        } catch (ex) { toast(ex.message); }
+      });
+      input.click();
+    });
+  });
+
+  $$('[data-del-plugin]', root).forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (!confirm('删除插件？已装的 wasm 文件会一起删掉。')) return;
+      try {
+        await api('/plugins/' + btn.dataset.delPlugin, { method: 'DELETE' });
+        await loadAdmin();
+      } catch (ex) { toast(ex.message); }
+    });
+  });
+
+  const installWasm = $('#install-wasm', root);
+  if (installWasm) installWasm.addEventListener('click', async () => {
+    const name = $('#new-wasm-name').value.trim();
+    const file = $('#new-wasm-file').files[0];
+    if (!name || !file) {
+      toast('填个名称并选择 .wasm 文件');
+      return;
+    }
+
+    const form = new FormData();
+    form.append('name', name);
+    const config = $('#new-wasm-config').value.trim();
+    if (config) form.append('config', config);
+    form.append('file', file);
+
+    installWasm.disabled = true;
+    try {
+      await api('/plugins/wasm', { method: 'POST', body: form });
+      toast('插件已安装');
+      await loadAdmin();
+    } catch (ex) {
+      toast(ex.message);
+    } finally {
+      installWasm.disabled = false;
+    }
+  });
+
+  const installHTTP = $('#install-http', root);
+  if (installHTTP) installHTTP.addEventListener('click', async () => {
+    const name = $('#new-http-name').value.trim();
+    const baseURL = $('#new-http-url').value.trim();
+    if (!name || !baseURL) {
+      toast('填个名称和地址');
+      return;
+    }
+    try {
+      await api('/plugins', {
+        method: 'POST',
+        body: {
+          name,
+          base_url: baseURL,
+          token: $('#new-http-token').value.trim(),
+        },
+      });
+      toast('插件已添加');
+      await loadAdmin();
+    } catch (ex) { toast(ex.message); }
+  });
 
   bindRestore(root);
 
@@ -1804,6 +1972,36 @@ function showModal(html, onMount) {
 
   onMount(back);
   return back;
+}
+
+function openPluginConfig(p) {
+  showModal(`
+    <h3 style="margin:0 0 18px">插件配置 · ${esc(p.name)}</h3>
+    <p class="muted" style="margin:0 0 8px">配置 JSON 由插件自己解释，服务端只负责转交（croon.config()）。</p>
+    <textarea id="plugin-config" rows="8"
+      style="width:100%;font-family:monospace;font-size:13px">${esc(JSON.stringify(p.config ?? {}, null, 2))}</textarea>
+    <div class="row" style="margin-top:16px">
+      <button id="plugin-config-save" class="primary">保存</button>
+      <button id="plugin-config-cancel" class="ghost">取消</button>
+    </div>
+  `, (back) => {
+    $('#plugin-config-cancel', back).addEventListener('click', () => back.remove());
+    $('#plugin-config-save', back).addEventListener('click', async () => {
+      let config;
+      try {
+        config = JSON.parse($('#plugin-config', back).value || '{}');
+      } catch (_) {
+        toast('配置不是合法 JSON');
+        return;
+      }
+      try {
+        await api('/plugins/' + p.id, { method: 'PATCH', body: { config } });
+        back.remove();
+        toast('配置已保存');
+        await loadAdmin();
+      } catch (ex) { toast(ex.message); }
+    });
+  });
 }
 
 function openMemberEditor(member, sources) {
