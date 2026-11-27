@@ -2,7 +2,9 @@ package httpapi_test
 
 import (
 	"bytes"
+	"context"
 	"croon/server/internal/wasmtest"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -76,5 +78,62 @@ func TestScrapedCoverCanBeLoadedByBrowser(t *testing.T) {
 	resp = h.doJSON(t, http.MethodGet, "/works/"+itoa(id)+"/cover", nil, "")
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("unauthenticated cover: %d", resp.StatusCode)
+	}
+}
+
+func TestScrapeRetriesShortTitleAndFallsBack(t *testing.T) {
+	h := newHarness(t)
+	token := h.tokenFor(t, h.seedAdmin(t, "admin", "pw"))
+	seedLibrary(t, h, token)
+	id, _ := firstWork(t, h, token)
+	resp := h.doJSON(t, http.MethodPatch, "/works/"+itoa(id), map[string]any{"title": "庆余年 - 猫腻"}, token)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatal(resp.StatusCode)
+	}
+	fail := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "unavailable", 503) }))
+	defer fail.Close()
+	var queries []string
+	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var q struct {
+			Title string `json:"title"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&q)
+		queries = append(queries, q.Title)
+		w.Header().Set("Content-Type", "application/json")
+		if q.Title == "庆余年" {
+			_, _ = w.Write([]byte(`{"candidates":[{"title":"庆余年","summary":"找到"}]}`))
+		} else {
+			_, _ = w.Write([]byte(`{"candidates":[]}`))
+		}
+	}))
+	defer good.Close()
+	first, err := h.cat.CreatePlugin(context.Background(), "first", fail.URL, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = h.cat.CreatePlugin(context.Background(), "second", good.URL, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp = h.doJSON(t, http.MethodPost, "/works/"+itoa(id)+"/scrape", map[string]any{"plugin_id": first.ID, "fallback": true}, token)
+	result := decode[struct {
+		Candidates []struct {
+			Title  string `json:"title"`
+			Plugin string `json:"plugin"`
+		} `json:"candidates"`
+	}](t, resp)
+	if len(result.Candidates) != 1 || result.Candidates[0].Plugin != "second" || len(queries) != 2 || queries[1] != "庆余年" {
+		t.Fatalf("result=%+v queries=%v", result, queries)
+	}
+	resp = h.doJSON(t, http.MethodPost, "/works/"+itoa(id)+"/scrape/apply", map[string]any{"title": "庆余年", "summary": "找到"}, token)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("apply matching title: %d", resp.StatusCode)
+	}
+	work := decode[struct {
+		Title   string `json:"title"`
+		Summary string `json:"summary"`
+	}](t, resp)
+	if work.Title != "庆余年 - 猫腻" || work.Summary != "找到" {
+		t.Fatalf("unexpected work: %+v", work)
 	}
 }

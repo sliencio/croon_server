@@ -947,11 +947,11 @@ function renderDetail(detail, collections = []) {
         const list = await api('/plugins');
         const available = list.plugins.filter(p => p.enabled && p.content_type === w.content_type);
         if (!available.length) { toast('没有适用于此类型的已启用插件'); return; }
-        showModal(`<h3>选择刮削插件</h3><select id="scrape-plugin"><option value="">全部适用插件</option>${available.map(p => `<option value="${p.id}"${p.scrape_default ? ' selected' : ''}>${esc(p.name)}${p.scrape_default ? '（默认）' : ''}</option>`).join('')}</select><div class="scrape-footer"><button id="scrape-plugin-cancel">取消</button><button id="scrape-plugin-start" class="primary">开始刮削</button></div>`, back => {
+        showModal(`<h3>选择刮削插件</h3><select id="scrape-plugin"><option value="">全部适用插件</option>${available.map(p => `<option value="${p.id}"${p.scrape_default ? ' selected' : ''}>${esc(p.name)}${p.scrape_default ? '（默认）' : ''}</option>`).join('')}</select><label class="check-item"><input type="checkbox" id="scrape-fallback" checked><span>无匹配时尝试其他适用插件</span></label><div class="scrape-footer"><button id="scrape-plugin-cancel">取消</button><button id="scrape-plugin-start" class="primary">开始刮削</button></div>`, back => {
           $('#scrape-plugin-cancel', back).onclick = () => back.remove();
           $('#scrape-plugin-start', back).onclick = async () => {
             const id = $('#scrape-plugin', back).value; const btn = $('#scrape-plugin-start', back); btn.disabled = true;
-            try { const result = await api('/works/' + w.id + '/scrape', { method: 'POST', body: id ? {plugin_id: Number(id)} : {} }); back.remove(); openScrapeResults(w, result); }
+            try { const result = await api('/works/' + w.id + '/scrape', { method: 'POST', body: id ? {plugin_id: Number(id), fallback: $('#scrape-fallback', back).checked} : {} }); back.remove(); openScrapeResults(w, result); }
             catch (ex) { toast(ex.message); btn.disabled = false; }
           };
         });
@@ -1728,9 +1728,9 @@ async function loadPlugins() {
         for (const work of page.works) {
           status.textContent = `正在刮削 ${done + 1}/${total}：《${work.title}》`;
           try {
-            const result = await api('/works/' + work.id + '/scrape', {method: 'POST', body: {plugin_id: selected.id}});
+            const result = await api('/works/' + work.id + '/scrape', {method: 'POST', body: {plugin_id: selected.id, fallback: true}});
             const best = pickBestCandidate(work, result.candidates || []);
-            if (best) { await api('/works/' + work.id + '/scrape/apply', {method: 'POST', body: scrapeApplyBody(work, best)}); updated++; addDetail(`成功：《${work.title}》`); }
+            if (best) { await api('/works/' + work.id + '/scrape/apply', {method: 'POST', body: scrapeApplyBody(work, best)}); updated++; addDetail(`成功：《${work.title}》 · ${best.plugin}`); }
             else if ((result.failures || []).length) { failed++; addDetail(`失败：《${work.title}》 — ${result.failures.join('；')}`); }
             else { unmatched++; addDetail(`未找到同名结果：《${work.title}》`); }
           } catch (ex) { failed++; addDetail(`失败：《${work.title}》 — ${ex.message}`); }
@@ -2168,10 +2168,9 @@ function candidateScore(work, c) {
   return score;
 }
 
-// pickBestCandidate 只在前 10 条里挑：标题/作者/演播任一命中就算符合，
-// 取分数最高的；全都对不上就退回第一条。
+// 服务端已筛选标题；优先选择标题、作者和演播更接近的结果。
 function pickBestCandidate(work, candidates) {
-  return candidates.filter(c => String(c.title || '').trim().toLowerCase() === String(work.title || '').trim().toLowerCase()).sort((a, b) => candidateScore(work, b) - candidateScore(work, a))[0] || null;
+  return [...candidates].sort((a, b) => candidateScore(work, b) - candidateScore(work, a))[0] || null;
 }
 
 function scrapeApplyBody(work, c) {
