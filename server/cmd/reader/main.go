@@ -124,6 +124,7 @@ func main() {
 		VaultKey:    vaultKey,
 		DataDir:     cfg.DataDir,
 		AllowSignup: cfg.AllowSignup,
+		Version:     version,
 		// fnOS 网关转发会带上 /app/<名字> 前缀，交给 httpapi 统一剥掉。
 		GatewayPrefix: cfg.GatewayPrefix,
 		Shutdown: func() {

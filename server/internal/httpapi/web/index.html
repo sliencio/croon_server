@@ -32,10 +32,13 @@
       <button data-view="favorites">♡ <span>我的收藏</span></button>
       <button data-view="playlists">☷ <span>书单与歌单</span></button>
       <button data-view="recent">◷ <span>最近收听</span></button>
+      <button data-view="library" id="nav-library" hidden>▤ <span>媒体库管理</span></button>
+      <button data-view="plugins" id="nav-plugins" hidden>⧉ <span>刮削插件</span></button>
       <button data-view="admin" id="nav-admin" hidden>⚙ <span>设置与管理</span></button>
     </nav>
     <div class="me">
       <span id="me-name" class="muted"></span>
+      <span id="me-version" class="muted" style="font-size:11px"></span>
       <button id="logout" class="ghost">退出</button>
     </div>
   </aside>
@@ -52,6 +55,8 @@
     <section id="view-playlists" class="view" hidden></section>
     <section id="view-recent" class="view" hidden></section>
     <section id="view-detail" class="view" hidden></section>
+    <section id="view-library" class="view" hidden></section>
+    <section id="view-plugins" class="view" hidden></section>
     <section id="view-logs" class="view" hidden></section>
     <section id="view-admin" class="view" hidden></section>
 
