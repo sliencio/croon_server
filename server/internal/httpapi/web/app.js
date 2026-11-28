@@ -514,6 +514,7 @@ function continueHTML(item) {
 function recentRowHTML(item) {
   const w = item.work;
   const pos = item.position || {};
+  const device = [pos.platform, pos.device_name].filter(Boolean).join(' · ');
   const pct = w.total_ms > 0
     ? Math.min(100, Math.round((pos.offset_ms / w.total_ms) * 100))
     : 0;
@@ -524,6 +525,7 @@ function recentRowHTML(item) {
       <span class="grow recent-list-body">
         <strong>${esc(w.title)}</strong>
         <span class="muted"> ${esc(w.author || '')}</span>
+        ${device ? `<span class="muted">${esc(device)}</span>` : ''}
         <div class="progress-track" style="max-width:280px;margin-top:6px">
           <div class="progress-fill" style="width:${pct}%"></div>
         </div>
@@ -1395,13 +1397,14 @@ async function savePosition(finished = false) {
   const track = playback.tracks[playback.index];
   if (!track) return;
   const offset = Math.max(0, Math.floor(audio.currentTime * 1000));
+  const isIPad = /Mac/i.test(navigator.platform || '') && navigator.maxTouchPoints > 1;
   const operation = async () => {
   if (playback.conflict) return;
   try {
     const res = await fetch(`works/${playback.work.id}/position`, {
       method: 'PUT',
       headers: { Authorization: 'Bearer ' + state.token, 'Content-Type': 'application/json', 'Accept-Language': croonLanguage },
-      body: JSON.stringify({ track_id: track.id, offset_ms: offset, revision: playback.position ? playback.position.revision : 0, finished }),
+      body: JSON.stringify({ track_id: track.id, offset_ms: offset, revision: playback.position ? playback.position.revision : 0, finished, ...(isIPad ? { platform: 'iPad' } : {}) }),
     });
     if (res.status === 409) {
       const data = await res.json();

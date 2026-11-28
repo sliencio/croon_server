@@ -257,17 +257,20 @@ func (s *Server) streamRemote(w http.ResponseWriter, r *http.Request, track cata
 }
 
 type positionView struct {
-	TrackID   *int64 `json:"track_id"`
-	OffsetMS  int64  `json:"offset_ms"`
-	Revision  int64  `json:"revision"`
-	Finished  bool   `json:"finished"`
-	TouchedAt string `json:"touched_at,omitempty"`
+	TrackID    *int64 `json:"track_id"`
+	OffsetMS   int64  `json:"offset_ms"`
+	Revision   int64  `json:"revision"`
+	Finished   bool   `json:"finished"`
+	TouchedAt  string `json:"touched_at,omitempty"`
+	Platform   string `json:"platform,omitempty"`
+	DeviceName string `json:"device_name,omitempty"`
 }
 
 func viewPosition(p catalog.Position) positionView {
 	return positionView{
 		TrackID: p.TrackID, OffsetMS: p.OffsetMS,
 		Revision: p.Revision, Finished: p.Finished, TouchedAt: p.TouchedAt,
+		Platform: p.Device.Platform, DeviceName: p.Device.Name,
 	}
 }
 
@@ -303,10 +306,12 @@ func (s *Server) putPosition(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var body struct {
-		TrackID  *int64 `json:"track_id"`
-		OffsetMS int64  `json:"offset_ms"`
-		Revision int64  `json:"revision"`
-		Finished bool   `json:"finished"`
+		TrackID    *int64 `json:"track_id"`
+		OffsetMS   int64  `json:"offset_ms"`
+		Revision   int64  `json:"revision"`
+		Finished   bool   `json:"finished"`
+		Platform   string `json:"platform"`
+		DeviceName string `json:"device_name"`
 	}
 	if !decodeJSON(w, r, &body) {
 		return
@@ -326,9 +331,10 @@ func (s *Server) putPosition(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	pos, err := s.catalog.SavePosition(
+	pos, err := s.catalog.SavePositionWithDevice(
 		r.Context(), p.MemberID, workID,
 		body.TrackID, body.OffsetMS, body.Revision, body.Finished,
+		playbackDevice(body.Platform, body.DeviceName, r.UserAgent()),
 	)
 
 	if errors.Is(err, catalog.ErrStale) {
