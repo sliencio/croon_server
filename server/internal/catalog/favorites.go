@@ -111,9 +111,13 @@ func (r *Repo) ListFavorites(ctx context.Context, memberID int64, sourceIDs []in
 type Recent struct {
 	Work     Work
 	Position Position
+	Song     *Song
 }
 
 func (r *Repo) ListRecent(ctx context.Context, memberID int64, sourceIDs []int64, contentType string, limit, offset int) ([]Recent, int, error) {
+	if contentType == ContentMusic {
+		return r.listRecentMusic(ctx, memberID, sourceIDs, limit, offset)
+	}
 	clause, filterArgs := sourceClause(sourceIDs)
 	ctClause, ctArgs := contentTypeClause(contentType)
 	clause += ctClause
@@ -166,6 +170,57 @@ func (r *Repo) ListRecent(ctx context.Context, memberID int64, sourceIDs []int64
 }
 
 func (r *Repo) ClearRecent(ctx context.Context, memberID int64) error {
-	_, err := r.db.ExecContext(ctx, `DELETE FROM listening WHERE member_id = ?`, memberID)
-	return err
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM listening WHERE member_id = ?`, memberID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM music_history WHERE member_id = ?`, memberID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (r *Repo) listRecentMusic(ctx context.Context, memberID int64, sourceIDs []int64, limit, offset int) ([]Recent, int, error) {
+	clause, sourceArgs := sourceClause(sourceIDs)
+	base := ` FROM music_history h JOIN tracks t ON t.id = h.track_id JOIN works w ON w.id = t.work_id
+		LEFT JOIN music_metadata m ON m.track_id = t.id WHERE h.member_id = ? AND w.content_type = 'music'` + clause
+	args := append([]any{memberID}, sourceArgs...)
+	var total int
+	if err := r.db.QueryRowContext(ctx, "SELECT COUNT(1)"+base, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	rows, err := r.db.QueryContext(ctx, `SELECT `+workColumnsAliased+`,
+		h.offset_ms, h.touched_at, t.id, t.ordinal, t.title, t.file_path, t.duration_ms, t.byte_size,
+		COALESCE(NULLIF(m.album_title, ''), w.title), COALESCE(NULLIF(m.artist, ''), w.author),
+		COALESCE(m.album_artist, ''), COALESCE(m.album_key, ''), m.cover_path`+base+
+		` ORDER BY h.touched_at DESC, t.id DESC LIMIT ? OFFSET ?`, append(args, limit, offset)...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	out := []Recent{}
+	for rows.Next() {
+		var row Recent
+		var song Song
+		var cover sql.NullString
+		if err := scanAliasedWork(rows, &row.Work, &row.Position.OffsetMS, &row.Position.TouchedAt,
+			&song.TrackID, &song.Ordinal, &song.Title, &song.FilePath, &song.DurationMS, &song.ByteSize,
+			&song.AlbumTitle, &song.Artist, &song.AlbumArtist, &song.AlbumKey, &cover); err != nil {
+			return nil, 0, err
+		}
+		song.WorkID = row.Work.ID
+		song.CoverPath = row.Work.CoverPath
+		if cover.Valid {
+			song.TrackCover = true
+			song.CoverPath = &cover.String
+		}
+		row.Song = &song
+		row.Position.TrackID = &song.TrackID
+		out = append(out, row)
+	}
+	return out, total, rows.Err()
 }

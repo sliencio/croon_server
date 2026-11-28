@@ -385,9 +385,13 @@ func (r *Repo) ListWorks(ctx context.Context, query string, limit, offset int) (
 // ---------- tracks ----------
 
 func (r *Repo) ListTracks(ctx context.Context, workID int64) ([]Track, error) {
+	return r.ListTracksPage(ctx, workID, -1, 0)
+}
+
+func (r *Repo) ListTracksPage(ctx context.Context, workID int64, limit, offset int) ([]Track, error) {
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT id, work_id, ordinal, title, file_path, byte_size, duration_ms
-		 FROM tracks WHERE work_id = ? ORDER BY ordinal`, workID)
+		 FROM tracks WHERE work_id = ? ORDER BY ordinal, id LIMIT ? OFFSET ?`, workID, limit, offset)
 	if err != nil {
 		return nil, err
 	}

@@ -3,6 +3,8 @@ package httpapi
 import (
 	"errors"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
 
 	"croon/server/internal/auth"
@@ -56,6 +58,22 @@ func contentTypeParam(w http.ResponseWriter, r *http.Request) (string, bool) {
 		return "", false
 	}
 	return ct, true
+}
+
+func sourceFilterParam(w http.ResponseWriter, r *http.Request, allowed []int64) ([]int64, bool) {
+	raw := r.URL.Query().Get("source_id")
+	if raw == "" {
+		return allowed, true
+	}
+	id, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid source_id")
+		return nil, false
+	}
+	if allowed != nil && !slices.Contains(allowed, id) {
+		return []int64{}, true
+	}
+	return []int64{id}, true
 }
 
 func viewTrack(t catalog.Track) trackView {
@@ -118,6 +136,10 @@ func (s *Server) listWorks(w http.ResponseWriter, r *http.Request) {
 	if restricted {
 		sourceFilter = ids
 	}
+	sourceFilter, ok = sourceFilterParam(w, r, sourceFilter)
+	if !ok {
+		return
+	}
 
 	works, total, err := s.catalog.WorksList(r.Context(), query, sourceFilter, contentType, limit, offset)
 	if err != nil {
@@ -168,7 +190,8 @@ func (s *Server) listWorkTracks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if _, err := s.catalog.GetWork(r.Context(), id); errors.Is(err, catalog.ErrNotFound) {
+	work, err := s.catalog.GetWork(r.Context(), id)
+	if errors.Is(err, catalog.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "not_found", "work does not exist")
 		return
 	} else if err != nil {
@@ -176,7 +199,12 @@ func (s *Server) listWorkTracks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	tracks, err := s.catalog.ListTracks(r.Context(), id)
+	limit, offset := -1, 0
+	if r.URL.Query().Has("limit") || r.URL.Query().Has("offset") {
+		limit = clamp(queryInt(r, "limit", 60), 1, 200)
+		offset = clamp(queryInt(r, "offset", 0), 0, 1<<20)
+	}
+	tracks, err := s.catalog.ListTracksPage(r.Context(), id, limit, offset)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "could not list tracks")
 		return
@@ -186,5 +214,5 @@ func (s *Server) listWorkTracks(w http.ResponseWriter, r *http.Request) {
 	for _, t := range tracks {
 		views = append(views, viewTrack(t))
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"tracks": views})
+	writeJSON(w, http.StatusOK, map[string]any{"tracks": views, "total": work.TrackCount, "offset": offset})
 }

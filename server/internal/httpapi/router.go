@@ -88,6 +88,8 @@ func New(opts Options) http.Handler {
 	mux.HandleFunc("GET /healthz", s.health)
 	mux.HandleFunc("GET /about", s.about)
 	mux.HandleFunc("POST /session", s.login)
+	mux.HandleFunc("POST /session/restore", s.restoreSession)
+	mux.HandleFunc("POST /session/revoke", s.revokeSession)
 	mux.HandleFunc("POST /signup", s.signup)
 
 	// --- 当前账号 ---
