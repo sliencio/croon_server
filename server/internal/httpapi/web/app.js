@@ -51,6 +51,51 @@ function fmtDur(ms) {
   return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
 }
 
+// 章节一律显示「第 N 集」，有总数时显示「第 N/总 集」，不再露出文件名。
+function chapterNo(track, index) { return track && track.ordinal > 0 ? track.ordinal : index + 1; }
+function chapterText(no, total) {
+  if (!no || no <= 0) return '';
+  return tr("第 {0} 集", total >= no ? no + '/' + total : no);
+}
+function bookLine(work) { return [work.title, work.narrator].filter((v) => v && v.trim()).join(' - '); }
+function deviceIcon(pos) {
+  const p = ((pos && pos.platform) || '').toLowerCase();
+  const paths = p.includes('iphone') || p.includes('ipad') || p === 'ios' || p.includes('android')
+    ? '<rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M11 18h2"/>'
+    : p.includes('mac') || p.includes('win') || p.includes('linux')
+      ? '<rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M9 20h6M12 16v4"/>'
+      : '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.5 2.5 14.5 0 17M12 3.5c-2.5 2.5-2.5 14.5 0 17"/>';
+  return p ? `<svg class="device-icon" viewBox="0 0 24 24" aria-hidden="true">${paths}</svg>` : '';
+}
+function durText(ms) {
+  const min = Math.round((ms || 0) / 60000);
+  return min >= 60 ? tr("{0} 小时 {1} 分钟", Math.floor(min / 60), min % 60) : tr("{0} 分钟", min);
+}
+// 近 30 天收听折线图：纯 SVG，没有数据的日子断开。
+function trendHTML(stats) {
+  const days = (stats && stats.days) || [];
+  const period = Math.min(90, Math.max(1, stats?.period_days || 30));
+  const byDate = new Map(days.map((d) => [d.date, d.listened_ms || 0]));
+  const today = new Date();
+  const series = [];
+  for (let i = period - 1; i >= 0; i--) {
+    const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() - i);
+    const key = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    series.push({ key, ms: byDate.get(key) || 0 });
+  }
+  const max = Math.max(...series.map((p) => p.ms));
+  if (!max) return `<p class="muted compact-empty">${htmlText("暂无收听统计")}</p>`;
+  const W = 600, H = 120, pad = 6;
+  const x = (i) => pad + (series.length === 1 ? (W - pad * 2) / 2 : (W - pad * 2) * i / (series.length - 1));
+  const y = (ms) => H - pad - (H - pad * 2) * ms / max;
+  let path = '', up = false;
+  series.forEach((p, i) => { path += (p.ms > 0 ? (up ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(p.ms).toFixed(1) + ' ' : ''); up = p.ms > 0; });
+  const dots = series.map((p, i) => p.ms > 0 ? `<circle cx="${x(i).toFixed(1)}" cy="${y(p.ms).toFixed(1)}" r="3"><title>${esc(p.key + ' · ' + durText(p.ms))}</title></circle>` : '').join('');
+  return `<figure class="trend"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${htmlText("收听趋势")}">`
+    + [0, 1, 2].map((g) => `<line x1="0" x2="${W}" y1="${pad + (H - pad * 2) * g / 2}" y2="${pad + (H - pad * 2) * g / 2}"/>`).join('')
+    + `<path d="${path}"/>${dots}</svg><figcaption><span>${esc(series[0].key.slice(5))}</span><span>${esc(series[series.length - 1].key.slice(5))}</span></figcaption></figure>`;
+}
+
 let toastTimer = null;
 function toast(msg) {
   const el = $('#toast');
@@ -321,12 +366,18 @@ function bindMode(root) {
 
 async function loadHome() {
   const type = state.contentType;
-  const [recent, works, songs] = await Promise.all([
+  const [recent, works, songs, activity, stats] = await Promise.all([
     api(`/recent?limit=8&content_type=${type}`),
     api(`/works?limit=1&content_type=${type}`),
     type === 'music' ? api('/music/songs?limit=1') : Promise.resolve(null),
+    // 带章节序号的收听记录；旧服务端没有这个接口时退回 /recent。
+    type === 'music' ? Promise.resolve(null)
+      : api('/history/activity?limit=6&group_by=work&content_type=audiobook').catch(() => null),
+    api(`/history/statistics?content_type=${type}&days=30&utc_offset=${-new Date().getTimezoneOffset()}`).catch(() => null),
   ]);
   if (type !== state.contentType) return;
+  const chapters = new Map(((activity && activity.items) || []).map((row) => [row.work.id, row.chapter_ordinal]));
+  const chapterOf = (row) => music ? '' : chapterText(chapters.get(row.work.id), row.work.track_count);
   const root = $('#view-home');
   const item = (recent.items || [])[0];
   const music = type === 'music';
@@ -335,11 +386,13 @@ async function loadHome() {
   root.innerHTML = `<div class="page-heading"><div><h1>${htmlText("{0}，欢迎回来", (greeting))}</h1><p class="muted">${htmlText("让喜欢的声音，陪伴每一天。")}</p></div>${modeSwitch()}</div>
     <div class="section-heading"><h2>${music ? tr("最近播放") : tr("继续收听")}</h2>${item ? "<button class=\"text-button\" id=\"home-open\">" + htmlText("打开作品 →") + "</button>" : ''}</div>
     <div class="home-feature">
-      ${item ? `<div class="home-continue">${coverHTML(item.work, 'cover home-cover')}<div class="home-continue-body"><span class="home-kicker">${htmlText("{0} · 继续播放", (music ? tr("音乐") : tr("有声书")))}</span><h2>${esc(item.work.title)}</h2><p>${esc(item.work.author || (music ? tr("未知歌手") : tr("未知作者")))}</p><span>${htmlText("上次播放至 {0}", (fmtDur(item.position?.offset_ms)))}</span></div><button id="resume-btn" class="home-play" aria-label="${htmlText("继续播放")}">▶</button></div>` : `<div class="home-empty"><strong>${htmlText("从喜欢的声音开始")}</strong><p>${htmlText("还没有播放记录，去媒体库看看吧。")}</p><button id="home-library" class="primary">${htmlText("浏览媒体库")}</button></div>`}
+      ${item ? `<div class="home-continue">${coverHTML(item.work, 'cover home-cover')}<div class="home-continue-body"><span class="home-kicker">${htmlText("{0} · 继续播放", (music ? tr("音乐") : tr("有声书")))}</span><h2>${esc(music ? item.work.title : bookLine(item.work))}</h2><p>${esc(music ? (item.work.author || tr("未知歌手")) : (chapterOf(item) || item.work.author || tr("未知作者")))}</p><span>${htmlText("上次播放至 {0}", (fmtDur(item.position?.offset_ms)))}</span></div><button id="resume-btn" class="home-play" aria-label="${htmlText("继续播放")}">▶</button></div>` : `<div class="home-empty"><strong>${htmlText("从喜欢的声音开始")}</strong><p>${htmlText("还没有播放记录，去媒体库看看吧。")}</p><button id="home-library" class="primary">${htmlText("浏览媒体库")}</button></div>`}
       <div class="home-summary"><h3>${htmlText("你的{0}", (music ? tr("音乐") : tr("有声书")))}</h3><strong>${music ? songs.total : works.total}</strong><span>${music ? tr("首歌曲") : tr("部作品")}</span><p>${music ? tr("{0} 张专辑", (works.total)) : tr("在媒体库中继续发现")}</p></div>
     </div>
+    <div class="section-heading"><h2>${htmlText("收听统计")}</h2></div>
+    <div class="home-trend">${trendHTML(stats)}</div>
     <div class="section-heading"><h2>${htmlText(music ? "最近播放" : "最近收听")}</h2><button class="text-button" id="home-recent">${htmlText("查看全部 →")}</button></div>
-    ${(recent.items || []).length ? `<div class="home-recent">${recent.items.slice(0, 3).map((row) => `<button class="recent-card" data-work="${row.work.id}">${coverHTML(row.work, 'cover recent-cover')}<span><strong>${esc(row.work.title)}</strong><small>${esc(row.work.author || (music ? tr("未知歌手") : tr("未知作者")))}</small><small>${fmtDur(row.position?.offset_ms)}</small></span></button>`).join('')}</div>` : "<p class=\"empty compact-empty\">" + htmlText("开始播放后，最近内容会显示在这里。") + "</p>"}
+    ${(recent.items || []).length ? `<div class="home-recent">${recent.items.slice(0, 3).map((row) => `<button class="recent-card" data-work="${row.work.id}">${coverHTML(row.work, 'cover recent-cover')}<span><strong>${esc(row.work.title)}</strong><small>${esc(music ? (row.work.author || tr("未知歌手")) : ([row.work.narrator, chapterOf(row)].filter(Boolean).join(' · ') || row.work.author || tr("未知作者")))}</small><small>${deviceIcon(row.position)}${fmtDur(row.position?.offset_ms)}</small></span></button>`).join('')}</div>` : "<p class=\"empty compact-empty\">" + htmlText("开始播放后，最近内容会显示在这里。") + "</p>"}
     <div class="section-heading"><h2>${htmlText("继续探索")}</h2></div><div class="explore-grid"><button data-explore="audiobook"><strong>${htmlText("▦　我的有声书")}</strong><span>${htmlText("浏览作品与系列")}</span></button><button data-explore="music"><strong>${htmlText("♫　我的音乐")}</strong><span>${htmlText("浏览歌曲、专辑和歌手")}</span></button></div>`;
   bindMode(root);
   $('#home-recent', root).addEventListener('click', () => loadRecent().catch((ex) => toast(ex.message)));
@@ -524,8 +577,8 @@ function recentRowHTML(item) {
       ${coverHTML(w, 'cover recent-list-cover')}
       <span class="grow recent-list-body">
         <strong>${esc(w.title)}</strong>
-        <span class="muted"> ${esc(w.author || '')}</span>
-        ${device ? `<span class="muted">${esc(device)}</span>` : ''}
+        <span class="muted"> ${esc([w.narrator || w.author, item.chapter_ordinal ? chapterText(item.chapter_ordinal, w.track_count) : ''].filter(Boolean).join(' · '))}</span>
+        ${device ? `<span class="muted">${deviceIcon(pos)}${esc(device)}</span>` : ''}
         <div class="progress-track" style="max-width:280px;margin-top:6px">
           <div class="progress-fill" style="width:${pct}%"></div>
         </div>
@@ -817,7 +870,9 @@ async function loadFavorites() {
 
 async function loadRecent() {
   const [data, summary] = await Promise.all([
-    api('/recent?limit=100&content_type=' + state.contentType),
+    (state.contentType === 'music' ? Promise.resolve(null)
+      : api('/history/activity?limit=100&group_by=work&content_type=audiobook').catch(() => null))
+      .then((grouped) => grouped && grouped.items.length ? grouped : api('/recent?limit=100&content_type=' + state.contentType)),
     api('/history/summary?content_type=' + state.contentType).catch(() => ({ books: 0, chapters: 0 })),
   ]);
 
@@ -1332,8 +1387,8 @@ async function startPlayback(index, offsetMs, fromPlayer = false, suppliedSource
   const resumeAt = Math.max(0, (offsetMs || 0) / 1000);
   loadTrackSource(track, resumeAt, false);
   $('#player').hidden = false;
-  $('#p-title').textContent = music ? track.title : source.work.title;
-  $('#p-chapter').textContent = music ? `${source.work.author || tr("未知歌手")} · ${source.work.title}` : tr("第 {0} 章 · {1}", (track.ordinal), (track.title));
+  $('#p-title').textContent = music ? track.title : bookLine(source.work);
+  $('#p-chapter').textContent = music ? `${source.work.author || tr("未知歌手")} · ${source.work.title}` : chapterText(chapterNo(track, index), source.work.track_count || source.tracks.length);
   $('#p-dur').textContent = fmtDur(track.duration_ms);
   $('#p-mode').hidden = !music;
   $('#p-back15').hidden = music;
@@ -1466,7 +1521,7 @@ $('#p-queue').addEventListener('click', () => {
   const playback = state.playback;
   if (!playback) return;
   const queue = state.playQueue || playback.tracks.map((track) => ({ ...track, work_id: playback.work.id, artist: playback.work.author, album_title: playback.work.title }));
-  showModal(`<div class="queue-panel"><h2>${htmlText("播放队列")}</h2><p class="muted">${htmlText("{0} 首 / 章", (queue.length))}</p><div class="queue-list">${queue.map((track, i) => `<button data-queue="${i}"><span>${esc(track.title)}</span><small>${fmtDur(track.duration_ms)}</small></button>`).join('')}</div></div>`, (modal) => {
+  showModal(`<div class="queue-panel"><h2>${htmlText("播放队列")}</h2><p class="muted">${htmlText("{0} 首 / 章", (queue.length))}</p><div class="queue-list">${queue.map((track, i) => `<button data-queue="${i}"><span>${esc(playback.work.content_type === 'music' ? track.title : chapterText(chapterNo(track, i)))}</span><small>${fmtDur(track.duration_ms)}</small></button>`).join('')}</div></div>`, (modal) => {
     $$('[data-queue]', modal).forEach((el) => el.addEventListener('click', () => {
       const index = Number(el.dataset.queue);
       modal.remove();
@@ -1653,7 +1708,7 @@ function renderNowPlaying() {
   const work = playback.work;
   const track = playback.tracks[playback.index];
   const music = work.content_type === 'music';
-  const fullTitle = music ? track.title : work.title;
+  const fullTitle = music ? track.title : bookLine(work);
   const title = $('#now-title');
   title.textContent = fullTitle.split(/[|｜]/, 1)[0].trim() || fullTitle;
   title.title = fullTitle;
@@ -1680,7 +1735,7 @@ function renderNowPlaying() {
   } else {
     const queue = music && state.playQueue ? state.playQueue : playback.tracks;
     const current = music && state.playQueue ? state.queueIndex : playback.index;
-    content.innerHTML = queue.map((item, i) => `<button class="now-row" data-now-index="${i}" ${i === current ? 'aria-current="true"' : ''}><span>${i + 1}</span><strong>${esc(item.title)}</strong><small>${fmtDur(item.duration_ms)}</small></button>`).join('');
+    content.innerHTML = queue.map((item, i) => `<button class="now-row" data-now-index="${i}" ${i === current ? 'aria-current="true"' : ''}><span>${i + 1}</span><strong>${esc(music ? item.title : chapterText(chapterNo(item, i)))}</strong><small>${fmtDur(item.duration_ms)}</small></button>`).join('');
     $$('[data-now-index]', content).forEach(button => button.onclick = () => {
       const index = Number(button.dataset.nowIndex);
       if (music && state.playQueue) playSong(queue[index], queue);
