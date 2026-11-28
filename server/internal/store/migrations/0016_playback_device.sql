@@ -1,0 +1,4 @@
+ALTER TABLE listening ADD COLUMN platform TEXT NOT NULL DEFAULT '';
+ALTER TABLE listening ADD COLUMN device_name TEXT NOT NULL DEFAULT '';
+ALTER TABLE music_history ADD COLUMN platform TEXT NOT NULL DEFAULT '';
+ALTER TABLE music_history ADD COLUMN device_name TEXT NOT NULL DEFAULT '';
