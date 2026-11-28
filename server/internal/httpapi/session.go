@@ -16,6 +16,7 @@ type loginRequest struct {
 }
 
 type loginResponse struct {
+	ServerID      string     `json:"server_id,omitempty"`
 	Token         string     `json:"token"`
 	Member        memberView `json:"member"`
 	RememberToken string     `json:"remember_token,omitempty"`
@@ -55,7 +56,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal_error", "could not issue token")
 		return
 	}
-	res := loginResponse{Token: token, Member: viewOf(m)}
+	res := loginResponse{ServerID: s.serverID, Token: token, Member: viewOf(m)}
 	if req.Remember {
 		res.RememberToken, err = s.members.CreateDeviceSession(r.Context(), m.ID, hash)
 		if err != nil {
@@ -98,7 +99,7 @@ func (s *Server) restoreSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, loginResponse{Token: token, Member: viewOf(m)})
+	writeJSON(w, http.StatusOK, loginResponse{ServerID: s.serverID, Token: token, Member: viewOf(m)})
 }
 
 func (s *Server) revokeSession(w http.ResponseWriter, r *http.Request) {
