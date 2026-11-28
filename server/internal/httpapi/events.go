@@ -12,7 +12,7 @@ import (
 // streamEvents 是 SSE 端点：客户端登录后连上来，服务端把该成员的进度变更实时推过去。
 // 用 ?token= 认证，因为浏览器 EventSource 不能自定义请求头。
 func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request) {
-	flusher, ok := w.(http.Flusher)
+	flusher, ok := baseResponseWriter(w).(http.Flusher)
 	if !ok {
 		writeError(w, http.StatusInternalServerError, "internal_error", "streaming is not supported")
 		return
