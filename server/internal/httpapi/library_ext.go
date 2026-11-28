@@ -112,10 +112,16 @@ func (s *Server) listRecent(w http.ResponseWriter, r *http.Request) {
 	type item struct {
 		Work     workView     `json:"work"`
 		Position positionView `json:"position"`
+		Song     *songView    `json:"song,omitempty"`
 	}
 	views := make([]item, 0, len(items))
 	for _, it := range items {
-		views = append(views, item{Work: viewWork(it.Work), Position: viewPosition(it.Position)})
+		row := item{Work: viewWork(it.Work), Position: viewPosition(it.Position)}
+		if it.Song != nil {
+			song := viewSong(*it.Song)
+			row.Song = &song
+		}
+		views = append(views, row)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"items": views, "total": total, "limit": limit, "offset": offset,
@@ -446,6 +452,10 @@ func (s *Server) listCollectionWorks(w http.ResponseWriter, r *http.Request) {
 		filter = ids
 	}
 
+	filter, ok = sourceFilterParam(w, r, filter)
+	if !ok {
+		return
+	}
 	works, total, err := s.catalog.WorksInCollection(r.Context(), id, filter, contentType, limit, offset)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "could not list collection works")
