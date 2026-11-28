@@ -50,6 +50,7 @@ type Server struct {
 	dataDir       string
 	allowSignup   bool
 	version       string
+	serverID      string
 	gatewayPrefix string
 	shutdown      func()
 }
@@ -81,6 +82,8 @@ func New(opts Options) http.Handler {
 		gatewayPrefix: opts.GatewayPrefix,
 		shutdown:      opts.Shutdown,
 	}
+
+	_ = s.db.QueryRow("SELECT id FROM server_identity").Scan(&s.serverID)
 
 	mux := http.NewServeMux()
 
@@ -169,6 +172,9 @@ func New(opts Options) http.Handler {
 	mux.HandleFunc("GET /recent", s.requireAuth(s.listRecent))
 	mux.HandleFunc("DELETE /recent", s.requireAuth(s.clearRecent))
 	mux.HandleFunc("GET /history/summary", s.requireAuth(s.historySummary))
+	mux.HandleFunc("GET /history/activity", s.requireAuth(s.listListeningActivity))
+	mux.HandleFunc("PUT /history/activity/{event}", s.requireAuth(s.putListeningActivity))
+	mux.HandleFunc("GET /history/statistics", s.requireAuth(s.listeningStatistics))
 
 	// --- 统计 ---
 	mux.HandleFunc("GET /stats", s.requireAuth(s.stats))
@@ -247,11 +253,12 @@ func (s *Server) about(w http.ResponseWriter, r *http.Request) {
 		version = "dev"
 	}
 	writeJSON(w, http.StatusOK, map[string]string{
-		"name":    "croon-server",
-		"version": version,
-		"go":      runtime.Version(),
-		"os":      runtime.GOOS,
-		"arch":    runtime.GOARCH,
+		"name":      "croon-server",
+		"server_id": s.serverID,
+		"version":   version,
+		"go":        runtime.Version(),
+		"os":        runtime.GOOS,
+		"arch":      runtime.GOARCH,
 	})
 }
 

@@ -181,6 +181,9 @@ func (r *Repo) ClearRecent(ctx context.Context, memberID int64) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM music_history WHERE member_id = ?`, memberID); err != nil {
 		return err
 	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM listening_activity WHERE member_id = ?`, memberID); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
