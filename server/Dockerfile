@@ -8,8 +8,9 @@ COPY go.mod go.sum ./
 RUN go mod download
 
 COPY . .
+ARG CROON_VERSION=dev
 RUN CGO_ENABLED=0 GOOS=linux go build \
-    -trimpath -ldflags="-s -w" \
+    -trimpath -ldflags="-s -w -X main.version=${CROON_VERSION#v}" \
     -o /out/croon-server ./cmd/reader
 
 # --- 运行阶段 ---
