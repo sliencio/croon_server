@@ -15,10 +15,13 @@ type Stats struct {
 	TotalMS   int64 `json:"total_ms"`
 	TotalByte int64 `json:"total_bytes"`
 	// 按内容类型拆分的数量。works / tracks 仍是全站合计，二者相加即总数。
-	AudiobookWorks  int `json:"audiobook_works"`
-	MusicAlbums     int `json:"music_albums"`
-	MusicTracks     int `json:"music_tracks"`
-	AudiobookTracks int `json:"audiobook_tracks"`
+	AudiobookWorks   int `json:"audiobook_works"`
+	MusicAlbums      int `json:"music_albums"`
+	MusicTracks      int `json:"music_tracks"`
+	AudiobookTracks  int `json:"audiobook_tracks"`
+	AudiobookSources int `json:"audiobook_sources"`
+	MusicSources     int `json:"music_sources"`
+	MusicArtists     int `json:"music_artists"`
 }
 
 func (r *Repo) Stats(ctx context.Context) (Stats, error) {
@@ -35,8 +38,13 @@ func (r *Repo) Stats(ctx context.Context) (Stats, error) {
 		{&s.Favorites, `SELECT COUNT(1) FROM favorites`},
 		{&s.Listening, `SELECT COUNT(1) FROM listening`},
 		{&s.AudiobookWorks, `SELECT COUNT(1) FROM works WHERE content_type = 'audiobook'`},
-		{&s.MusicAlbums, `SELECT COUNT(1) FROM works WHERE content_type = 'music'`},
+		{&s.MusicAlbums, `SELECT COUNT(DISTINCT COALESCE(NULLIF(m.album_key, ''), 'work:' || w.id))
+			FROM works w LEFT JOIN tracks t ON t.work_id = w.id LEFT JOIN music_metadata m ON m.track_id = t.id WHERE w.content_type = 'music'`},
 		{&s.MusicTracks, `SELECT COUNT(1) FROM tracks t JOIN works w ON w.id = t.work_id WHERE w.content_type = 'music'`},
+		{&s.MusicArtists, `SELECT COUNT(DISTINCT NULLIF(TRIM(COALESCE(NULLIF(m.artist, ''), w.author)), ''))
+			FROM works w LEFT JOIN tracks t ON t.work_id = w.id LEFT JOIN music_metadata m ON m.track_id = t.id WHERE w.content_type = 'music'`},
+		{&s.AudiobookSources, `SELECT COUNT(1) FROM sources WHERE content_type = 'audiobook'`},
+		{&s.MusicSources, `SELECT COUNT(1) FROM sources WHERE content_type = 'music'`},
 		{&s.AudiobookTracks, `SELECT COUNT(1) FROM tracks t JOIN works w ON w.id = t.work_id WHERE w.content_type = 'audiobook'`},
 	}
 	for _, q := range queries {

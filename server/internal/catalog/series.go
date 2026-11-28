@@ -2,7 +2,6 @@ package catalog
 
 import (
 	"context"
-	"database/sql"
 	"strings"
 	"unicode"
 )
@@ -93,7 +92,7 @@ func guessSeriesBase(title string) string {
 // 只有同名前缀下至少 2 部作品时才会建系列，避免每本书都变成一个系列。
 func (r *Repo) AutoGroupSeries(ctx context.Context) (createdCollections int, assignedWorks int, err error) {
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT id, title FROM works WHERE collection_id IS NULL`)
+		`SELECT id, title FROM works WHERE collection_id IS NULL AND content_type = 'audiobook'`)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -114,6 +113,23 @@ func (r *Repo) AutoGroupSeries(ctx context.Context) (createdCollections int, ass
 	if err := rows.Err(); err != nil {
 		return 0, 0, err
 	}
+	existing := map[string]bool{}
+	rows, err = r.db.QueryContext(ctx, `SELECT title FROM collections`)
+	if err != nil {
+		return 0, 0, err
+	}
+	for rows.Next() {
+		var title string
+		if err := rows.Scan(&title); err != nil {
+			rows.Close()
+			return 0, 0, err
+		}
+		existing[title] = true
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, 0, err
+	}
 
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -122,33 +138,36 @@ func (r *Repo) AutoGroupSeries(ctx context.Context) (createdCollections int, ass
 	defer tx.Rollback()
 
 	for base, ids := range groups {
-		if len(ids) < 2 {
-			continue
-		}
-
-		var collectionID int64
-		err := tx.QueryRowContext(ctx,
-			`SELECT id FROM collections WHERE title = ?`, base).Scan(&collectionID)
-		switch {
-		case err == sql.ErrNoRows:
-			res, insErr := tx.ExecContext(ctx,
-				`INSERT INTO collections (title) VALUES (?)`, base)
-			if insErr != nil {
-				return 0, 0, insErr
+		if !existing[base] {
+			if len(ids) < 2 {
+				continue
 			}
-			collectionID, _ = res.LastInsertId()
-			createdCollections++
-		case err != nil:
-			return 0, 0, err
+			res, err := tx.ExecContext(ctx,
+				`INSERT INTO collections (title) VALUES (?) ON CONFLICT(title) DO NOTHING`, base)
+			if err != nil {
+				return 0, 0, err
+			}
+			n, err := res.RowsAffected()
+			if err != nil {
+				return 0, 0, err
+			}
+			createdCollections += int(n)
 		}
 
 		for _, workID := range ids {
-			if _, err := tx.ExecContext(ctx,
-				`UPDATE works SET collection_id = ?, updated_at = ? WHERE id = ?`,
-				collectionID, nowISO(), workID); err != nil {
+			res, err := tx.ExecContext(ctx,
+				`UPDATE works SET collection_id = collections.id, updated_at = ?
+				 FROM collections WHERE works.id = ? AND works.collection_id IS NULL
+				 AND works.content_type = 'audiobook' AND collections.title = ?`,
+				nowISO(), workID, base)
+			if err != nil {
 				return 0, 0, err
 			}
-			assignedWorks++
+			n, err := res.RowsAffected()
+			if err != nil {
+				return 0, 0, err
+			}
+			assignedWorks += int(n)
 		}
 	}
 

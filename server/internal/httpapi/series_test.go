@@ -50,8 +50,8 @@ func TestAutoGroupSeries(t *testing.T) {
 		Collections int `json:"collections"`
 		Works       int `json:"works"`
 	}](t, group)
-	if res.Collections != 1 || res.Works != 2 {
-		t.Fatalf("auto-group = %+v, want 1 collection / 2 works", res)
+	if res.Collections != 0 || res.Works != 0 {
+		t.Fatalf("manual grouping after scan = %+v, want 0/0", res)
 	}
 
 	list := h.doJSON(t, http.MethodGet, "/collections", nil, token)
@@ -84,6 +84,25 @@ func TestAutoGroupSeries(t *testing.T) {
 
 	if detail.Total != 2 || len(detail.Works) != 2 {
 		t.Fatalf("collection works = %d, want 2", detail.Total)
+	}
+
+	dir := filepath.Join(root, "盗墓笔记3之云顶天宫")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "01.mp3"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if scan := h.doJSON(t, http.MethodPost,
+		"/library/sources/"+itoa(src.ID)+"/scan", nil, token); scan.StatusCode != http.StatusOK {
+		t.Fatalf("rescan status = %d", scan.StatusCode)
+	}
+	after := decode[struct {
+		Total int `json:"total"`
+	}](t, h.doJSON(t, http.MethodGet,
+		"/collections/"+itoa(cols.Collections[0].ID)+"/works", nil, token))
+	if after.Total != 3 {
+		t.Fatalf("rescan collection works = %d, want 3", after.Total)
 	}
 }
 

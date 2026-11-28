@@ -136,6 +136,15 @@ func (s *Scanner) ScanSource(ctx context.Context, sourceID int64) (result Result
 	if err != nil {
 		return Result{}, err
 	}
+	if src.ContentType == catalog.ContentAudiobook {
+		defer func() {
+			if err == nil && ctx.Err() == nil {
+				if _, _, groupErr := s.repo.AutoGroupSeries(ctx); groupErr != nil {
+					s.logger.Warn("group audiobook series failed", "source_id", sourceID, "err", groupErr)
+				}
+			}
+		}()
+	}
 
 	ignored, err := s.repo.ListIgnored(ctx, sourceID)
 	if err != nil {

@@ -4,6 +4,10 @@
 
 内置网页按浏览器首选语言的顺序选择界面文字，无需位置权限。支持中文（简体和繁体）、英语、西班牙语、印地语、阿拉伯语、法语、葡萄牙语、俄语、日语和德语。没有匹配的语言时使用英语。API 根据 `Accept-Language` 翻译常见错误文案，保留原有 HTTP 状态和错误码。
 
+客户端可在 `POST /session` 请求中加入 `remember: true` 来取得设备令牌。设备令牌仅用于 `POST /session/restore` 和 `POST /session/revoke` 的 JSON 请求体，不用于访问媒体或其他 API。修改账号密码或删除账号会撤销该账号的所有设备令牌。
+
+有声书媒体源扫描完毕后会将未归组的作品按书名归入系列。现有归组保持原样。客户端可通过 `/collections` 读取这些系列，并用 `/works/{id}/tracks?limit=60&offset=0` 分页读取章节。传入 `content_type=music` 时，`/recent` 按歌曲返回收听历史。
+
 ## 快速开始
 
 ### 本地

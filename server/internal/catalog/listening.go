@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"time"
 )
 
 // ErrStale 表示客户端提交的 revision 落后于服务端已存的值。
@@ -61,7 +62,8 @@ func (r *Repo) SavePosition(
 		`SELECT revision FROM listening WHERE member_id = ? AND work_id = ?`,
 		memberID, workID).Scan(&current)
 
-	now := nowISO()
+	timestamp := time.Now().UTC()
+	now := timestamp.Format(time.RFC3339)
 
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
@@ -90,6 +92,16 @@ func (r *Repo) SavePosition(
 		}
 	}
 
+	if trackID != nil {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO music_history (member_id, track_id, offset_ms, touched_at)
+			SELECT ?, t.id, ?, ? FROM tracks t JOIN works w ON w.id = t.work_id
+			WHERE t.id = ? AND w.id = ? AND w.content_type = 'music'
+			ON CONFLICT(member_id, track_id) DO UPDATE SET offset_ms = excluded.offset_ms, touched_at = excluded.touched_at`,
+			memberID, offsetMS, timestamp.Format("2006-01-02T15:04:05.000000000Z"), *trackID, workID); err != nil {
+			return Position{}, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return Position{}, err
 	}

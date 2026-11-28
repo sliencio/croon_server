@@ -46,12 +46,13 @@ func (r *Repo) WorksList(ctx context.Context, query string, sourceIDs []int64, c
 			where += " AND "
 		}
 		where += `(w.title LIKE ? OR w.author LIKE ? OR w.narrator LIKE ?
+		   OR EXISTS (SELECT 1 FROM collections c WHERE c.id = w.collection_id AND c.title LIKE ?)
 		   OR EXISTS (
 		     SELECT 1 FROM work_labels wl
 		     JOIN labels l ON l.id = wl.label_id
 		     WHERE wl.work_id = w.id AND l.name LIKE ?
 		   ))`
-		args = append(args, like, like, like, like)
+		args = append(args, like, like, like, like, like)
 	}
 
 	var total int

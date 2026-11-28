@@ -91,6 +91,56 @@ func TestMusicBrowsingEndpoints(t *testing.T) {
 		}
 	}
 
+	type revision struct {
+		Revision int `json:"revision"`
+	}
+	current := revision{}
+	for _, track := range byArtist.Songs {
+		resp := h.doJSON(t, http.MethodPut, "/works/"+itoa(track.WorkID)+"/position",
+			map[string]any{"track_id": track.ID, "offset_ms": 0, "revision": current.Revision}, token)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("save song position: %d", resp.StatusCode)
+		}
+		current = decode[revision](t, resp)
+	}
+	type recent struct {
+		Items []struct {
+			Song struct {
+				ID     int64  `json:"id"`
+				Title  string `json:"title"`
+				Artist string `json:"artist"`
+			} `json:"song"`
+		} `json:"items"`
+		Total int `json:"total"`
+	}
+	for i := range 2 {
+		history := decode[recent](t, h.doJSON(t, http.MethodGet,
+			"/recent?content_type=music&limit=1&offset="+itoa(int64(i)), nil, token))
+		expected := byArtist.Songs[1-i]
+		if history.Total != 2 || len(history.Items) != 1 ||
+			history.Items[0].Song.ID != expected.ID || history.Items[0].Song.Title != expected.Title ||
+			history.Items[0].Song.Artist != expected.Artist {
+			t.Fatalf("history page %d: %+v", i, history)
+		}
+	}
+
+	chapterPage := decode[struct {
+		Tracks []struct {
+			ID int64 `json:"id"`
+		} `json:"tracks"`
+		Total int `json:"total"`
+	}](t, h.doJSON(t, http.MethodGet,
+		"/works/"+itoa(byTitle["Album A"])+"/tracks?limit=1&offset=1", nil, token))
+	if chapterPage.Total != 2 || len(chapterPage.Tracks) != 1 ||
+		chapterPage.Tracks[0].ID != byArtist.Songs[1].ID {
+		t.Fatalf("track page: %+v", chapterPage)
+	}
+
+	stats := decode[map[string]any](t, h.doJSON(t, http.MethodGet, "/stats", nil, token))
+	if stats["music_artists"] != float64(2) || stats["music_sources"] != float64(1) {
+		t.Fatalf("music stats: %+v", stats)
+	}
+
 	byAlbum := decode[songList](t, h.doJSON(t, http.MethodGet,
 		"/music/songs?album_id="+itoa(byTitle["Album B"]), nil, token))
 	if byAlbum.Total != 1 || len(byAlbum.Songs) != 1 || byAlbum.Songs[0].AlbumTitle != "Album B" {
