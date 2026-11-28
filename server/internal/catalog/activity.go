@@ -9,8 +9,9 @@ import (
 
 type ListeningActivity struct {
 	Recent
-	Chapter    string
-	ListenedMS int64
+	Chapter        string
+	ChapterOrdinal int
+	ListenedMS     int64
 }
 
 type ActivityUpdate struct {
@@ -54,7 +55,12 @@ func (r *Repo) RecordActivity(ctx context.Context, memberID int64, a ActivityUpd
 	return exists != 0, err
 }
 
-func (r *Repo) ListActivity(ctx context.Context, memberID int64, sources []int64, contentType string, limit, offset int) ([]ListeningActivity, int, error) {
+type ActivityFilter struct {
+	WorkID      int64
+	GroupByWork bool
+}
+
+func (r *Repo) ListActivity(ctx context.Context, memberID int64, sources []int64, contentType string, filter ActivityFilter, limit, offset int) ([]ListeningActivity, int, error) {
 	legacy := `SELECT l.work_id, l.track_id, l.offset_ms, l.touched_at, l.platform, l.device_name, 0, ''
 		FROM listening l WHERE l.member_id = ? AND NOT EXISTS (
 			SELECT 1 FROM listening_activity a JOIN tracks t ON t.id = a.track_id
@@ -64,16 +70,25 @@ func (r *Repo) ListActivity(ctx context.Context, memberID int64, sources []int64
 			FROM music_history l JOIN tracks t ON t.id = l.track_id WHERE l.member_id = ? AND NOT EXISTS (
 				SELECT 1 FROM listening_activity a WHERE a.member_id = l.member_id AND a.track_id = l.track_id)`
 	}
-	clause, sourceArgs := sourceClause(sources)
-	base := ` FROM (
-		SELECT t.work_id, a.track_id, a.offset_ms, a.touched_at, a.platform, a.device_name, a.listened_ms, a.event_id
+	history := `SELECT t.work_id, a.track_id, a.offset_ms, a.touched_at, a.platform, a.device_name, a.listened_ms, a.event_id
 		FROM listening_activity a JOIN tracks t ON t.id = a.track_id WHERE a.member_id = ?
-		UNION ALL ` + legacy + `
-	) h JOIN works w ON w.id = h.work_id
+		UNION ALL ` + legacy
+	if filter.GroupByWork {
+		history = `SELECT * FROM (
+			SELECT h.*, ROW_NUMBER() OVER (PARTITION BY h.work_id ORDER BY h.touched_at DESC, h.event_id DESC, h.track_id DESC) AS row_number
+			FROM (` + history + `) h
+		) WHERE row_number = 1`
+	}
+	clause, sourceArgs := sourceClause(sources)
+	base := ` FROM (` + history + `) h JOIN works w ON w.id = h.work_id
 	LEFT JOIN tracks t ON t.id = h.track_id
 	LEFT JOIN music_metadata m ON m.track_id = t.id
 	WHERE w.content_type = ?` + clause
 	args := append([]any{memberID, memberID, contentType}, sourceArgs...)
+	if filter.WorkID > 0 {
+		base += " AND w.id = ?"
+		args = append(args, filter.WorkID)
+	}
 	var total int
 	if err := r.db.QueryRowContext(ctx, "SELECT COUNT(1)"+base, args...).Scan(&total); err != nil {
 		return nil, 0, err
@@ -103,6 +118,7 @@ func (r *Repo) ListActivity(ctx context.Context, memberID int64, sources []int64
 		if track.Valid {
 			item.Position.TrackID = &track.Int64
 			item.Chapter = song.Title
+			item.ChapterOrdinal = song.Ordinal
 		}
 		if contentType == ContentMusic && track.Valid {
 			song.TrackID = track.Int64
@@ -131,6 +147,7 @@ type ListeningDay struct {
 }
 
 type ListeningStats struct {
+	PeriodDays int               `json:"period_days"`
 	ListenedMS int64             `json:"listened_ms"`
 	Items      int               `json:"item_count"`
 	Sessions   int               `json:"session_count"`
@@ -138,7 +155,7 @@ type ListeningStats struct {
 	Ranking    []RankedListening `json:"ranking"`
 }
 
-func (r *Repo) ListeningStatistics(ctx context.Context, memberID int64, sources []int64, contentType string, utcOffset int) (ListeningStats, error) {
+func (r *Repo) ListeningStatistics(ctx context.Context, memberID int64, sources []int64, contentType string, utcOffset, periodDays int) (ListeningStats, error) {
 	clause, sourceArgs := sourceClause(sources)
 	base := ` FROM listening_activity a JOIN tracks t ON t.id = a.track_id
 		JOIN works w ON w.id = t.work_id LEFT JOIN music_metadata m ON m.track_id = t.id
@@ -148,7 +165,7 @@ func (r *Repo) ListeningStatistics(ctx context.Context, memberID int64, sources 
 	if contentType == ContentMusic {
 		group, title, artist = "t.id", "t.title", "COALESCE(NULLIF(m.artist, ''), w.author)"
 	}
-	stats := ListeningStats{Days: []ListeningDay{}, Ranking: []RankedListening{}}
+	stats := ListeningStats{PeriodDays: periodDays, Days: []ListeningDay{}, Ranking: []RankedListening{}}
 	if err := r.db.QueryRowContext(ctx, "SELECT COALESCE(SUM(a.listened_ms), 0), COUNT(DISTINCT "+group+"), COUNT(*)"+base, args...).
 		Scan(&stats.ListenedMS, &stats.Items, &stats.Sessions); err != nil {
 		return stats, err
@@ -158,7 +175,7 @@ func (r *Repo) ListeningStatistics(ctx context.Context, memberID int64, sources 
 	today := time.Now().UTC().Add(time.Duration(utcOffset) * time.Minute)
 	days, err := r.db.QueryContext(ctx, `SELECT date(a.started_at, ?), SUM(a.listened_ms)`+base+
 		` AND date(a.started_at, ?) >= ? GROUP BY 1 ORDER BY 1`,
-		append(append([]any{offset}, args...), offset, today.AddDate(0, 0, -6).Format("2006-01-02"))...)
+		append(append([]any{offset}, args...), offset, today.AddDate(0, 0, 1-periodDays).Format("2006-01-02"))...)
 	if err != nil {
 		return stats, err
 	}
