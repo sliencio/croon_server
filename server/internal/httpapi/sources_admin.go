@@ -197,7 +197,8 @@ func (s *Server) testSource(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "bad_request", "root_path is required")
 			return
 		}
-		result := probeLocalDir(rootPath)
+		result := probeLocalDir(w, rootPath)
+		result.Message = localizedMessage(w, result.Message)
 		writeJSON(w, http.StatusOK, result)
 
 	case "webdav":
@@ -225,8 +226,8 @@ func (s *Server) testSource(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, testResult{
 			OK:      true,
-			Message: "连接成功",
-			Detail:  describeCounts(dirs, files),
+			Message: localizedMessage(w, "连接成功"),
+			Detail:  describeCounts(w, dirs, files),
 		})
 
 	default:
@@ -241,23 +242,23 @@ type testResult struct {
 	Tracks  int    `json:"tracks"`
 }
 
-func describeCounts(dirs, files int) string {
+func describeCounts(w http.ResponseWriter, dirs, files int) string {
 	parts := make([]string, 0, 2)
 	if dirs > 0 {
-		parts = append(parts, strconv.Itoa(dirs)+" 个目录")
+		parts = append(parts, strings.ReplaceAll(localizedMessage(w, "{0} 个目录"), "{0}", strconv.Itoa(dirs)))
 	}
 	if files > 0 {
-		parts = append(parts, strconv.Itoa(files)+" 个文件")
+		parts = append(parts, strings.ReplaceAll(localizedMessage(w, "{0} 个文件"), "{0}", strconv.Itoa(files)))
 	}
 	if len(parts) == 0 {
-		return "目录是空的"
+		return localizedMessage(w, "目录是空的")
 	}
-	return strings.Join(parts, "，")
+	return strings.Join(parts, " · ")
 }
 
 // probeLocalDir 检查目录能读，并数一下能扫出多少条音轨。
 // 只走目录取文件名，不读音频内容，几万个文件也是毫秒级。
-func probeLocalDir(root string) testResult {
+func probeLocalDir(w http.ResponseWriter, root string) testResult {
 	abs, err := filepath.Abs(root)
 	if err != nil {
 		return testResult{OK: false, Message: "路径无法解析"}
@@ -274,7 +275,7 @@ func probeLocalDir(root string) testResult {
 	return testResult{
 		OK:      true,
 		Message: "目录可访问",
-		Detail:  describeCounts(dirs, tracks),
+		Detail:  describeCounts(w, dirs, tracks),
 		Tracks:  tracks,
 	}
 }
@@ -329,7 +330,7 @@ func (s *Server) browseFolders(w http.ResponseWriter, r *http.Request) {
 			Path:    abs,
 			Parent:  parentOf(abs),
 			Entries: []folderEntry{},
-			Error:   "目录无法读取：" + err.Error(),
+			Error:   localizedMessage(w, "目录无法读取") + ": " + err.Error(),
 		})
 		return
 	}
