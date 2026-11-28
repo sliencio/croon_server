@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // 收回媒体源权限后，收藏和历史里不该再看到对应作品。
@@ -86,6 +87,25 @@ func TestPermissionsFilterPersonalLists(t *testing.T) {
 		}, userToken)
 	}
 
+	activityPath := "/history/activity/0123456789abcdef0123456789abcdef"
+	trackList := decode[struct {
+		Tracks []struct{ ID int64 } `json:"tracks"`
+	}](t, h.doJSON(t, http.MethodGet, "/works/"+itoa(workB)+"/tracks", nil, userToken))
+	started := time.Now().UTC().Add(-time.Minute)
+	activity := map[string]any{
+		"work_id": workB, "track_id": trackList.Tracks[0].ID, "offset_ms": 3000,
+		"listened_ms": 1000, "started_at": started, "touched_at": started.Add(time.Second),
+		"platform": "iPhone", "device_name": "iPhone 16",
+	}
+	if resp := h.doJSON(t, http.MethodPut, activityPath, activity, userToken); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("record allowed activity = %d, want 204", resp.StatusCode)
+	}
+	if got := decode[struct {
+		ListenedMS int64 `json:"listened_ms"`
+	}](t, h.doJSON(t, http.MethodGet, "/history/statistics", nil, userToken)); got.ListenedMS != 1000 {
+		t.Fatalf("listening time before revoke = %d, want 1000", got.ListenedMS)
+	}
+
 	before := h.doJSON(t, http.MethodGet, "/favorites", nil, userToken)
 	if got := decode[struct {
 		Total int `json:"total"`
@@ -123,6 +143,24 @@ func TestPermissionsFilterPersonalLists(t *testing.T) {
 	}](t, recent)
 	if rec.Total != 1 || rec.Items[0].Work.Title != "书A" {
 		t.Fatalf("recent after revoke = %+v, want 只有书A", rec)
+	}
+
+	history := decode[struct {
+		Total int `json:"total"`
+		Items []struct {
+			Work struct{ ID int64 } `json:"work"`
+		} `json:"items"`
+	}](t, h.doJSON(t, http.MethodGet, "/history/activity", nil, userToken))
+	if history.Total != 1 || history.Items[0].Work.ID != workA {
+		t.Fatalf("activity after revoke = %+v, want legacy progress for work A", history)
+	}
+	if got := decode[struct {
+		ListenedMS int64 `json:"listened_ms"`
+	}](t, h.doJSON(t, http.MethodGet, "/history/statistics", nil, userToken)); got.ListenedMS != 0 {
+		t.Fatalf("listening time after revoke = %d, want 0", got.ListenedMS)
+	}
+	if resp := h.doJSON(t, http.MethodPut, activityPath, activity, userToken); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("record forbidden activity = %d, want 403", resp.StatusCode)
 	}
 
 	// 写操作也要挡住
