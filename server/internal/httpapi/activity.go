@@ -72,28 +72,33 @@ func (s *Server) listListeningActivity(w http.ResponseWriter, r *http.Request) {
 	}
 	limit := clamp(queryInt(r, "limit", 20), 1, 100)
 	offset := clamp(queryInt(r, "offset", 0), 0, 1<<20)
-	items, total, err := s.catalog.ListActivity(r.Context(), p.MemberID, sources, contentType, limit, offset)
+	filter := catalog.ActivityFilter{
+		WorkID:      int64(queryInt(r, "work_id", 0)),
+		GroupByWork: contentType == catalog.ContentAudiobook && r.URL.Query().Get("group_by") == "work",
+	}
+	items, total, err := s.catalog.ListActivity(r.Context(), p.MemberID, sources, contentType, filter, limit, offset)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "could not list listening activity")
 		return
 	}
 	type entry struct {
-		Work       workView     `json:"work"`
-		Position   positionView `json:"position"`
-		Song       *songView    `json:"song,omitempty"`
-		Chapter    string       `json:"chapter,omitempty"`
-		ListenedMS int64        `json:"listened_ms,omitempty"`
+		Work           workView     `json:"work"`
+		Position       positionView `json:"position"`
+		Song           *songView    `json:"song,omitempty"`
+		Chapter        string       `json:"chapter,omitempty"`
+		ChapterOrdinal int          `json:"chapter_ordinal,omitempty"`
+		ListenedMS     int64        `json:"listened_ms,omitempty"`
 	}
 	views := make([]entry, 0, len(items))
 	for _, item := range items {
-		view := entry{Work: viewWork(item.Work), Position: viewPosition(item.Position), Chapter: item.Chapter, ListenedMS: item.ListenedMS}
+		view := entry{Work: viewWork(item.Work), Position: viewPosition(item.Position), Chapter: item.Chapter, ChapterOrdinal: item.ChapterOrdinal, ListenedMS: item.ListenedMS}
 		if item.Song != nil {
 			song := viewSong(*item.Song)
 			view.Song = &song
 		}
 		views = append(views, view)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": views, "total": total})
+	writeJSON(w, http.StatusOK, map[string]any{"items": views, "total": total, "grouped": filter.GroupByWork})
 }
 
 func (s *Server) listeningStatistics(w http.ResponseWriter, r *http.Request) {
@@ -111,7 +116,8 @@ func (s *Server) listeningStatistics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	utcOffset := clamp(queryInt(r, "utc_offset", 0), -14*60, 14*60)
-	stats, err := s.catalog.ListeningStatistics(r.Context(), p.MemberID, sources, contentType, utcOffset)
+	periodDays := clamp(queryInt(r, "days", 7), 1, 90)
+	stats, err := s.catalog.ListeningStatistics(r.Context(), p.MemberID, sources, contentType, utcOffset, periodDays)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "could not compute listening statistics")
 		return
