@@ -315,8 +315,10 @@ func TestPositionLifecycleAndStaleConflict(t *testing.T) {
 
 	// 用新 revision 再写一次 → revision 2。
 	second := h.doJSON(t, http.MethodPut, path, map[string]any{
-		"offset_ms": 5000,
-		"revision":  1,
+		"offset_ms":   5000,
+		"revision":    1,
+		"platform":    "iPhone",
+		"device_name": " iPhone\n15 ",
 	}, token)
 	if second.StatusCode != http.StatusOK {
 		t.Fatalf("second put status = %d", second.StatusCode)
@@ -332,12 +334,28 @@ func TestPositionLifecycleAndStaleConflict(t *testing.T) {
 	}
 	conflict := decode[struct {
 		Current struct {
-			Revision int64 `json:"revision"`
-			OffsetMS int64 `json:"offset_ms"`
+			Revision   int64  `json:"revision"`
+			OffsetMS   int64  `json:"offset_ms"`
+			Platform   string `json:"platform"`
+			DeviceName string `json:"device_name"`
 		} `json:"current"`
 	}](t, stale)
 	if conflict.Current.Revision != 2 || conflict.Current.OffsetMS != 5000 {
 		t.Fatalf("conflict payload = %+v, want revision 2 offset 5000", conflict.Current)
+	}
+	if conflict.Current.Platform != "iPhone" || conflict.Current.DeviceName != "iPhone 15" {
+		t.Fatalf("playback device not preserved: %+v", conflict.Current)
+	}
+	recent := decode[struct {
+		Items []struct {
+			Position struct {
+				Platform   string `json:"platform"`
+				DeviceName string `json:"device_name"`
+			} `json:"position"`
+		} `json:"items"`
+	}](t, h.doJSON(t, http.MethodGet, "/recent?content_type=audiobook", nil, token))
+	if len(recent.Items) != 1 || recent.Items[0].Position.DeviceName != "iPhone 15" {
+		t.Fatalf("audiobook history device: %+v", recent.Items)
 	}
 }
 

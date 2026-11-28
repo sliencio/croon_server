@@ -137,7 +137,7 @@ func (r *Repo) ListRecent(ctx context.Context, memberID int64, sourceIDs []int64
 
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT `+workColumnsAliased+`,
-		        l.track_id, l.offset_ms, l.revision, l.finished, l.touched_at
+		        l.track_id, l.offset_ms, l.revision, l.finished, l.touched_at, l.platform, l.device_name
 		 FROM listening l
 		 JOIN works w ON w.id = l.work_id
 		 WHERE l.member_id = ?`+clause+`
@@ -156,7 +156,7 @@ func (r *Repo) ListRecent(ctx context.Context, memberID int64, sourceIDs []int64
 
 		if err := scanAliasedWork(rows, &item.Work,
 			&track, &item.Position.OffsetMS, &item.Position.Revision,
-			&finished, &item.Position.TouchedAt); err != nil {
+			&finished, &item.Position.TouchedAt, &item.Position.Device.Platform, &item.Position.Device.Name); err != nil {
 			return nil, 0, err
 		}
 		if track.Valid {
@@ -194,7 +194,7 @@ func (r *Repo) listRecentMusic(ctx context.Context, memberID int64, sourceIDs []
 		return nil, 0, err
 	}
 	rows, err := r.db.QueryContext(ctx, `SELECT `+workColumnsAliased+`,
-		h.offset_ms, h.touched_at, t.id, t.ordinal, t.title, t.file_path, t.duration_ms, t.byte_size,
+		h.offset_ms, h.touched_at, h.platform, h.device_name, t.id, t.ordinal, t.title, t.file_path, t.duration_ms, t.byte_size,
 		COALESCE(NULLIF(m.album_title, ''), w.title), COALESCE(NULLIF(m.artist, ''), w.author),
 		COALESCE(m.album_artist, ''), COALESCE(m.album_key, ''), m.cover_path`+base+
 		` ORDER BY h.touched_at DESC, t.id DESC LIMIT ? OFFSET ?`, append(args, limit, offset)...)
@@ -208,6 +208,7 @@ func (r *Repo) listRecentMusic(ctx context.Context, memberID int64, sourceIDs []
 		var song Song
 		var cover sql.NullString
 		if err := scanAliasedWork(rows, &row.Work, &row.Position.OffsetMS, &row.Position.TouchedAt,
+			&row.Position.Device.Platform, &row.Position.Device.Name,
 			&song.TrackID, &song.Ordinal, &song.Title, &song.FilePath, &song.DurationMS, &song.ByteSize,
 			&song.AlbumTitle, &song.Artist, &song.AlbumArtist, &song.AlbumKey, &cover); err != nil {
 			return nil, 0, err
