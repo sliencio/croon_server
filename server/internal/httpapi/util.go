@@ -10,7 +10,7 @@ const maxBodyBytes = 1 << 20 // 1 MiB
 
 // decodeJSON 统一处理请求体解析；失败时已经写好响应，调用方直接 return。
 func decodeJSON[T any](w http.ResponseWriter, r *http.Request, dst *T) bool {
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes)).Decode(dst); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(baseResponseWriter(w), r.Body, maxBodyBytes)).Decode(dst); err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request", "malformed JSON body")
 		return false
 	}

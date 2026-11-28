@@ -40,7 +40,7 @@ func (s *Server) restoreBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	r.Body = http.MaxBytesReader(w, r.Body, 2<<30) // 2 GiB
+	r.Body = http.MaxBytesReader(baseResponseWriter(w), r.Body, 2<<30) // 2 GiB
 	file, _, err := r.FormFile("file")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request", "expected a multipart field named file")
@@ -84,7 +84,7 @@ func (s *Server) restoreBackup(w http.ResponseWriter, r *http.Request) {
 	s.emit(r.Context(), "backup.restore_scheduled", map[string]any{"file": final})
 	writeJSON(w, http.StatusAccepted, map[string]any{
 		"restart_required": true,
-		"message":          "备份已接收，服务即将重启并恢复，稍后重新登录",
+		"message":          localizedMessage(w, "备份已接收，服务即将重启并恢复，稍后重新登录"),
 	})
 
 	// 先把响应发出去，再触发退出，否则前端拿不到这条消息。

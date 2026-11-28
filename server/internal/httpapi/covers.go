@@ -30,7 +30,7 @@ func (s *Server) uploadCover(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	r.Body = http.MaxBytesReader(w, r.Body, maxCoverBytes)
+	r.Body = http.MaxBytesReader(baseResponseWriter(w), r.Body, maxCoverBytes)
 	if err := r.ParseMultipartForm(maxCoverBytes); err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request", "expected multipart/form-data with a file field")
 		return

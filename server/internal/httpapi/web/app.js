@@ -64,6 +64,7 @@ function toast(msg) {
 
 async function api(path, opts = {}) {
   const headers = Object.assign({}, opts.headers);
+  headers['Accept-Language'] = croonLanguage;
   if (state.token) headers.Authorization = 'Bearer ' + state.token;
 
   let body = opts.body;
@@ -76,12 +77,12 @@ async function api(path, opts = {}) {
   const url = path.startsWith('/') ? path.slice(1) : path;
   const res = await fetch(url, { method: opts.method || 'GET', headers, body });
 
-  if (res.status === 401) {
+  if (res.status === 401 && path !== '/session') {
     logout();
-    throw new Error('登录已过期');
+    throw new Error(tr("登录已过期"));
   }
   if (!res.ok) {
-    let msg = `请求失败 (${res.status})`;
+    let msg = tr("请求失败 ({0})", (res.status));
     try {
       const data = await res.json();
       if (data && data.error && data.error.message) msg = data.error.message;
@@ -101,6 +102,7 @@ async function apiRaw(path, method, body, contentType) {
     method,
     headers: {
       Authorization: 'Bearer ' + state.token,
+      'Accept-Language': croonLanguage,
       'Content-Type': contentType,
     },
     body,
@@ -108,10 +110,10 @@ async function apiRaw(path, method, body, contentType) {
 
   if (res.status === 401) {
     logout();
-    throw new Error('登录已过期');
+    throw new Error(tr("登录已过期"));
   }
   if (!res.ok) {
-    let msg = `请求失败 (${res.status})`;
+    let msg = tr("请求失败 ({0})", (res.status));
     try {
       const data = await res.json();
       if (data && data.error && data.error.message) msg = data.error.message;
@@ -302,9 +304,9 @@ async function listAll(path, key, params = {}) {
 }
 
 function modeSwitch() {
-  return `<div class="mode-switch" role="group" aria-label="内容类型">
-    <button data-mode="audiobook" class="${state.contentType === 'audiobook' ? 'active' : ''}">有声书</button>
-    <button data-mode="music" class="${state.contentType === 'music' ? 'active' : ''}">音乐</button>
+  return `<div class="mode-switch" role="group" aria-label="${htmlText("内容类型")}">
+    <button data-mode="audiobook" class="${state.contentType === 'audiobook' ? 'active' : ''}">${htmlText("有声书")}</button>
+    <button data-mode="music" class="${state.contentType === 'music' ? 'active' : ''}">${htmlText("音乐")}</button>
   </div>`;
 }
 
@@ -329,16 +331,16 @@ async function loadHome() {
   const item = (recent.items || [])[0];
   const music = type === 'music';
   const hour = new Date().getHours();
-  const greeting = hour < 11 ? '早上好' : hour < 18 ? '下午好' : '晚上好';
-  root.innerHTML = `<div class="page-heading"><div><h1>${greeting}，欢迎回来</h1><p class="muted">让喜欢的声音，陪伴每一天。</p></div>${modeSwitch()}</div>
-    <div class="section-heading"><h2>${music ? '最近播放' : '继续收听'}</h2>${item ? '<button class="text-button" id="home-open">打开作品 →</button>' : ''}</div>
+  const greeting = hour < 11 ? tr("早上好") : hour < 18 ? tr("下午好") : tr("晚上好");
+  root.innerHTML = `<div class="page-heading"><div><h1>${htmlText("{0}，欢迎回来", (greeting))}</h1><p class="muted">${htmlText("让喜欢的声音，陪伴每一天。")}</p></div>${modeSwitch()}</div>
+    <div class="section-heading"><h2>${music ? tr("最近播放") : tr("继续收听")}</h2>${item ? "<button class=\"text-button\" id=\"home-open\">" + htmlText("打开作品 →") + "</button>" : ''}</div>
     <div class="home-feature">
-      ${item ? `<div class="home-continue">${coverHTML(item.work, 'cover home-cover')}<div class="home-continue-body"><span class="home-kicker">${music ? '音乐' : '有声书'} · 继续播放</span><h2>${esc(item.work.title)}</h2><p>${esc(item.work.author || (music ? '未知歌手' : '未知作者'))}</p><span>上次播放至 ${fmtDur(item.position?.offset_ms)}</span></div><button id="resume-btn" class="home-play" aria-label="继续播放">▶</button></div>` : `<div class="home-empty"><strong>从喜欢的声音开始</strong><p>还没有播放记录，去媒体库看看吧。</p><button id="home-library" class="primary">浏览媒体库</button></div>`}
-      <div class="home-summary"><h3>你的${music ? '音乐' : '有声书'}</h3><strong>${music ? songs.total : works.total}</strong><span>${music ? '首歌曲' : '部作品'}</span><p>${music ? `${works.total} 张专辑` : '在媒体库中继续发现'}</p></div>
+      ${item ? `<div class="home-continue">${coverHTML(item.work, 'cover home-cover')}<div class="home-continue-body"><span class="home-kicker">${htmlText("{0} · 继续播放", (music ? tr("音乐") : tr("有声书")))}</span><h2>${esc(item.work.title)}</h2><p>${esc(item.work.author || (music ? tr("未知歌手") : tr("未知作者")))}</p><span>${htmlText("上次播放至 {0}", (fmtDur(item.position?.offset_ms)))}</span></div><button id="resume-btn" class="home-play" aria-label="${htmlText("继续播放")}">▶</button></div>` : `<div class="home-empty"><strong>${htmlText("从喜欢的声音开始")}</strong><p>${htmlText("还没有播放记录，去媒体库看看吧。")}</p><button id="home-library" class="primary">${htmlText("浏览媒体库")}</button></div>`}
+      <div class="home-summary"><h3>${htmlText("你的{0}", (music ? tr("音乐") : tr("有声书")))}</h3><strong>${music ? songs.total : works.total}</strong><span>${music ? tr("首歌曲") : tr("部作品")}</span><p>${music ? tr("{0} 张专辑", (works.total)) : tr("在媒体库中继续发现")}</p></div>
     </div>
-    <div class="section-heading"><h2>最近${music ? '播放' : '收听'}</h2><button class="text-button" id="home-recent">查看全部 →</button></div>
-    ${(recent.items || []).length ? `<div class="home-recent">${recent.items.slice(0, 3).map((row) => `<button class="recent-card" data-work="${row.work.id}">${coverHTML(row.work, 'cover recent-cover')}<span><strong>${esc(row.work.title)}</strong><small>${esc(row.work.author || (music ? '未知歌手' : '未知作者'))}</small><small>${fmtDur(row.position?.offset_ms)}</small></span></button>`).join('')}</div>` : '<p class="empty compact-empty">开始播放后，最近内容会显示在这里。</p>'}
-    <div class="section-heading"><h2>继续探索</h2></div><div class="explore-grid"><button data-explore="audiobook"><strong>▦　我的有声书</strong><span>浏览作品与系列</span></button><button data-explore="music"><strong>♫　我的音乐</strong><span>浏览歌曲、专辑和歌手</span></button></div>`;
+    <div class="section-heading"><h2>${htmlText(music ? "最近播放" : "最近收听")}</h2><button class="text-button" id="home-recent">${htmlText("查看全部 →")}</button></div>
+    ${(recent.items || []).length ? `<div class="home-recent">${recent.items.slice(0, 3).map((row) => `<button class="recent-card" data-work="${row.work.id}">${coverHTML(row.work, 'cover recent-cover')}<span><strong>${esc(row.work.title)}</strong><small>${esc(row.work.author || (music ? tr("未知歌手") : tr("未知作者")))}</small><small>${fmtDur(row.position?.offset_ms)}</small></span></button>`).join('')}</div>` : "<p class=\"empty compact-empty\">" + htmlText("开始播放后，最近内容会显示在这里。") + "</p>"}
+    <div class="section-heading"><h2>${htmlText("继续探索")}</h2></div><div class="explore-grid"><button data-explore="audiobook"><strong>${htmlText("▦　我的有声书")}</strong><span>${htmlText("浏览作品与系列")}</span></button><button data-explore="music"><strong>${htmlText("♫　我的音乐")}</strong><span>${htmlText("浏览歌曲、专辑和歌手")}</span></button></div>`;
   bindMode(root);
   $('#home-recent', root).addEventListener('click', () => loadRecent().catch((ex) => toast(ex.message)));
   $('#home-library', root)?.addEventListener('click', () => loadShelf().catch((ex) => toast(ex.message)));
@@ -378,13 +380,15 @@ async function loadMusicLibrary(tab = state.musicTab || 'songs', artist = '') {
   else if (tab === 'artists') data = await listAll('/music/artists', 'artists', { q });
   else data = (await api('/playlists?content_type=music')).playlists || [];
   if (state.contentType !== 'music' || state.musicTab !== tab) return;
-  const names = { songs: '歌曲', albums: '专辑', artists: '歌手', playlists: '歌单' };
-  root.innerHTML = `<div class="page-heading"><div><h1>音乐库</h1><p class="muted">所有你喜欢的声音，都在这里。</p></div>${modeSwitch()}</div>
+  const names = { songs: tr("歌曲"), albums: tr("专辑"), artists: tr("歌手"), playlists: tr("歌单") };
+  const headings = { songs: "全部歌曲", albums: "全部专辑", artists: "全部歌手", playlists: "全部歌单" };
+  const counts = { songs: "{0} 首歌曲", albums: "{0} 张专辑", artists: "{0} 位歌手", playlists: "{0} 个歌单" };
+  root.innerHTML = `<div class="page-heading"><div><h1>${htmlText("音乐库")}</h1><p class="muted">${htmlText("所有你喜欢的声音，都在这里。")}</p></div>${modeSwitch()}</div>
     <div class="music-tabs">${Object.entries(names).map(([key, label]) => `<button data-tab="${key}" class="${tab === key ? 'active' : ''}">${label}</button>`).join('')}</div>
-    <div class="library-tools"><input id="music-search" value="${esc(q)}" placeholder="搜索歌曲、专辑或歌手"><span class="muted">${artist ? `歌手：${esc(artist)}` : ''}</span>${tab === 'songs' && data.length ? '<button id="play-all" class="primary">▶　播放全部</button>' : ''}${state.member.admin ? '<button id="music-scrape-all">一键刮削音乐</button>' : ''}</div>
+    <div class="library-tools"><input id="music-search" value="${esc(q)}" placeholder="${htmlText("搜索歌曲、专辑或歌手")}"><span class="muted">${artist ? tr("歌手：{0}", (esc(artist))) : ''}</span>${tab === 'songs' && data.length ? "<button id=\"play-all\" class=\"primary\">" + htmlText("▶　播放全部") + "</button>" : ''}${state.member.admin ? "<button id=\"music-scrape-all\">" + htmlText("一键刮削音乐") + "</button>" : ''}</div>
     ${state.member.admin ? scrapeProgressHTML('music') : ''}
-    <div class="section-heading"><h2>${artist ? esc(artist) : '全部' + names[tab]}</h2><span class="muted">${data.length} ${tab === 'songs' ? '首' : tab === 'albums' ? '张' : tab === 'artists' ? '位' : '个'}</span></div>
-    <div id="music-content">${tab === 'songs' ? songsHTML(data) : tab === 'albums' ? `<div class="grid">${data.map(album => albumCardHTML(album)).join('')}</div>` : tab === 'artists' ? `<div class="music-list">${data.map((a, i) => `<button class="artist-row" data-artist="${i}"><strong>${esc(a.name || '未知歌手')}</strong><span class="muted">${a.album_count} 张专辑 · ${a.track_count} 首歌曲</span><span>→</span></button>`).join('')}</div>` : `<div class="music-list">${data.map((pl) => `<button class="artist-row" data-list="${pl.id}"><strong>${esc(pl.title)}</strong><span class="muted">${pl.item_count} 首歌曲</span><span>→</span></button>`).join('')}</div>`}${data.length ? '' : '<p class="empty compact-empty">暂无内容</p>'}</div>`;
+    <div class="section-heading"><h2>${artist ? esc(artist) : htmlText(headings[tab])}</h2><span class="muted">${htmlText(counts[tab], data.length)}</span></div>
+    <div id="music-content">${tab === 'songs' ? songsHTML(data) : tab === 'albums' ? `<div class="grid">${data.map(album => albumCardHTML(album)).join('')}</div>` : tab === 'artists' ? `<div class="music-list">${data.map((a, i) => `<button class="artist-row" data-artist="${i}"><strong>${esc(a.name || tr("未知歌手"))}</strong><span class="muted">${htmlText("{0} 张专辑 · {1} 首歌曲", (a.album_count), (a.track_count))}</span><span>→</span></button>`).join('')}</div>` : `<div class="music-list">${data.map((pl) => `<button class="artist-row" data-list="${pl.id}"><strong>${esc(pl.title)}</strong><span class="muted">${htmlText("{0} 首歌曲", (pl.item_count))}</span><span>→</span></button>`).join('')}</div>`}${data.length ? '' : "<p class=\"empty compact-empty\">" + htmlText("暂无内容") + "</p>"}</div>`;
   bindMode(root);
   $$('[data-tab]', root).forEach((el) => el.addEventListener('click', () => loadMusicLibrary(el.dataset.tab).catch((ex) => toast(ex.message))));
   let timer;
@@ -418,7 +422,7 @@ async function openMusicAlbum(song) {
   const songs = await listAll('/music/songs', 'songs', album.album_key ? {album_key: album.album_key} : {album_id: album.work_id});
   const visible = album.album_key ? songs : songs.filter(row => !row.album_key);
   const root = $('#view-shelf');
-  root.innerHTML = '<div class="section-heading"><h2>' + esc(album.album_title) + '</h2><button id="back-albums">返回专辑</button><button id="open-album-source">打开来源目录</button></div>' + songsHTML(visible);
+  root.innerHTML = '<div class="section-heading"><h2>' + esc(album.album_title) + "</h2><button id=\"back-albums\">" + htmlText("返回专辑") + "</button><button id=\"open-album-source\">" + htmlText("打开来源目录") + "</button></div>" + songsHTML(visible);
   $('#back-albums', root).onclick = () => loadMusicLibrary('albums').catch(ex => toast(ex.message));
   $('#open-album-source', root).onclick = () => openWork(album.work_id);
   bindSongs(root, visible);
@@ -445,14 +449,14 @@ function albumCardHTML(album) {
   return `<button class="card" data-music-album="${album.index}">
     ${songCoverHTML(cover, 'cover')}
     <span class="card-body"><strong class="card-title">${esc(album.title)}</strong>
-      <span class="card-meta">${esc(album.artist || '未知歌手')} · ${album.songs.length} 首</span>
+      <span class="card-meta">${htmlText("{0} · {1} 首", (esc(album.artist || tr("未知歌手"))), (album.songs.length))}</span>
     </span>
   </button>`;
 }
 
 function songsHTML(songs) {
   if (!songs.length) return '';
-  return `<div class="music-list"><div class="song-row song-head"><span>歌曲</span><span>歌手</span><span>专辑</span><span>时长</span></div>${songs.map((s, i) => `<button class="song-row" data-song="${i}"><span class="song-name">${songCoverHTML(s, 'cover song-cover')}<span class="song-index">${String(i + 1).padStart(2, '0')}</span><strong>${esc(s.title)}</strong></span><span>${esc(s.artist || '未知歌手')}</span><span class="song-album-link" role="link" tabindex="0" data-album-song="${i}" title="打开专辑">${esc(s.album_title)}</span><span>${fmtDur(s.duration_ms)}</span></button>`).join('')}</div>`;
+  return `<div class="music-list"><div class="song-row song-head"><span>${htmlText("歌曲")}</span><span>${htmlText("歌手")}</span><span>${htmlText("专辑")}</span><span>${htmlText("时长")}</span></div>${songs.map((s, i) => `<button class="song-row" data-song="${i}"><span class="song-name">${songCoverHTML(s, 'cover song-cover')}<span class="song-index">${String(i + 1).padStart(2, '0')}</span><strong>${esc(s.title)}</strong></span><span>${esc(s.artist || tr("未知歌手"))}</span><span class="song-album-link" role="link" tabindex="0" data-album-song="${i}" title="${htmlText("打开专辑")}">${esc(s.album_title)}</span><span>${fmtDur(s.duration_ms)}</span></button>`).join('')}</div>`;
 }
 
 function bindSongs(root, songs) {
@@ -476,7 +480,7 @@ async function playSong(song, queue, alreadySaved = false) {
       api('/works/' + song.work_id + '/tracks'),
     ]);
     const index = tracks.tracks.findIndex((track) => track.id === song.id);
-    if (index < 0) throw new Error('歌曲不可用');
+    if (index < 0) throw new Error(tr("歌曲不可用"));
     await startPlayback(index, 0, false, { work: detail.work, tracks: tracks.tracks, position: detail.position }, true);
     state.playQueue = queue;
     state.queueIndex = queue.findIndex((item) => item.id === song.id);
@@ -496,13 +500,13 @@ function continueHTML(item) {
     <div class="continue-card">
       ${coverHTML(w, 'cover continue-cover')}
       <div class="continue-body">
-        <span class="muted" style="font-size:12px">继续播放</span>
+        <span class="muted" style="font-size:12px">${htmlText("继续播放")}</span>
         <div class="continue-title">${esc(w.title)}</div>
-        <div class="muted">${esc(w.author || '未知作者')} · ${w.track_count} 章</div>
+        <div class="muted">${htmlText("{0} · {1} 章", (esc(w.author || tr("未知作者"))), (w.track_count))}</div>
         <div class="progress-track" style="max-width:320px;margin-top:10px">
           <div class="progress-fill" style="width:${pct}%"></div>
         </div>
-        <button class="primary" id="resume-btn" style="margin-top:14px">继续收听</button>
+        <button class="primary" id="resume-btn" style="margin-top:14px">${htmlText("继续收听")}</button>
       </div>
     </div>`;
 }
@@ -585,7 +589,7 @@ function cardHTML(work, progress, selectable = false) {
       ${coverHTML(work)}
       <div class="card-body">
         <div class="card-title" title="${esc(work.title)}">${esc(work.title)}</div>
-        <div class="card-meta">${esc(work.author || '未知作者')} · ${work.track_count} ${work.content_type === 'music' ? '首' : '章'}</div>
+        <div class="card-meta">${esc(work.author || tr("未知作者"))} · ${htmlText(work.content_type === 'music' ? "{0} 首歌曲" : "{0} 章", work.track_count)}</div>
         ${pct > 0 ? `<div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>` : ''}
       </div>
     </article>`;
@@ -639,11 +643,11 @@ function seriesCardHTML(group) {
     <article class="card series-card" data-series="${group.collection.id}">
       <div class="cover series-cover">
         ${cover}
-        <span class="series-chip" title="系列 · ${count} 部">▤ ${count}</span>
+        <span class="series-chip" title="${htmlText("系列 · {0} 部", (count))}">▤ ${count}</span>
       </div>
       <div class="card-body">
         <div class="card-title" title="${esc(group.collection.title)}">${esc(group.collection.title)}</div>
-        <div class="card-meta">${count} 部 · 系列</div>
+        <div class="card-meta">${htmlText("{0} 部 · 系列", (count))}</div>
       </div>
     </article>`;
 }
@@ -652,16 +656,16 @@ function shelfBarHTML() {
   if (!state.member.admin) return '';
 
   if (!state.editMode) {
-    return `<div class="shelf-bar"><button id="toggle-edit" class="ghost">编辑</button></div>`;
+    return `<div class="shelf-bar"><button id="toggle-edit" class="ghost">${htmlText("编辑")}</button></div>`;
   }
 
   return `<div class="shelf-bar">
-    <button id="toggle-edit" class="ghost">完成</button>
-    <span class="muted" id="sel-count">已选 0 部</span>
-    <input id="series-name" placeholder="系列名称" style="width:150px">
-    <button id="assign-series" class="primary">归入系列</button>
-    <button id="remove-series">移出系列</button>
-    <button id="auto-group" class="ghost">自动归组</button>
+    <button id="toggle-edit" class="ghost">${htmlText("完成")}</button>
+    <span class="muted" id="sel-count">${htmlText("已选 0 部")}</span>
+    <input id="series-name" placeholder="${htmlText("系列名称")}" style="width:150px">
+    <button id="assign-series" class="primary">${htmlText("归入系列")}</button>
+    <button id="remove-series">${htmlText("移出系列")}</button>
+    <button id="auto-group" class="ghost">${htmlText("自动归组")}</button>
   </div>`;
 }
 
@@ -677,12 +681,12 @@ function renderShelf() {
   ];
 
   root.innerHTML = `
-    <div class="page-heading"><div><h1>有声书库</h1><p class="muted">收藏的故事，都在这里。</p></div>${modeSwitch()}</div>
-    <div class="section-heading"><h2>我的书架</h2><div class="shelf-filter"><label for="shelf-source">来源</label><select id="shelf-source"><option value="">全部书库</option>${state.shelfSources.map(src => `<option value="${src.id}"${String(src.id) === state.shelfSource ? ' selected' : ''}>${esc(src.title)}</option>`).join('')}</select><span class="muted">${visibleWorks.length} 部作品</span></div></div>
+    <div class="page-heading"><div><h1>${htmlText("有声书库")}</h1><p class="muted">${htmlText("收藏的故事，都在这里。")}</p></div>${modeSwitch()}</div>
+    <div class="section-heading"><h2>${htmlText("我的书架")}</h2><div class="shelf-filter"><label for="shelf-source">${htmlText("来源")}</label><select id="shelf-source"><option value="">${htmlText("全部书库")}</option>${state.shelfSources.map(src => `<option value="${src.id}"${String(src.id) === state.shelfSource ? ' selected' : ''}>${esc(src.title)}</option>`).join('')}</select><span class="muted">${htmlText("{0} 部作品", (visibleWorks.length))}</span></div></div>
     ${shelfBarHTML()}
     ${cards.length
       ? `<div class="grid">${cards.join('')}</div>`
-      : '<p class="empty">书库是空的。到「管理」里添加媒体源并扫描。</p>'}
+      : "<p class=\"empty\">" + htmlText("书库是空的。到「管理」里添加媒体源并扫描。") + "</p>"}
   `;
 
   bindMode(root);
@@ -719,7 +723,7 @@ function bindShelfBar(root) {
       auto.disabled = true;
       try {
         const r = await api('/collections/auto-group', { method: 'POST' });
-        toast(`已归入 ${r.works} 部作品，新建 ${r.collections} 个系列`);
+        toast(tr("已归入 {0} 部作品，新建 {1} 个系列", (r.works), (r.collections)));
         await loadShelf();
       } catch (ex) {
         toast(ex.message);
@@ -734,15 +738,15 @@ function syncSelection() {
   state.selected = new Set(picked.map((el) => Number(el.dataset.pick)));
 
   const label = $('#sel-count');
-  if (label) label.textContent = `已选 ${state.selected.size} 部`;
+  if (label) label.textContent = tr("已选 {0} 部", (state.selected.size));
 }
 
 async function assignToSeries() {
   const name = $('#series-name').value.trim();
   const ids = [...state.selected];
 
-  if (!name) return toast('先填系列名称');
-  if (!ids.length) return toast('先勾选作品');
+  if (!name) return toast(tr("先填系列名称"));
+  if (!ids.length) return toast(tr("先勾选作品"));
 
   try {
     let collectionID = (state.collections.find((c) => c.title === name) || {}).id;
@@ -755,7 +759,7 @@ async function assignToSeries() {
       await api('/works/' + id, { method: 'PATCH', body: { collection_id: collectionID } });
     }
 
-    toast(`已把 ${ids.length} 部归入「${name}」`);
+    toast(tr("已把 {0} 部归入「{1}」", (ids.length), (name)));
     await loadShelf();
   } catch (ex) {
     toast(ex.message);
@@ -764,13 +768,13 @@ async function assignToSeries() {
 
 async function removeFromSeries() {
   const ids = [...state.selected];
-  if (!ids.length) return toast('先勾选作品');
+  if (!ids.length) return toast(tr("先勾选作品"));
 
   try {
     for (const id of ids) {
       await api('/works/' + id, { method: 'PATCH', body: { clear_collection: true } });
     }
-    toast(`已把 ${ids.length} 部移出系列`);
+    toast(tr("已把 {0} 部移出系列", (ids.length)));
     await loadShelf();
   } catch (ex) {
     toast(ex.message);
@@ -785,13 +789,13 @@ async function openSeries(id) {
   const root = $('#view-shelf');
   root.innerHTML = `
     <div class="row" style="border:0;padding:0 0 14px">
-      <button id="back-shelf" class="ghost">← 书架</button>
+      <button id="back-shelf" class="ghost">${htmlText("← 书架")}</button>
       <strong style="font-size:16px">${esc(collection ? collection.title : '')}</strong>
-      <span class="muted">${state.shelfSource ? data.works.length : data.total} 部</span>
+      <span class="muted">${htmlText("{0} 部", (state.shelfSource ? data.works.length : data.total))}</span>
     </div>
     ${data.works.length
       ? `<div class="grid">${data.works.map((w) => cardHTML(w)).join('')}</div>`
-      : '<p class="empty">这个系列下还没有作品</p>'}`;
+      : "<p class=\"empty\">" + htmlText("这个系列下还没有作品") + "</p>"}`;
 
   $('#back-shelf').addEventListener('click', loadShelf);
   bindCards(root);
@@ -803,7 +807,7 @@ async function loadFavorites() {
   const root = $('#view-favorites');
   root.innerHTML = data.works.length
     ? `<div class="grid">${data.works.map((w) => cardHTML(w)).join('')}</div>`
-    : `<p class="empty">还没有收藏。</p>`;
+    : `<p class="empty">${htmlText("还没有收藏。")}</p>`;
 
   bindCards(root);
   showView('favorites');
@@ -818,12 +822,12 @@ async function loadRecent() {
   const root = $('#view-recent');
   root.innerHTML = `
     <div class="stat-row">
-      <div class="stat"><strong>${summary.books}</strong><span>听过的作品</span></div>
-      <div class="stat"><strong>${summary.chapters}</strong><span>已读章节</span></div>
+      <div class="stat"><strong>${summary.books}</strong><span>${htmlText("听过的作品")}</span></div>
+      <div class="stat"><strong>${summary.chapters}</strong><span>${htmlText("已读章节")}</span></div>
     </div>
     ${data.items.length
       ? `<div class="list">${data.items.map(recentRowHTML).join('')}</div>`
-      : '<p class="empty">还没有收听记录。</p>'}
+      : "<p class=\"empty\">" + htmlText("还没有收听记录。") + "</p>"}
   `;
 
   bindListRows(root);
@@ -837,18 +841,18 @@ async function loadPlaylists() {
   const rows = data.playlists.map((pl) => `
     <div class="row">
       <span class="grow"><strong>${esc(pl.title)}</strong>
-        <span class="muted"> ${pl.item_count} ${state.contentType === 'music' ? '首' : '部'}</span></span>
-      <button data-open="${pl.id}">打开</button>
-      <button data-drop="${pl.id}" class="ghost">删除</button>
+        <span class="muted"> ${htmlText(state.contentType === 'music' ? "{0} 首歌曲" : "{0} 部作品", pl.item_count)}</span></span>
+      <button data-open="${pl.id}">${htmlText("打开")}</button>
+      <button data-drop="${pl.id}" class="ghost">${htmlText("删除")}</button>
     </div>`).join('');
 
   root.innerHTML = `
     <div class="panel">
-      <h2>我的${state.contentType === 'music' ? '歌单' : '书单'}</h2>
-      ${rows || '<p class="empty">还没有书单，先建一个</p>'}
+      <h2>${htmlText(state.contentType === 'music' ? "我的歌单" : "我的书单")}</h2>
+      ${rows || "<p class=\"empty\">" + htmlText("还没有书单，先建一个") + "</p>"}
       <div class="row" style="margin-top:12px">
-        <input id="new-playlist" placeholder="书单名称" class="grow">
-        <button id="add-playlist" class="primary">新建</button>
+        <input id="new-playlist" placeholder="${htmlText("书单名称")}" class="grow">
+        <button id="add-playlist" class="primary">${htmlText("新建")}</button>
       </div>
     </div>
     <div id="playlist-content"></div>
@@ -859,14 +863,14 @@ async function loadPlaylists() {
     if (!title) return;
     try {
       await api('/playlists', { method: 'POST', body: { title, content_type: state.contentType } });
-      toast('书单已创建');
+      toast(tr("书单已创建"));
       await loadPlaylists();
     } catch (ex) { toast(ex.message); }
   });
 
   $$('[data-drop]', root).forEach((btn) => {
     btn.addEventListener('click', async () => {
-      if (!confirm('删除这个书单？')) return;
+      if (!confirm(tr("删除这个书单？"))) return;
       try {
         await api('/playlists/' + btn.dataset.drop, { method: 'DELETE' });
         await loadPlaylists();
@@ -887,10 +891,10 @@ async function openPlaylist(id) {
     const box = $('#playlist-content');
     if (data.playlist.content_type === 'music') {
       const songs = data.songs || [];
-      box.innerHTML = songs.length ? songsHTML(songs) : '<p class="empty">这个歌单还是空的。</p>';
+      box.innerHTML = songs.length ? songsHTML(songs) : "<p class=\"empty\">" + htmlText("这个歌单还是空的。") + "</p>";
       bindSongs(box, songs);
     } else {
-      box.innerHTML = data.works.length ? `<div class="grid">${data.works.map((w) => cardHTML(w)).join('')}</div>` : '<p class="empty">这个书单还是空的。</p>';
+      box.innerHTML = data.works.length ? `<div class="grid">${data.works.map((w) => cardHTML(w)).join('')}</div>` : "<p class=\"empty\">" + htmlText("这个书单还是空的。") + "</p>";
       bindCards(box);
     }
     showView('playlists', { playlist: id });
@@ -963,66 +967,66 @@ function renderDetail(detail, collections = []) {
         <input class="ch-title" data-title="${t.id}" value="${esc(title)}">
         <span class="track-dur">${fmtDur(t.duration_ms)}</span>
         <span class="ch-move">
-          <button class="ghost" data-move="${t.id}" data-dir="-1" title="上移"${i === 0 ? ' disabled' : ''}>↑</button>
-          <button class="ghost" data-move="${t.id}" data-dir="1" title="下移"${i === state.tracks.length - 1 ? ' disabled' : ''}>↓</button>
+          <button class="ghost" data-move="${t.id}" data-dir="-1" title="${htmlText("上移")}"${i === 0 ? ' disabled' : ''}>↑</button>
+          <button class="ghost" data-move="${t.id}" data-dir="1" title="${htmlText("下移")}"${i === state.tracks.length - 1 ? ' disabled' : ''}>↓</button>
         </span>
       </div>`;
     }
     return `
       <div class="track${read ? ' read' : ''}" data-i="${i}" data-track="${t.id}">
         <span class="track-idx">${t.ordinal}</span>
-        <span class="track-title">${esc(t.title)}${read ? '<span class="read-tag">已读</span>' : ''}</span>
+        <span class="track-title">${esc(t.title)}${read ? "<span class=\"read-tag\">" + htmlText("已读") + "</span>" : ''}</span>
         <span class="track-dur">${fmtDur(t.duration_ms)}</span>
-        <button class="ghost" data-play="${i}">播放</button>
+        <button class="ghost" data-play="${i}">${htmlText("播放")}</button>
       </div>`;
   }).join('');
 
   const chapterBar = `
     <div class="chapter-bar">
-      <button id="toggle-chapter-edit" class="ghost">${state.chapterEdit ? '完成' : '编辑'}</button>
+      <button id="toggle-chapter-edit" class="ghost">${state.chapterEdit ? tr("完成") : tr("编辑")}</button>
       ${state.chapterEdit ? `
-        <span class="muted" id="ch-count">已选 0 章</span>
-        <button id="mark-read">标记已读</button>
-        <button id="mark-unread">取消已读</button>
-        <button id="select-all-chapters" class="ghost">全选</button>
-      ` : `<span class="muted">${music ? state.tracks.length + ' 首歌曲' : state.readMarks.size + ' / ' + state.tracks.length + ' 章已读'}</span>`}
+        <span class="muted" id="ch-count">${htmlText("已选 0 章")}</span>
+        <button id="mark-read">${htmlText("标记已读")}</button>
+        <button id="mark-unread">${htmlText("取消已读")}</button>
+        <button id="select-all-chapters" class="ghost">${htmlText("全选")}</button>
+      ` : `<span class="muted">${music ? htmlText("{0} 首歌曲", state.tracks.length) : htmlText("{0} 章已读", `${state.readMarks.size} / ${state.tracks.length}`)}</span>`}
     </div>`;
 
   const root = $('#view-detail');
   root.innerHTML = `
-    <button id="detail-back" class="text-button">← 返回媒体库</button>
+    <button id="detail-back" class="text-button">${htmlText("← 返回媒体库")}</button>
     <div class="detail-head">
       ${coverHTML(w)}
       <div>
         <h1 class="detail-title">${esc(w.title)}</h1>
-        <p class="muted">${esc(w.author || '未知作者')}${w.narrator ? ' · 演播 ' + esc(w.narrator) : ''}</p>
-        <p class="muted">${w.track_count} ${music ? '首歌曲' : '章'} · ${fmtDur(w.total_ms)}</p>
+        <p class="muted">${esc(w.author || tr("未知作者"))}${w.narrator ? tr(" · 演播 ") + esc(w.narrator) : ''}</p>
+        <p class="muted">${htmlText(music ? "{0} 首歌曲" : "{0} 章", w.track_count)} · ${fmtDur(w.total_ms)}</p>
         ${labels ? `<p>${labels}</p>` : ''}
         ${w.summary ? `<p>${esc(w.summary)}</p>` : ''}
         <div class="detail-actions">
-          <button class="primary" id="play-from-start">从头播放</button>
-          ${state.position && state.position.track_id ? `<button id="play-resume">继续收听</button>` : ''}
-          <button id="toggle-fav">${detail.favorite ? '取消收藏' : '收藏'}</button>
-          ${state.member.admin ? `<button id="edit-metadata">编辑资料</button>` : ''}
-          ${state.member.admin ? `<button id="scrape-work">刮削元数据</button>` : ''}
-          ${state.member.admin ? `<button id="delete-work" class="ghost danger">从库中移除</button>` : ''}
+          <button class="primary" id="play-from-start">${htmlText("从头播放")}</button>
+          ${state.position && state.position.track_id ? `<button id="play-resume">${htmlText("继续收听")}</button>` : ''}
+          <button id="toggle-fav">${detail.favorite ? tr("取消收藏") : tr("收藏")}</button>
+          ${state.member.admin ? `<button id="edit-metadata">${htmlText("编辑资料")}</button>` : ''}
+          ${state.member.admin ? `<button id="scrape-work">${htmlText("刮削元数据")}</button>` : ''}
+          ${state.member.admin ? `<button id="delete-work" class="ghost danger">${htmlText("从库中移除")}</button>` : ''}
           ${state.member.admin ? `
-            <span class="muted" style="align-self:center">系列</span>
+            <span class="muted" style="align-self:center">${htmlText("系列")}</span>
             <select id="series-select" style="min-width:150px">
-              <option value="">（无）</option>
+              <option value="">${htmlText("（无）")}</option>
               ${collections.map((c) => `<option value="${c.id}"${c.id === w.collection_id ? ' selected' : ''}>${esc(c.title)}</option>`).join('')}
-              <option value="__new">＋ 新建系列…</option>
+              <option value="__new">${htmlText("＋ 新建系列…")}</option>
             </select>
-            <button id="save-series">保存</button>` : ''}
+            <button id="save-series">${htmlText("保存")}</button>` : ''}
         </div>
         ${state.member.admin && music ? scrapeProgressHTML('music', w.id) : ''}
       </div>
     </div>
-    <div class="section-heading detail-list-heading"><h2>${music ? '歌曲列表' : '章节目录'}</h2><span class="muted">${filteredTracks.length} ${music ? '首' : '章'}</span><input id="detail-search" value="${esc(state.detailQuery || '')}" placeholder="搜索${music ? '歌曲' : '章节'}" ${state.chapterEdit ? 'disabled' : ''}></div>
+    <div class="section-heading detail-list-heading"><h2>${music ? tr("歌曲列表") : tr("章节目录")}</h2><span class="muted">${htmlText(music ? "{0} 首歌曲" : "{0} 章", filteredTracks.length)}</span><input id="detail-search" value="${esc(state.detailQuery || '')}" placeholder="${htmlText(music ? "搜索歌曲" : "搜索章节")}" ${state.chapterEdit ? 'disabled' : ''}></div>
     <div class="panel" style="padding:0;overflow:hidden">
       ${chapterBar}
-      ${tracksHTML || '<p class="empty">没有匹配的音轨</p>'}
-      ${!state.chapterEdit && pages > 1 ? `<div class="detail-pagination"><button id="detail-prev" ${state.detailPage === 0 ? 'disabled' : ''}>上一页</button><span>${state.detailPage + 1} / ${pages}</span><button id="detail-next" ${state.detailPage + 1 >= pages ? 'disabled' : ''}>下一页</button></div>` : ''}
+      ${tracksHTML || "<p class=\"empty\">" + htmlText("没有匹配的音轨") + "</p>"}
+      ${!state.chapterEdit && pages > 1 ? `<div class="detail-pagination"><button id="detail-prev" ${state.detailPage === 0 ? 'disabled' : ''}>${htmlText("上一页")}</button><span>${state.detailPage + 1} / ${pages}</span><button id="detail-next" ${state.detailPage + 1 >= pages ? 'disabled' : ''}>${htmlText("下一页")}</button></div>` : ''}
     </div>
   `;
 
@@ -1052,11 +1056,11 @@ function renderDetail(detail, collections = []) {
       if (detail.favorite) {
         await api('/favorites/' + w.id, { method: 'DELETE' });
         detail.favorite = false;
-        toast('已取消收藏');
+        toast(tr("已取消收藏"));
       } else {
         await api('/favorites/' + w.id, { method: 'PUT' });
         detail.favorite = true;
-        toast('已收藏');
+        toast(tr("已收藏"));
       }
       renderDetail(detail);
     } catch (ex) {
@@ -1065,12 +1069,12 @@ function renderDetail(detail, collections = []) {
   });
 
   $('#edit-metadata')?.addEventListener('click', () => {
-    showModal(`<h3>编辑作品资料</h3><div class="form-grid"><label>书名 / 专辑名<input id="meta-title" value="${esc(w.title)}"></label><label>作者 / 歌手<input id="meta-author" value="${esc(w.author || '')}"></label><label>演播<input id="meta-narrator" value="${esc(w.narrator || '')}"></label></div><label>简介<textarea id="meta-summary" rows="5" style="width:100%">${esc(w.summary || '')}</textarea></label><div class="scrape-footer"><button id="meta-cancel">取消</button><button id="meta-save" class="primary">保存</button></div>`, back => {
+    showModal(`<h3>${htmlText("编辑作品资料")}</h3><div class="form-grid"><label>${htmlText("书名 / 专辑名")}<input id="meta-title" value="${esc(w.title)}"></label><label>${htmlText("作者 / 歌手")}<input id="meta-author" value="${esc(w.author || '')}"></label><label>${htmlText("演播")}<input id="meta-narrator" value="${esc(w.narrator || '')}"></label></div><label>${htmlText("简介")}<textarea id="meta-summary" rows="5" style="width:100%">${esc(w.summary || '')}</textarea></label><div class="scrape-footer"><button id="meta-cancel">${htmlText("取消")}</button><button id="meta-save" class="primary">${htmlText("保存")}</button></div>`, back => {
       $('#meta-cancel', back).onclick = () => back.remove();
       $('#meta-save', back).onclick = async () => {
-        const title = $('#meta-title', back).value.trim(); if (!title) { toast('请输入名称'); return; }
+        const title = $('#meta-title', back).value.trim(); if (!title) { toast(tr("请输入名称")); return; }
         const btn = $('#meta-save', back); btn.disabled = true;
-        try { await api('/works/' + w.id, {method: 'PATCH', body: {title, author: $('#meta-author', back).value.trim(), narrator: $('#meta-narrator', back).value.trim(), summary: $('#meta-summary', back).value.trim()}}); back.remove(); toast('资料已保存'); await openWork(w.id); }
+        try { await api('/works/' + w.id, {method: 'PATCH', body: {title, author: $('#meta-author', back).value.trim(), narrator: $('#meta-narrator', back).value.trim(), summary: $('#meta-summary', back).value.trim()}}); back.remove(); toast(tr("资料已保存")); await openWork(w.id); }
         catch (ex) { toast(ex.message); btn.disabled = false; }
       };
     });
@@ -1081,12 +1085,12 @@ function renderDetail(detail, collections = []) {
     scrapeBtn.addEventListener('click', async () => {
       if (music) { openMusicScrape(w.id); return; }
       scrapeBtn.disabled = true;
-      scrapeBtn.textContent = '刮削中…';
+      scrapeBtn.textContent = tr("刮削中…");
       try {
         const list = await api('/plugins');
         const available = list.plugins.filter(p => p.enabled && p.content_type === w.content_type);
-        if (!available.length) { toast('没有适用于此类型的已启用插件'); return; }
-        showModal(`<h3>选择刮削插件</h3><select id="scrape-plugin"><option value="">全部适用插件</option>${available.map(p => `<option value="${p.id}"${p.scrape_default ? ' selected' : ''}>${esc(p.name)}${p.scrape_default ? '（默认）' : ''}</option>`).join('')}</select><label class="check-item"><input type="checkbox" id="scrape-fallback" checked><span>无匹配时尝试其他适用插件</span></label><div class="scrape-footer"><button id="scrape-plugin-cancel">取消</button><button id="scrape-plugin-start" class="primary">开始刮削</button></div>`, back => {
+        if (!available.length) { toast(tr("没有适用于此类型的已启用插件")); return; }
+        showModal(`<h3>${htmlText("选择刮削插件")}</h3><select id="scrape-plugin"><option value="">${htmlText("全部适用插件")}</option>${available.map(p => `<option value="${p.id}"${p.scrape_default ? ' selected' : ''}>${esc(p.name)}${p.scrape_default ? tr("（默认）") : ''}</option>`).join('')}</select><label class="check-item"><input type="checkbox" id="scrape-fallback" checked><span>${htmlText("无匹配时尝试其他适用插件")}</span></label><div class="scrape-footer"><button id="scrape-plugin-cancel">${htmlText("取消")}</button><button id="scrape-plugin-start" class="primary">${htmlText("开始刮削")}</button></div>`, back => {
           $('#scrape-plugin-cancel', back).onclick = () => back.remove();
           $('#scrape-plugin-start', back).onclick = async () => {
             const id = $('#scrape-plugin', back).value; const btn = $('#scrape-plugin-start', back); btn.disabled = true;
@@ -1098,7 +1102,7 @@ function renderDetail(detail, collections = []) {
         toast(ex.message);
       } finally {
         scrapeBtn.disabled = false;
-        scrapeBtn.textContent = '刮削元数据';
+        scrapeBtn.textContent = tr("刮削元数据");
       }
     });
   }
@@ -1107,14 +1111,14 @@ function renderDetail(detail, collections = []) {
   if (deleteWork) {
     deleteWork.addEventListener('click', async () => {
       const ok = confirm(
-        '从库中移除《' + w.title + '》？\n\n'
-        + '磁盘上的音频文件不会被删除，只是不再显示，重新扫描也不会再出现。',
+        tr("从库中移除《{0}》？", w.title) + '\n\n'
+        + tr("磁盘上的音频文件不会被删除，只是不再显示，重新扫描也不会再出现。"),
       );
       if (!ok) return;
 
       try {
         await api('/works/' + w.id, { method: 'DELETE' });
-        toast('已从库中移除');
+        toast(tr("已从库中移除"));
         await loadShelf();
       } catch (ex) { toast(ex.message); }
     });
@@ -1127,7 +1131,7 @@ function renderDetail(detail, collections = []) {
         let collectionID = null;
 
         if (value === '__new') {
-          const title = prompt('新系列名称');
+          const title = prompt(tr("新系列名称"));
           if (!title || !title.trim()) return;
           const created = await api('/collections', {
             method: 'POST',
@@ -1143,7 +1147,7 @@ function renderDetail(detail, collections = []) {
           body: collectionID ? { collection_id: collectionID } : { clear_collection: true },
         });
 
-        toast('系列已更新');
+        toast(tr("系列已更新"));
         await openWork(w.id);
       } catch (ex) {
         toast(ex.message);
@@ -1182,7 +1186,7 @@ function renderDetail(detail, collections = []) {
 function syncChapterCount() {
   const picked = $$('.pick-ch').filter((b) => b.checked).length;
   const label = $('#ch-count');
-  if (label) label.textContent = `已选 ${picked} 章`;
+  if (label) label.textContent = tr("已选 {0} 章", (picked));
 }
 
 function bindChapterBar(root, detail) {
@@ -1279,7 +1283,7 @@ async function saveChapterEdit(detail) {
         body: { track_ids: draft.order },
       });
     }
-    if (renamed.length || reordered) toast('章节已更新');
+    if (renamed.length || reordered) toast(tr("章节已更新"));
   } catch (ex) {
     toast(ex.message);
   }
@@ -1289,7 +1293,7 @@ async function saveChapterEdit(detail) {
 
 async function setChaptersRead(detail, read) {
   const ids = $$('.pick-ch').filter((b) => b.checked).map((b) => Number(b.dataset.ch));
-  if (!ids.length) return toast('先勾选章节');
+  if (!ids.length) return toast(tr("先勾选章节"));
 
   try {
     await Promise.all(ids.map((id) => api(
@@ -1298,7 +1302,7 @@ async function setChaptersRead(detail, read) {
     )));
 
     ids.forEach((id) => (read ? state.readMarks.add(id) : state.readMarks.delete(id)));
-    toast(read ? `已标记 ${ids.length} 章为已读` : `已取消 ${ids.length} 章的已读`);
+    toast(read ? tr("已标记 {0} 章为已读", (ids.length)) : tr("已取消 {0} 章的已读", (ids.length)));
     renderDetail(detail, state.detailCollections || []);
   } catch (ex) {
     toast(ex.message);
@@ -1327,13 +1331,13 @@ async function startPlayback(index, offsetMs, fromPlayer = false, suppliedSource
   loadTrackSource(track, resumeAt, false);
   $('#player').hidden = false;
   $('#p-title').textContent = music ? track.title : source.work.title;
-  $('#p-chapter').textContent = music ? `${source.work.author || '未知歌手'} · ${source.work.title}` : `第 ${track.ordinal} 章 · ${track.title}`;
+  $('#p-chapter').textContent = music ? `${source.work.author || tr("未知歌手")} · ${source.work.title}` : tr("第 {0} 章 · {1}", (track.ordinal), (track.title));
   $('#p-dur').textContent = fmtDur(track.duration_ms);
   $('#p-mode').hidden = !music;
   $('#p-back15').hidden = music;
   $('#p-forward15').hidden = music;
-  $('#p-prev').title = music ? '上一首' : '上一章';
-  $('#p-next').title = music ? '下一首' : '下一章';
+  $('#p-prev').title = music ? tr("上一首") : tr("上一章");
+  $('#p-next').title = music ? tr("下一首") : tr("下一章");
   $('#p-rate').hidden = music;
   highlightTrack(index);
   updateNowPlaying();
@@ -1351,7 +1355,7 @@ function loadTrackSource(track, resumeAt, transcoded) {
   if (!transcoded) {
     audio.onerror = () => {
       audio.onerror = null;
-      toast('当前格式浏览器放不了，正在服务端转码，稍等一下…');
+      toast(tr("当前格式浏览器放不了，正在服务端转码，稍等一下…"));
       loadTrackSource(track, resumeAt, true);
     };
   }
@@ -1396,23 +1400,23 @@ async function savePosition(finished = false) {
   try {
     const res = await fetch(`works/${playback.work.id}/position`, {
       method: 'PUT',
-      headers: { Authorization: 'Bearer ' + state.token, 'Content-Type': 'application/json' },
+      headers: { Authorization: 'Bearer ' + state.token, 'Content-Type': 'application/json', 'Accept-Language': croonLanguage },
       body: JSON.stringify({ track_id: track.id, offset_ms: offset, revision: playback.position ? playback.position.revision : 0, finished }),
     });
     if (res.status === 409) {
       const data = await res.json();
       playback.position = data.current;
       playback.conflict = true;
-      toast('另一台设备更新了进度，请重新打开作品');
+      toast(tr("另一台设备更新了进度，请重新打开作品"));
       stopSaving();
       return;
     }
-    if (!res.ok) throw new Error('保存失败');
+    if (!res.ok) throw new Error(tr("保存失败"));
     if (res.ok) {
       playback.position = await res.json();
       if (state.current?.id === playback.work.id) state.position = playback.position;
     }
-  } catch (_) { toast('进度保存失败，请检查网络'); }
+  } catch (_) { toast(tr("进度保存失败，请检查网络")); }
   };
   state.saveChain = (state.saveChain || Promise.resolve()).then(operation, operation);
   return state.saveChain;
@@ -1449,7 +1453,7 @@ $('#p-forward15').addEventListener('click', () => { audio.currentTime = Math.min
 $('#p-mode').addEventListener('click', () => {
   const modes = ['sequence', 'single', 'shuffle'];
   state.playMode = modes[(modes.indexOf(state.playMode) + 1) % modes.length];
-  const labels = { sequence: ['↻', '列表循环'], single: ['↻¹', '单曲循环'], shuffle: ['⤨', '随机播放'] };
+  const labels = { sequence: ['↻', tr("列表循环")], single: ['↻¹', tr("单曲循环")], shuffle: ['⤨', tr("随机播放")] };
   $('#p-mode').textContent = labels[state.playMode][0];
   $('#p-mode').title = labels[state.playMode][1];
   syncNowControls();
@@ -1459,7 +1463,7 @@ $('#p-queue').addEventListener('click', () => {
   const playback = state.playback;
   if (!playback) return;
   const queue = state.playQueue || playback.tracks.map((track) => ({ ...track, work_id: playback.work.id, artist: playback.work.author, album_title: playback.work.title }));
-  showModal(`<div class="queue-panel"><h2>播放队列</h2><p class="muted">${queue.length} 首 / 章</p><div class="queue-list">${queue.map((track, i) => `<button data-queue="${i}"><span>${esc(track.title)}</span><small>${fmtDur(track.duration_ms)}</small></button>`).join('')}</div></div>`, (modal) => {
+  showModal(`<div class="queue-panel"><h2>${htmlText("播放队列")}</h2><p class="muted">${htmlText("{0} 首 / 章", (queue.length))}</p><div class="queue-list">${queue.map((track, i) => `<button data-queue="${i}"><span>${esc(track.title)}</span><small>${fmtDur(track.duration_ms)}</small></button>`).join('')}</div></div>`, (modal) => {
     $$('[data-queue]', modal).forEach((el) => el.addEventListener('click', () => {
       const index = Number(el.dataset.queue);
       modal.remove();
@@ -1565,7 +1569,7 @@ function syncNowControls() {
   nowPlaying.classList.toggle('now-paused', audio.paused);
   const toggle = $('[data-player-control="p-toggle"]', nowPlaying);
   toggle.textContent = audio.paused ? '▶' : 'Ⅱ';
-  toggle.setAttribute('aria-label', audio.paused ? '播放' : '暂停');
+  toggle.setAttribute('aria-label', audio.paused ? tr("播放") : tr("暂停"));
   const mode = $('[data-player-control="p-mode"]', nowPlaying);
   mode.textContent = $('#p-mode').textContent;
   mode.title = $('#p-mode').title;
@@ -1654,7 +1658,7 @@ function renderNowPlaying() {
   const song = {id: track.id, work_id: work.id, album_title: work.title, cover_path: work.cover_path, track_cover: Boolean(nowMetadata?.cover_path)};
   artwork.innerHTML = music ? `<div class="now-record">${songCoverHTML(song, 'cover now-label')}</div><span class="now-arm" aria-hidden="true"></span>` : coverHTML(work, 'cover now-book');
 
-  const tabs = music ? [['lyrics', '歌词'], ['queue', '播放队列']] : [['chapters', '章节'], ['about', '作品资料']];
+  const tabs = music ? [['lyrics', tr("歌词")], ['queue', tr("播放队列")]] : [['chapters', tr("章节")], ['about', tr("作品资料")]];
   $('#now-tabs').innerHTML = tabs.map(([id, label]) => `<button data-now-tab="${id}" aria-pressed="${nowTab === id}">${label}</button>`).join('');
   $$('[data-now-tab]', nowPlaying).forEach(button => {
     button.onclick = () => {
@@ -1667,9 +1671,9 @@ function renderNowPlaying() {
   content.className = 'now-content-' + nowTab;
   if (nowTab === 'lyrics') {
     nowLyrics = parseLyrics(nowMetadata?.lyrics);
-    content.innerHTML = nowLyrics.length ? nowLyrics.map(line => `<p>${esc(line.text)}</p>`).join('') : '<p class="now-empty">暂无歌词</p>';
+    content.innerHTML = nowLyrics.length ? nowLyrics.map(line => `<p>${esc(line.text)}</p>`).join('') : "<p class=\"now-empty\">" + htmlText("暂无歌词") + "</p>";
   } else if (nowTab === 'about') {
-    content.innerHTML = `<p>${esc([work.author, work.narrator].filter(Boolean).join(' · '))}</p><p>${esc(work.summary || '暂无简介')}</p>`;
+    content.innerHTML = `<p>${esc([work.author, work.narrator].filter(Boolean).join(' · '))}</p><p>${esc(work.summary || tr("暂无简介"))}</p>`;
   } else {
     const queue = music && state.playQueue ? state.playQueue : playback.tracks;
     const current = music && state.playQueue ? state.queueIndex : playback.index;
@@ -1710,7 +1714,7 @@ async function searchBooks(q) {
   const root = $('#view-shelf');
   root.innerHTML = data.works.length
     ? '<div class="grid">' + data.works.map(w => cardHTML(w)).join('') + '</div>'
-    : '<p class="empty">没有匹配「' + esc(q) + '」的作品。</p>';
+    : `<p class="empty">${htmlText("没有匹配「{0}」的作品。", esc(q))}</p>`;
   bindCards(root);
   showView('shelf', { q });
 }
@@ -1721,7 +1725,7 @@ async function loadStats() {
   try {
     const s = await api('/stats');
     $('#stats-line').textContent =
-      `服务端：${s.works} 部作品 · ${s.tracks} 条音轨 · ${(s.total_bytes / 1048576).toFixed(0)} MB`;
+      tr("服务端：{0} 部作品 · {1} 条音轨 · {2} MB", (s.works), (s.tracks), ((s.total_bytes / 1048576).toFixed(0)));
   } catch (_) { /* 非管理员也能读，失败就算了 */ }
 }
 
@@ -1732,7 +1736,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function kindLabel(kind) {
   if (kind === 'webdav') return 'WebDAV';
   if (kind === 'strm') return 'STRM';
-  return '本地';
+  return tr("本地");
 }
 
 function updateScanProgress(sourceId, processed, total, label) {
@@ -1762,13 +1766,13 @@ async function pollScan(sourceId) {
 
     if (st.phase === 'index') {
       stable = 0;
-      updateScanProgress(sourceId, st.processed, st.total, '索引');
+      updateScanProgress(sourceId, st.processed, st.total, tr("索引"));
     } else if (st.phase === 'probe') {
       stable = 0;
-      updateScanProgress(sourceId, st.processed, st.total, '读取时长');
+      updateScanProgress(sourceId, st.processed, st.total, tr("读取时长"));
     } else {
       if (++stable >= 3) {
-        updateScanProgress(sourceId, 1, 1, '完成');
+        updateScanProgress(sourceId, 1, 1, tr("完成"));
         return st;
       }
     }
@@ -1801,7 +1805,7 @@ async function loadRootOptions() {
 
 async function loadLibrary() {
   const root = $('#view-library');
-  root.innerHTML = '<p class="empty">加载中…</p>';
+  root.innerHTML = "<p class=\"empty\">" + htmlText("加载中…") + "</p>";
   loadRootOptions();
 
   const sources = await api('/library/sources');
@@ -1810,14 +1814,14 @@ async function loadLibrary() {
       <div class="row">
         <span class="grow"><strong>${esc(s.title)}</strong><br>
           <span class="muted">${esc(s.root_path)}</span></span>
-        <span class="muted">${s.content_type === 'music' ? '音乐' : '有声书'} · ${kindLabel(s.kind)} · ${s.layout === 'book' ? '按书' : '按目录'}</span>
-        <span class="muted">${s.scanned_at ? '已扫描 ' + esc(s.scanned_at.slice(0, 10)) : '未扫描'}</span>
-        <button data-scan="${s.id}">扫描</button>
-        <button data-edit-source="${s.id}">编辑</button>
-        <button data-del-source="${s.id}" class="ghost">删除</button>
+        <span class="muted">${s.content_type === 'music' ? tr("音乐") : tr("有声书")} · ${kindLabel(s.kind)} · ${s.layout === 'book' ? tr("按书") : tr("按目录")}</span>
+        <span class="muted">${s.scanned_at ? htmlText("已扫描：{0}", esc(s.scanned_at.slice(0, 10))) : tr("未扫描")}</span>
+        <button data-scan="${s.id}">${htmlText("扫描")}</button>
+        <button data-edit-source="${s.id}">${htmlText("编辑")}</button>
+        <button data-del-source="${s.id}" class="ghost">${htmlText("删除")}</button>
       </div>
       <div class="row scan-line" data-progress="${s.id}" hidden>
-        <span class="muted scan-label" style="min-width:130px">准备中…</span>
+        <span class="muted scan-label" style="min-width:130px">${htmlText("准备中…")}</span>
         <div class="progress-track" style="flex:1;margin:0">
           <div class="progress-fill" style="width:0%"></div>
         </div>
@@ -1826,37 +1830,36 @@ async function loadLibrary() {
 
   root.innerHTML = `
     <div class="panel">
-      <h2>媒体源</h2>
-      <p class="muted">添加时先选内容类型：音乐源按目录组织（一个目录是一张专辑，里面的音频是歌曲）；
-        有声书源可以选择按书或按目录分组。</p>
-      ${sourceRows || '<p class="empty">还没有媒体源</p>'}
+      <h2>${htmlText("媒体源")}</h2>
+      <p class="muted">${htmlText("添加时先选内容类型：音乐源按目录组织（一个目录是一张专辑，里面的音频是歌曲）；\n        有声书源可以选择按书或按目录分组。")}</p>
+      ${sourceRows || "<p class=\"empty\">" + htmlText("还没有媒体源") + "</p>"}
 
       <div class="row" style="margin-top:14px">
-        <input id="new-source-title" placeholder="名称" style="width:120px">
+        <input id="new-source-title" placeholder="${htmlText("名称")}" style="width:120px">
         <select id="new-source-content">
-          <option value="audiobook">有声书</option>
-          <option value="music">音乐</option>
+          <option value="audiobook">${htmlText("有声书")}</option>
+          <option value="music">${htmlText("音乐")}</option>
         </select>
         <select id="new-source-kind">
-          <option value="local">本地目录</option>
-          <option value="strm">STRM 目录</option>
+          <option value="local">${htmlText("本地目录")}</option>
+          <option value="strm">${htmlText("STRM 目录")}</option>
           <option value="webdav">WebDAV</option>
         </select>
         <select id="new-source-layout">
-          <option value="book">按书目录</option>
-          <option value="dir">按音频目录</option>
+          <option value="book">${htmlText("按书目录")}</option>
+          <option value="dir">${htmlText("按音频目录")}</option>
         </select>
         <input id="new-source-target" placeholder="/path/to/audiobooks" class="grow" list="root-options"
           name="croon-source-path" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
       </div>
       <div class="row" id="webdav-extra" hidden>
-        <input id="new-source-user" placeholder="用户名（可选）" style="width:150px"
+        <input id="new-source-user" placeholder="${htmlText("用户名（可选）")}" style="width:150px"
           name="croon-dav-user" autocomplete="off" spellcheck="false">
-        <input id="new-source-pass" type="password" placeholder="密码（可选）" style="width:150px"
+        <input id="new-source-pass" type="password" placeholder="${htmlText("密码（可选）")}" style="width:150px"
           name="croon-dav-pass" autocomplete="new-password">
       </div>
       <div class="row">
-        <button id="add-source" class="primary">添加</button>
+        <button id="add-source" class="primary">${htmlText("添加")}</button>
         <span class="muted" id="layout-hint"></span>
       </div>
     </div>
@@ -1866,18 +1869,18 @@ async function loadLibrary() {
     btn.addEventListener('click', async () => {
       const sourceId = Number(btn.dataset.scan);
       btn.disabled = true;
-      btn.textContent = '扫描中…';
-      updateScanProgress(sourceId, 0, 0, '索引中…');
+      btn.textContent = tr("扫描中…");
+      updateScanProgress(sourceId, 0, 0, tr("索引中…"));
 
       // 扫描期间这个按钮兼作「取消」，省得再摆一个按钮。
       const cancel = document.createElement('button');
-      cancel.textContent = '取消';
+      cancel.textContent = tr("取消");
       cancel.className = 'ghost';
       cancel.addEventListener('click', async () => {
         cancel.disabled = true;
         try {
           await api(`/library/sources/${sourceId}/scan`, { method: 'DELETE' });
-          toast('已请求取消');
+          toast(tr("已请求取消"));
         } catch (ex) { toast(ex.message); }
       });
       btn.after(cancel);
@@ -1885,14 +1888,14 @@ async function loadLibrary() {
       try {
         const r = await api(`/library/sources/${sourceId}/scan`, { method: 'POST' });
         await pollScan(sourceId);
-        toast(`扫描完成：${r.works} 部作品 / ${r.tracks} 章`);
+        toast(tr("扫描完成：{0} 部作品 / {1} 章", (r.works), (r.tracks)));
         await loadShelf();
         await loadLibrary();
       } catch (ex) {
         toast(ex.message);
         await pollScan(sourceId);
         btn.disabled = false;
-        btn.textContent = '扫描';
+        btn.textContent = tr("扫描");
         cancel.remove();
       }
     });
@@ -1907,7 +1910,7 @@ async function loadLibrary() {
 
   $$('[data-del-source]', root).forEach((btn) => {
     btn.addEventListener('click', async () => {
-      if (!confirm('删除媒体源会连同它下面的作品一起删除，确认？')) return;
+      if (!confirm(tr("删除媒体源会连同它下面的作品一起删除，确认？"))) return;
       try {
         await api('/library/sources/' + btn.dataset.delSource, { method: 'DELETE' });
         await loadLibrary();
@@ -1930,13 +1933,13 @@ async function loadLibrary() {
     $('#webdav-extra').hidden = !isRemote;
     $('#new-source-target').placeholder = isRemote
       ? 'https://dav.example.com/books'
-      : (music ? '/path/to/music/专辑目录' : '/path/to/audiobooks');
+      : (music ? tr("/path/to/music/专辑目录") : '/path/to/audiobooks');
 
     $('#layout-hint').textContent = music
-      ? '音乐源固定按目录：一个目录是一张专辑，目录里的音频是歌曲'
+      ? tr("音乐源固定按目录：一个目录是一张专辑，目录里的音频是歌曲")
       : layoutSelect.value === 'book'
-        ? '按书目录：源下一级目录算一部书，内部分卷会合并'
-        : '按音频目录：每个含音频文件的目录各算一部';
+        ? tr("按书目录：源下一级目录算一部书，内部分卷会合并")
+        : tr("按音频目录：每个含音频文件的目录各算一部");
   }
 
   contentSelect.addEventListener('change', syncSourceForm);
@@ -1949,7 +1952,7 @@ async function loadLibrary() {
     const contentType = contentSelect.value;
     const target = $('#new-source-target').value.trim();
     const payload = {
-      title: $('#new-source-title').value.trim() || '媒体库',
+      title: $('#new-source-title').value.trim() || tr("媒体库"),
       kind,
       content_type: contentType,
       layout: contentType === 'music' ? 'dir' : layoutSelect.value,
@@ -1965,7 +1968,7 @@ async function loadLibrary() {
 
     try {
       await api('/library/sources', { method: 'POST', body: payload });
-      toast('已添加，点「扫描」开始索引');
+      toast(tr("已添加，点「扫描」开始索引"));
       await loadLibrary();
     } catch (ex) { toast(ex.message); }
   });
@@ -1979,7 +1982,7 @@ let scrapeProgress;
 
 function scrapeProgressHTML(type, workID = '') {
   return '<div class="scrape-progress" data-scrape-progress="' + type + '" data-scrape-work="' + workID + '" hidden>'
-    + '<progress aria-label="刮削进度"></progress><span role="status"></span></div>';
+    + "<progress aria-label=\"" + htmlText("刮削进度") + "\"></progress><span role=\"status\"></span></div>";
 }
 
 function renderScrapeProgress() {
@@ -2008,22 +2011,22 @@ function updateScrapeProgress(patch) {
 
 function startScrapeProgress(type, workID) {
   if (scrapeProgress?.running) {
-    toast('已有刮削正在进行');
+    toast(tr("已有刮削正在进行"));
     return false;
   }
-  scrapeProgress = {type, workID, running: true, done: 0, total: null, message: '正在读取待刮削列表…'};
+  scrapeProgress = {type, workID, running: true, done: 0, total: null, message: tr("正在读取待刮削列表…")};
   renderScrapeProgress();
   return true;
 }
 
 function openMusicScrape(workID) {
-  if (scrapeProgress?.running) { toast('已有刮削正在进行'); return; }
-  showModal(`<h3>${workID ? '刮削目录中的歌曲' : '一键刮削音乐'}</h3>
-    <label>刮削插件 <select id="music-scrape-plugin"></select></label>
-    <label>同时刮削 <input id="music-scrape-concurrency" type="number" min="1" max="8" step="1" value="4"> 首</label>
-    <label class="check-item"><input id="music-scrape-fallback" type="checkbox" checked> 无匹配时尝试其他音乐插件</label>
-    <p id="music-scrape-status" class="muted" role="status">正在读取插件…</p>
-    <div class="scrape-footer"><button id="music-scrape-close">关闭</button><button id="music-scrape-start" class="primary" disabled>开始刮削</button></div>`, async back => {
+  if (scrapeProgress?.running) { toast(tr("已有刮削正在进行")); return; }
+  showModal(`<h3>${workID ? tr("刮削目录中的歌曲") : tr("一键刮削音乐")}</h3>
+    <label>${htmlText("刮削插件")} <select id="music-scrape-plugin"></select></label>
+    <label>${htmlText("同时刮削")} <input id="music-scrape-concurrency" type="number" min="1" max="8" step="1" value="4"> ${htmlText("首")}</label>
+    <label class="check-item"><input id="music-scrape-fallback" type="checkbox" checked> ${htmlText("无匹配时尝试其他音乐插件")}</label>
+    <p id="music-scrape-status" class="muted" role="status">${htmlText("正在读取插件…")}</p>
+    <div class="scrape-footer"><button id="music-scrape-close">${htmlText("关闭")}</button><button id="music-scrape-start" class="primary" disabled>${htmlText("开始刮削")}</button></div>`, async back => {
     const start = $('#music-scrape-start', back);
     const status = $('#music-scrape-status', back);
     const select = $('#music-scrape-plugin', back);
@@ -2032,11 +2035,11 @@ function openMusicScrape(workID) {
       const {plugins} = await api('/plugins');
       const available = plugins.filter(p => p.enabled && p.content_type === 'music');
       if (!available.length) {
-        status.textContent = '请在「刮削插件」页启用至少一个适用于音乐的插件。';
+        status.textContent = tr("请在「刮削插件」页启用至少一个适用于音乐的插件。");
         return;
       }
       select.innerHTML = available.map(p => `<option value="${p.id}" ${p.scrape_default ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
-      status.textContent = '逐首匹配歌曲，并按匹配到的专辑汇总。';
+      status.textContent = tr("逐首匹配歌曲，并按匹配到的专辑汇总。");
       start.disabled = false;
     } catch (ex) {
       status.textContent = ex.message;
@@ -2046,7 +2049,7 @@ function openMusicScrape(workID) {
       const parallelInput = $('#music-scrape-concurrency', back);
       const parallel = parallelInput.valueAsNumber;
       if (!Number.isInteger(parallel) || parallel < 1 || parallel > 8) {
-        status.textContent = '请输入 1 到 8 之间的同时刮削数量。';
+        status.textContent = tr("请输入 1 到 8 之间的同时刮削数量。");
         parallelInput.focus();
         return;
       }
@@ -2069,8 +2072,8 @@ async function runMusicScrape(workID, body, parallel) {
       const done = matched + missed + failed;
       const title = active.values().next().value;
       const message = active.size
-        ? `${done}/${total} · 同时处理 ${active.size} 首 · 《${title}》`
-        : `${done}/${total} · 正在汇总…`;
+        ? tr("{0}/{1} · 同时处理 {2} 首 · 《{3}》", (done), (total), (active.size), (title))
+        : tr("{0}/{1} · 正在汇总…", (done), (total));
       updateScrapeProgress({ done, total, message });
     };
 
@@ -2096,22 +2099,22 @@ async function runMusicScrape(workID, body, parallel) {
 
     await Promise.all(Array.from({length: Math.min(parallel, total)}, () => worker()));
     const done = matched + missed + failed;
-    const summary = `成功 ${matched} · 未匹配 ${missed} · 失败 ${failed}`;
-    let message = '暂无待刮削歌曲';
-    if (done < total) message = `中断 · 已处理 ${done}/${total} · ${summary}`;
-    else if (total) message = `完成 · ${summary}`;
+    const summary = tr("成功 {0} · 未匹配 {1} · 失败 {2}", (matched), (missed), (failed));
+    let message = tr("暂无待刮削歌曲");
+    if (done < total) message = tr("中断 · 已处理 {0}/{1} · {2}", (done), (total), (summary));
+    else if (total) message = tr("完成 · {0}", (summary));
     updateScrapeProgress({ done, total, running: false, message });
     if (state.token === token && currentRoute?.view === 'shelf' && currentRoute.type === 'music' && currentRoute.tab && !currentRoute.musicPlaylist) {
       await loadMusicLibrary(currentRoute.tab, currentRoute.artist).catch(ex => toast(ex.message));
     }
   } catch (ex) {
-    updateScrapeProgress({ running: false, message: `中断 · ${ex.message}` });
+    updateScrapeProgress({ running: false, message: tr("中断 · {0}", (ex.message)) });
   }
 }
 
 async function loadPlugins() {
   const root = $('#view-plugins');
-  root.innerHTML = '<p class="empty">加载中…</p>';
+  root.innerHTML = "<p class=\"empty\">" + htmlText("加载中…") + "</p>";
 
   const plugins = await api('/plugins');
   const pluginRows = plugins.plugins.map((p) => {
@@ -2122,42 +2125,41 @@ async function loadPlugins() {
       <div class="row">
         <span class="grow"><strong>${esc(p.name)}</strong><br>
           <span class="muted">${detail}</span></span>
-        <select data-type-plugin="${p.id}" aria-label="插件适用类型"><option value="audiobook"${p.content_type === 'audiobook' ? ' selected' : ''}>有声书</option><option value="music"${p.content_type === 'music' ? ' selected' : ''}>音乐</option></select>
-        <label><input type="radio" name="default-${p.content_type}" data-default-plugin="${p.id}"${p.scrape_default ? ' checked' : ''}> 默认</label>
-        <span class="muted">${p.enabled ? '已启用' : '已停用'}</span>
-        <span class="muted">${p.last_seen ? '上次使用 ' + esc(p.last_seen.slice(0, 10)) : '还没用过'}</span>
-        <button data-toggle-plugin="${p.id}" data-enabled="${p.enabled ? 1 : 0}">${p.enabled ? '停用' : '启用'}</button>
-        <button data-config-plugin="${p.id}">配置</button>
-        ${p.kind === 'wasm' ? `<button data-replace-plugin="${p.id}">替换文件</button>` : ''}
-        <button data-del-plugin="${p.id}" class="ghost">删除</button>
+        <select data-type-plugin="${p.id}" aria-label="${htmlText("插件适用类型")}"><option value="audiobook"${p.content_type === 'audiobook' ? ' selected' : ''}>${htmlText("有声书")}</option><option value="music"${p.content_type === 'music' ? ' selected' : ''}>${htmlText("音乐")}</option></select>
+        <label><input type="radio" name="default-${p.content_type}" data-default-plugin="${p.id}"${p.scrape_default ? ' checked' : ''}> ${htmlText("默认")}</label>
+        <span class="muted">${p.enabled ? tr("已启用") : tr("已停用")}</span>
+        <span class="muted">${p.last_seen ? htmlText("上次使用：{0}", esc(p.last_seen.slice(0, 10))) : tr("还没用过")}</span>
+        <button data-toggle-plugin="${p.id}" data-enabled="${p.enabled ? 1 : 0}">${p.enabled ? tr("停用") : tr("启用")}</button>
+        <button data-config-plugin="${p.id}">${htmlText("配置")}</button>
+        ${p.kind === 'wasm' ? `<button data-replace-plugin="${p.id}">${htmlText("替换文件")}</button>` : ''}
+        <button data-del-plugin="${p.id}" class="ghost">${htmlText("删除")}</button>
       </div>`;
   }).join('');
 
   root.innerHTML = `
     <div class="panel">
-      <h2>刮削插件 ${pluginHelpHTML()}</h2>
-      <p class="muted">WASM 插件在服务端沙箱里执行；HTTP 插件是独立服务，实现 POST /scrape。
-        为有声书和音乐分别设置默认插件，详情页可选择其他适用插件。</p>
-      <div class="row"><button data-scrape-all="audiobook" class="primary">刮削所有书籍</button><button data-scrape-all="music">一键刮削音乐</button></div>
+      <h2>${htmlText("刮削插件 {0}", (pluginHelpHTML()))}</h2>
+      <p class="muted">${htmlText("WASM 插件在服务端沙箱里执行；HTTP 插件是独立服务，实现 POST /scrape。\n        为有声书和音乐分别设置默认插件，详情页可选择其他适用插件。")}</p>
+      <div class="row"><button data-scrape-all="audiobook" class="primary">${htmlText("刮削所有书籍")}</button><button data-scrape-all="music">${htmlText("一键刮削音乐")}</button></div>
       ${scrapeProgressHTML('audiobook')}
       ${scrapeProgressHTML('music')}
-      ${pluginRows || '<p class="empty">还没有安装插件</p>'}
+      ${pluginRows || "<p class=\"empty\">" + htmlText("还没有安装插件") + "</p>"}
 
       <div class="row" style="margin-top:14px">
-        <input id="new-wasm-name" placeholder="插件名称" style="width:150px">
+        <input id="new-wasm-name" placeholder="${htmlText("插件名称")}" style="width:150px">
         <input id="new-wasm-file" type="file" accept=".wasm,application/wasm" class="grow">
-        <button id="install-wasm" class="primary">上传 WASM 插件</button>
+        <button id="install-wasm" class="primary">${htmlText("上传 WASM 插件")}</button>
       </div>
       <div class="row">
         <input id="new-wasm-config" class="grow"
-          placeholder='配置（可选，JSON，如 {"base_url":"https://example.com"}）'>
+          placeholder='${htmlText("配置（可选，JSON，如 {\"base_url\":\"https://example.com\"}）")}'>
       </div>
 
       <div class="row" style="margin-top:14px">
-        <input id="new-http-name" placeholder="HTTP 插件名称" style="width:150px">
+        <input id="new-http-name" placeholder="${htmlText("HTTP 插件名称")}" style="width:150px">
         <input id="new-http-url" class="grow" placeholder="http://127.0.0.1:9000">
-        <input id="new-http-token" placeholder="Token（可选）" style="width:130px">
-        <button id="install-http" class="primary">添加 HTTP 插件</button>
+        <input id="new-http-token" placeholder="${htmlText("Token（可选）")}" style="width:130px">
+        <button id="install-http" class="primary">${htmlText("添加 HTTP 插件")}</button>
       </div>
     </div>
   `;
@@ -2172,7 +2174,7 @@ async function loadPlugins() {
     const type = button.dataset.scrapeAll;
     if (type === 'music') { openMusicScrape(); return; }
     const selected = plugins.plugins.find(p => p.enabled && p.content_type === type && p.scrape_default);
-    if (!selected) { toast('请先设置并启用有声书默认插件'); return; }
+    if (!selected) { toast(tr("请先设置并启用有声书默认插件")); return; }
     if (!startScrapeProgress(type)) return;
     let offset = 0, done = 0, updated = 0, failed = 0, unmatched = 0, total = 0;
     try {
@@ -2181,7 +2183,7 @@ async function loadPlugins() {
         total = page.total;
         if (!page.works.length) break;
         for (const work of page.works) {
-          updateScrapeProgress({ done, total, message: `${done + 1}/${total} · 正在刮削《${work.title}》` });
+          updateScrapeProgress({ done, total, message: tr("{0}/{1} · 正在刮削《{2}》", (done + 1), (total), (work.title)) });
           try {
             const result = await api('/works/' + work.id + '/scrape', {method: 'POST', body: {plugin_id: selected.id, fallback: true}});
             const best = pickBestCandidate(work, result.candidates || []);
@@ -2199,10 +2201,10 @@ async function loadPlugins() {
       } while (offset < total);
       updateScrapeProgress({
         done, total: done, running: false,
-        message: done ? `完成 · 成功 ${updated} · 未匹配 ${unmatched} · 失败 ${failed}` : '暂无待刮削书籍',
+        message: done ? tr("完成 · 成功 {0} · 未匹配 {1} · 失败 {2}", (updated), (unmatched), (failed)) : tr("暂无待刮削书籍"),
       });
     } catch (ex) {
-      updateScrapeProgress({ done, total, running: false, message: `中断 · ${ex.message}` });
+      updateScrapeProgress({ done, total, running: false, message: tr("中断 · {0}", (ex.message)) });
     }
   }));
   renderScrapeProgress();
@@ -2238,7 +2240,7 @@ async function loadPlugins() {
         try {
           await apiRaw('/plugins/' + btn.dataset.replacePlugin + '/wasm',
             'PUT', file, 'application/wasm');
-          toast('插件文件已更新');
+          toast(tr("插件文件已更新"));
           await loadPlugins();
         } catch (ex) { toast(ex.message); }
       });
@@ -2248,7 +2250,7 @@ async function loadPlugins() {
 
   $$('[data-del-plugin]', root).forEach((btn) => {
     btn.addEventListener('click', async () => {
-      if (!confirm('删除插件？已装的 wasm 文件会一起删掉。')) return;
+      if (!confirm(tr("删除插件？已装的 wasm 文件会一起删掉。"))) return;
       try {
         await api('/plugins/' + btn.dataset.delPlugin, { method: 'DELETE' });
         await loadPlugins();
@@ -2261,7 +2263,7 @@ async function loadPlugins() {
     const name = $('#new-wasm-name').value.trim();
     const file = $('#new-wasm-file').files[0];
     if (!name || !file) {
-      toast('填个名称并选择 .wasm 文件');
+      toast(tr("填个名称并选择 .wasm 文件"));
       return;
     }
 
@@ -2274,7 +2276,7 @@ async function loadPlugins() {
     installWasm.disabled = true;
     try {
       await api('/plugins/wasm', { method: 'POST', body: form });
-      toast('插件已安装');
+      toast(tr("插件已安装"));
       await loadPlugins();
     } catch (ex) {
       toast(ex.message);
@@ -2288,7 +2290,7 @@ async function loadPlugins() {
     const name = $('#new-http-name').value.trim();
     const baseURL = $('#new-http-url').value.trim();
     if (!name || !baseURL) {
-      toast('填个名称和地址');
+      toast(tr("填个名称和地址"));
       return;
     }
     try {
@@ -2300,7 +2302,7 @@ async function loadPlugins() {
           token: $('#new-http-token').value.trim(),
         },
       });
-      toast('插件已添加');
+      toast(tr("插件已添加"));
       await loadPlugins();
     } catch (ex) { toast(ex.message); }
   });
@@ -2312,7 +2314,7 @@ async function loadPlugins() {
 
 async function loadAdmin() {
   const root = $('#view-admin');
-  root.innerHTML = '<p class="empty">加载中…</p>';
+  root.innerHTML = "<p class=\"empty\">" + htmlText("加载中…") + "</p>";
 
   const [sources, members, stats, about] = await Promise.all([
     api('/library/sources'),
@@ -2328,15 +2330,15 @@ async function loadAdmin() {
 
   const memberRows = members.members.map((m) => {
     const access = (m.allowed_sources || []).length
-      ? '可访问：' + m.allowed_sources.map(sourceName).join('、')
-      : '全部媒体源';
+      ? tr("可访问：") + m.allowed_sources.map(sourceName).join('、')
+      : tr("全部媒体源");
 
     return `
       <div class="row">
         <span class="grow">${esc(m.handle)} <span class="muted">${esc(m.display_name || '')}</span></span>
         <span class="muted">${access}</span>
-        <span class="muted">${m.admin ? '管理员' : '普通用户'}</span>
-        <button data-edit-member="${m.id}">编辑</button>
+        <span class="muted">${m.admin ? tr("管理员") : tr("普通用户")}</span>
+        <button data-edit-member="${m.id}">${htmlText("编辑")}</button>
       </div>`;
   }).join('');
 
@@ -2344,63 +2346,63 @@ async function loadAdmin() {
 
   root.innerHTML = `
     <div class="panel">
-      <h2>概况</h2>
+      <h2>${htmlText("概况")}</h2>
       <div class="kv">
-        <div><strong>${stats.works}</strong><span>作品</span></div>
-        <div><strong>${stats.tracks}</strong><span>音轨</span></div>
-        <div><strong>${stats.members}</strong><span>用户</span></div>
-        <div><strong>${fmtDur(stats.total_ms)}</strong><span>总时长</span></div>
-        <div><strong>${(stats.total_bytes / 1048576).toFixed(0)} MB</strong><span>占用</span></div>
+        <div><strong>${stats.works}</strong><span>${htmlText("作品")}</span></div>
+        <div><strong>${stats.tracks}</strong><span>${htmlText("音轨")}</span></div>
+        <div><strong>${stats.members}</strong><span>${htmlText("用户")}</span></div>
+        <div><strong>${fmtDur(stats.total_ms)}</strong><span>${htmlText("总时长")}</span></div>
+        <div><strong>${(stats.total_bytes / 1048576).toFixed(0)} MB</strong><span>${htmlText("占用")}</span></div>
       </div>
     </div>
 
     ${state.member.admin ? `
     <div class="panel">
-      <h2>用户</h2>
-      ${memberRows || '<p class="empty">没有用户</p>'}
+      <h2>${htmlText("用户")}</h2>
+      ${memberRows || "<p class=\"empty\">" + htmlText("没有用户") + "</p>"}
       <div class="row" style="margin-top:12px">
-        <input id="new-member-handle" placeholder="账号" style="width:110px">
-        <input id="new-member-secret" type="password" placeholder="密码" style="width:130px">
-        <input id="new-member-name" placeholder="显示名（可选）" style="width:130px">
+        <input id="new-member-handle" placeholder="${htmlText("账号")}" style="width:110px">
+        <input id="new-member-secret" type="password" placeholder="${htmlText("密码")}" style="width:130px">
+        <input id="new-member-name" placeholder="${htmlText("显示名（可选）")}" style="width:130px">
         <select id="new-member-role">
-          <option value="user">普通用户</option>
-          <option value="admin">管理员</option>
+          <option value="user">${htmlText("普通用户")}</option>
+          <option value="admin">${htmlText("管理员")}</option>
         </select>
-        <button id="add-member" class="primary">添加用户</button>
+        <button id="add-member" class="primary">${htmlText("添加用户")}</button>
       </div>
       <div style="margin-top:10px">
-        <span class="muted" style="font-size:12px">可访问的媒体源（不选 = 全部，管理员不受限制）</span>
+        <span class="muted" style="font-size:12px">${htmlText("可访问的媒体源（不选 = 全部，管理员不受限制）")}</span>
         <div class="check-list" id="new-member-sources" style="margin-top:8px">
           ${sources.sources.map((s) => `
             <label class="check-item">
               <input type="checkbox" value="${s.id}"><span>${esc(s.title)}</span>
-            </label>`).join('') || '<span class="muted">还没有媒体源</span>'}
+            </label>`).join('') || "<span class=\"muted\">" + htmlText("还没有媒体源") + "</span>"}
         </div>
       </div>
     </div>` : ''}
 
     <div class="panel">
-      <h2>运维</h2>
+      <h2>${htmlText("运维")}</h2>
       <div class="row">
-        <span class="grow muted">查看最近的运行日志，排查扫描、播放、WebDAV 之类的问题</span>
-        <button id="open-logs" class="primary">日志</button>
+        <span class="grow muted">${htmlText("查看最近的运行日志，排查扫描、播放、WebDAV 之类的问题")}</span>
+        <button id="open-logs" class="primary">${htmlText("日志")}</button>
       </div>
       <div class="row" style="margin-top:10px">
-        <span class="grow muted">备份包含数据库和配置；恢复后服务会自动重启</span>
-        <a class="btn-like" href="admin/backup?token=${encodeURIComponent(state.token)}" download>下载备份</a>
-        <button id="restore-backup" class="ghost">从备份恢复</button>
+        <span class="grow muted">${htmlText("备份包含数据库和配置；恢复后服务会自动重启")}</span>
+        <a class="btn-like" href="admin/backup?token=${encodeURIComponent(state.token)}" download>${htmlText("下载备份")}</a>
+        <button id="restore-backup" class="ghost">${htmlText("从备份恢复")}</button>
         <input id="restore-file" type="file" accept=".gz,.tgz,.tar.gz" hidden>
       </div>
     </div>
 
     <div class="panel">
-      <h2>关于</h2>
+      <h2>${htmlText("关于")}</h2>
       <div class="kv">
-        <div><strong>${esc(version)}</strong><span>版本</span></div>
+        <div><strong>${esc(version)}</strong><span>${htmlText("版本")}</span></div>
         <div><strong>${esc(about.go || '')}</strong><span>Go</span></div>
-        <div><strong>${esc((about.os || '') + '/' + (about.arch || ''))}</strong><span>平台</span></div>
+        <div><strong>${esc((about.os || '') + '/' + (about.arch || ''))}</strong><span>${htmlText("平台")}</span></div>
       </div>
-      <p class="muted" style="margin-top:12px">Croon · 自托管有声书与音乐服务</p>
+      <p class="muted" style="margin-top:12px">${htmlText("Croon · 自托管有声书与音乐服务")}</p>
     </div>
   `;
 
@@ -2420,7 +2422,7 @@ async function loadAdmin() {
             allowed_sources: picked,
           },
         });
-        toast('用户已创建');
+        toast(tr("用户已创建"));
         await loadAdmin();
       } catch (ex) { toast(ex.message); }
     });
@@ -2454,8 +2456,8 @@ function bindRestore(root) {
     if (!file) return;
 
     const ok = confirm(
-      '恢复会用备份覆盖当前数据（旧数据会留在数据目录的 .pre-restore-* 里）。\n'
-      + '服务将自动重启，需要重新登录。确认继续？',
+      tr("恢复会用备份覆盖当前数据（旧数据会留在数据目录的 .pre-restore-* 里）。\n")
+      + tr("服务将自动重启，需要重新登录。确认继续？"),
     );
     if (!ok) { input.value = ''; return; }
 
@@ -2463,25 +2465,24 @@ function bindRestore(root) {
     form.append('file', file);
 
     btn.disabled = true;
-    btn.textContent = '上传中…';
+    btn.textContent = tr("上传中…");
 
     try {
       const res = await fetch('admin/backup/restore', {
         method: 'POST',
-        headers: { Authorization: 'Bearer ' + state.token },
+        headers: { Authorization: 'Bearer ' + state.token, 'Accept-Language': croonLanguage },
         body: form,
       });
       if (!res.ok) {
         const detail = await res.json().catch(() => null);
-        throw new Error((detail && detail.error && detail.error.message) || '恢复失败');
+        throw new Error((detail && detail.error && detail.error.message) || tr("恢复失败"));
       }
-      const data = await res.json();
-      toast(data.message || '备份已接收，服务即将重启');
-      btn.textContent = '等待重启…';
+      toast(tr("备份已接收，服务即将重启并恢复，稍后重新登录"));
+      btn.textContent = tr("等待重启…");
     } catch (ex) {
       toast(ex.message);
       btn.disabled = false;
-      btn.textContent = '从备份恢复';
+      btn.textContent = tr("从备份恢复");
       input.value = '';
     }
   });
@@ -2494,22 +2495,22 @@ function loadLogs(category = 'system') {
 
   root.innerHTML = `
     <div class="row" style="border:0;padding:0 0 12px">
-      <button id="back-admin" class="ghost">← 管理</button>
-      <strong style="font-size:16px">日志</strong>
+      <button id="back-admin" class="ghost">${htmlText("← 管理")}</button>
+      <strong style="font-size:16px">${htmlText("日志")}</strong>
       <select id="log-level">
-        <option value="info" selected>info 及以上</option>
-        <option value="warn">warn 及以上</option>
+        <option value="info" selected>${htmlText("info 及以上")}</option>
+        <option value="warn">${htmlText("warn 及以上")}</option>
         <option value="error">error</option>
         <option value="debug">debug</option>
       </select>
-      <button id="load-logs">刷新</button>
-      <a class="btn-like" id="download-logs" href="logs/download?limit=1000" download>导出</a>
+      <button id="load-logs">${htmlText("刷新")}</button>
+      <a class="btn-like" id="download-logs" href="logs/download?limit=1000" download>${htmlText("导出")}</a>
       <label class="check-item" style="margin-left:auto">
-        <input type="checkbox" id="log-follow" checked><span>自动刷新</span>
+        <input type="checkbox" id="log-follow" checked><span>${htmlText("自动刷新")}</span>
       </label>
     </div>
-    <div class="music-tabs" aria-label="日志分类"><button data-log-tab="system">系统日志</button><button data-log-tab="plugin">插件日志</button></div>
-    <pre class="log-view log-view-full" id="log-view">加载中…</pre>
+    <div class="music-tabs" aria-label="${htmlText("日志分类")}"><button data-log-tab="system">${htmlText("系统日志")}</button><button data-log-tab="plugin">${htmlText("插件日志")}</button></div>
+    <pre class="log-view log-view-full" id="log-view">${htmlText("加载中…")}</pre>
   `;
 
   // 导出走普通链接，但带不上 Authorization 头，所以把 token 拼在查询串里。
@@ -2568,7 +2569,7 @@ function bindLogs(root, category) {
       const lines = (data.entries || []).map(fmtLogEntry);
       const atBottom = view.scrollTop + view.clientHeight >= view.scrollHeight - 24;
 
-      view.textContent = lines.length ? lines.join('\n') : '（暂无日志）';
+      view.textContent = lines.length ? lines.join('\n') : tr("（暂无日志）");
       if (atBottom) view.scrollTop = view.scrollHeight;
     } catch (ex) {
       if (id === refreshID) view.textContent = ex.message;
@@ -2580,7 +2581,7 @@ function bindLogs(root, category) {
     currentRoute = { ...currentRoute, category };
     history.replaceState({ croon: currentRoute }, '');
     updateCategory();
-    view.textContent = '加载中…';
+    view.textContent = tr("加载中…");
     refresh();
   }));
   $('#load-logs', root).addEventListener('click', refresh);
@@ -2666,11 +2667,11 @@ function openScrapeResults(work, result) {
 
   if (!candidates.length) {
     showModal(`
-      <h3 style="margin:0 0 10px">没有找到候选</h3>
-      <p class="muted" style="margin:0 0 14px">插件没有返回可用的元数据${failures.length ? '：' : '。'}</p>
+      <h3 style="margin:0 0 10px">${htmlText("没有找到候选")}</h3>
+      <p class="muted" style="margin:0 0 14px">${htmlText("插件没有返回可用的元数据{0}", (failures.length ? '：' : '。'))}</p>
       ${failures.map((f) => `<p class="muted" style="margin:4px 0">· ${esc(f)}</p>`).join('')}
       <div class="scrape-footer">
-        <button id="scrape-close" class="ghost">关闭</button>
+        <button id="scrape-close" class="ghost">${htmlText("关闭")}</button>
       </div>
     `, (back) => {
       $('#scrape-close', back).addEventListener('click', () => back.remove());
@@ -2683,28 +2684,28 @@ function openScrapeResults(work, result) {
       <input type="radio" name="scrape-candidate" value="${i}"${i === 0 ? ' checked' : ''}>
       ${c.cover_url
         ? `<img class="scrape-cover" src="${esc(c.cover_url)}" alt="" referrerpolicy="no-referrer" loading="lazy">`
-        : '<span class="scrape-cover scrape-cover-empty">无封面</span>'}
+        : "<span class=\"scrape-cover scrape-cover-empty\">" + htmlText("无封面") + "</span>"}
       <span class="scrape-body">
-        <span class="scrape-title">${esc(c.title || '(无标题)')}</span>
+        <span class="scrape-title">${esc(c.title || tr("(无标题)"))}</span>
         <span class="scrape-meta">
           <span class="scrape-chip">${esc(c.plugin)}</span>
-          ${c.author ? `<span class="scrape-chip">作者 ${esc(c.author)}</span>` : ''}
-          ${c.narrator ? `<span class="scrape-chip">演播 ${esc(c.narrator)}</span>` : ''}
+          ${c.author ? `<span class="scrape-chip">${htmlText("作者 {0}", (esc(c.author)))}</span>` : ''}
+          ${c.narrator ? `<span class="scrape-chip">${htmlText("演播 {0}", (esc(c.narrator)))}</span>` : ''}
         </span>
-        <span class="scrape-summary">${c.summary ? esc(c.summary) : '没有简介'}</span>
+        <span class="scrape-summary">${c.summary ? esc(c.summary) : tr("没有简介")}</span>
       </span>
     </label>`).join('');
 
   const back = showModal(`
-    <h3 style="margin:0 0 4px">刮削结果</h3>
+    <h3 style="margin:0 0 4px">${htmlText("刮削结果")}</h3>
     <p class="muted" style="margin:0 0 14px">
-      《${esc(work.title)}》 · 共 ${candidates.length} 个候选，选一个应用
+      ${htmlText("《{0}》 · 共 {1} 个候选，选一个应用", (esc(work.title)), (candidates.length))}
     </p>
     <div class="scrape-list">${items}</div>
-    ${failures.length ? `<p class="scrape-failures">部分插件失败：${failures.map(esc).join('；')}</p>` : ''}
+    ${failures.length ? `<p class="scrape-failures">${htmlText("部分插件失败：{0}", (failures.map(esc).join('；')))}</p>` : ''}
     <div class="scrape-footer">
-      <button id="scrape-cancel" class="ghost">取消</button>
-      <button id="scrape-apply" class="primary">应用所选</button>
+      <button id="scrape-cancel" class="ghost">${htmlText("取消")}</button>
+      <button id="scrape-apply" class="primary">${htmlText("应用所选")}</button>
     </div>
   `, (back) => {
     $$('.scrape-item', back).forEach((item) => {
@@ -2718,13 +2719,13 @@ function openScrapeResults(work, result) {
       const picked = back.querySelector('input[name="scrape-candidate"]:checked');
       const c = candidates[Number(picked ? picked.value : 0)];
       if (!c) {
-        toast('先选一个候选');
+        toast(tr("先选一个候选"));
         return;
       }
 
       const body = scrapeApplyBody(work, c);
       if (!Object.keys(body).length) {
-        toast('这个候选没有可应用的字段');
+        toast(tr("这个候选没有可应用的字段"));
         return;
       }
 
@@ -2733,7 +2734,7 @@ function openScrapeResults(work, result) {
       try {
         await api('/works/' + work.id + '/scrape/apply', { method: 'POST', body });
         back.remove();
-        toast('元数据已应用');
+        toast(tr("元数据已应用"));
         await openWork(work.id);
       } catch (ex) {
         toast(ex.message);
@@ -2745,18 +2746,18 @@ function openScrapeResults(work, result) {
 }
 
 function pluginHelpHTML() {
-  return `<details class="plugin-help"><summary aria-label="查看插件配置说明">?</summary><div class="plugin-help-content"><strong>插件配置说明</strong><p>WASM 配置使用 JSON 对象，例如 <code>{"base_url":"https://example.com"}</code>。可用字段以插件说明为准；无需配置时留空或填写 <code>{}</code>。</p><p>HTTP 地址是插件服务的地址。Token 是插件服务要求的访问凭证，只有插件需要认证时才填写。</p><p>适用类型决定插件用于有声书还是音乐；默认插件用于一键和全量刮削，详情页可以单独选择。</p></div></details>`;
+  return `<details class="plugin-help"><summary aria-label="${htmlText("查看插件配置说明")}">?</summary><div class="plugin-help-content"><strong>${htmlText("插件配置说明")}</strong><p>${htmlText("WASM 配置使用 JSON 对象，例如")} <code>{"base_url":"https://example.com"}</code>${htmlText("。可用字段以插件说明为准；无需配置时留空或填写")} <code>{}</code>。</p><p>${htmlText("HTTP 地址是插件服务的地址。Token 是插件服务要求的访问凭证，只有插件需要认证时才填写。")}</p><p>${htmlText("适用类型决定插件用于有声书还是音乐；默认插件用于一键和全量刮削，详情页可以单独选择。")}</p></div></details>`;
 }
 
 function openPluginConfig(p) {
   showModal(`
-    <h3 style="margin:0 0 18px">插件配置 · ${esc(p.name)} ${pluginHelpHTML()}</h3>
-    <p class="muted" style="margin:0 0 8px">按插件说明填写 JSON；不需要配置时填写 {}。</p>
+    <h3 style="margin:0 0 18px">${htmlText("插件配置 · {0} {1}", (esc(p.name)), (pluginHelpHTML()))}</h3>
+    <p class="muted" style="margin:0 0 8px">${htmlText("按插件说明填写 JSON；不需要配置时填写 {}。")}</p>
     <textarea id="plugin-config" rows="8"
       style="width:100%;font-family:monospace;font-size:13px">${esc(JSON.stringify(p.config ?? {}, null, 2))}</textarea>
     <div class="row" style="margin-top:16px">
-      <button id="plugin-config-save" class="primary">保存</button>
-      <button id="plugin-config-cancel" class="ghost">取消</button>
+      <button id="plugin-config-save" class="primary">${htmlText("保存")}</button>
+      <button id="plugin-config-cancel" class="ghost">${htmlText("取消")}</button>
     </div>
   `, (back) => {
     $('#plugin-config-cancel', back).addEventListener('click', () => back.remove());
@@ -2765,13 +2766,13 @@ function openPluginConfig(p) {
       try {
         config = JSON.parse($('#plugin-config', back).value || '{}');
       } catch (_) {
-        toast('配置不是合法 JSON');
+        toast(tr("配置不是合法 JSON"));
         return;
       }
       try {
         await api('/plugins/' + p.id, { method: 'PATCH', body: { config } });
         back.remove();
-        toast('配置已保存');
+        toast(tr("配置已保存"));
         await loadPlugins();
       } catch (ex) { toast(ex.message); }
     });
@@ -2786,32 +2787,32 @@ function openMemberEditor(member, sources) {
     <label class="check-item">
       <input type="checkbox" value="${s.id}"${selected.includes(s.id) ? ' checked' : ''}>
       <span>${esc(s.title)}</span>
-    </label>`).join('') || '<span class="muted">还没有媒体源</span>';
+    </label>`).join('') || "<span class=\"muted\">" + htmlText("还没有媒体源") + "</span>";
 
   showModal(`
-    <h3 style="margin:0 0 18px">编辑用户 ${esc(member.handle)}</h3>
+    <h3 style="margin:0 0 18px">${htmlText("编辑用户 {0}", (esc(member.handle)))}</h3>
 
     <div class="form-grid">
-      <label>显示名
+      <label>${htmlText("显示名")}
         <input id="ed-name" value="${esc(member.display_name || '')}">
       </label>
-      <label>新密码（留空表示不修改）
+      <label>${htmlText("新密码（留空表示不修改）")}
         <input id="ed-secret" type="password" placeholder="••••••">
       </label>
-      <label>角色
+      <label>${htmlText("角色")}
         <select id="ed-role">
-          <option value="user"${member.admin ? '' : ' selected'}>普通用户</option>
-          <option value="admin"${member.admin ? ' selected' : ''}>管理员</option>
+          <option value="user"${member.admin ? '' : ' selected'}>${htmlText("普通用户")}</option>
+          <option value="admin"${member.admin ? ' selected' : ''}>${htmlText("管理员")}</option>
         </select>
       </label>
     </div>
 
-    <p class="muted" style="margin:16px 0 8px;font-size:12px">可访问的媒体源（不勾选 = 全部）</p>
+    <p class="muted" style="margin:16px 0 8px;font-size:12px">${htmlText("可访问的媒体源（不勾选 = 全部）")}</p>
     <div class="check-list">${sourceItems}</div>
 
     <div class="row" style="border:0;justify-content:flex-end;margin-top:20px">
-      <button type="button" data-cancel class="ghost">取消</button>
-      <button type="button" data-save class="primary">保存</button>
+      <button type="button" data-cancel class="ghost">${htmlText("取消")}</button>
+      <button type="button" data-save class="primary">${htmlText("保存")}</button>
     </div>
   `, (el) => {
     el.querySelector('[data-cancel]').addEventListener('click', () => el.remove());
@@ -2831,7 +2832,7 @@ function openMemberEditor(member, sources) {
 
       try {
         await api('/members/' + member.id, { method: 'PATCH', body });
-        toast('已保存');
+        toast(tr("已保存"));
         el.remove();
         await loadAdmin();
       } catch (ex) {
@@ -2856,61 +2857,61 @@ function openSourceEditor(src) {
   const isRemote = src.kind === 'webdav';
 
   const back = showModal(`
-    <h3 style="margin:0 0 18px">编辑媒体源</h3>
+    <h3 style="margin:0 0 18px">${htmlText("编辑媒体源")}</h3>
 
     <div class="form-grid">
-      <label>名称
+      <label>${htmlText("名称")}
         <input id="src-title" value="${esc(src.title)}">
       </label>
 
-      <label>内容类型
+      <label>${htmlText("内容类型")}
         <select id="src-content">
-          <option value="audiobook"${src.content_type === 'music' ? '' : ' selected'}>有声书</option>
-          <option value="music"${src.content_type === 'music' ? ' selected' : ''}>音乐（按专辑目录）</option>
+          <option value="audiobook"${src.content_type === 'music' ? '' : ' selected'}>${htmlText("有声书")}</option>
+          <option value="music"${src.content_type === 'music' ? ' selected' : ''}>${htmlText("音乐（按专辑目录）")}</option>
         </select>
       </label>
 
-      <label>${isRemote ? 'WebDAV 地址' : '目录'}
+      <label>${isRemote ? tr("WebDAV 地址") : tr("目录")}
         <span class="input-row">
           <input id="src-path" value="${esc(src.root_path)}" list="root-options"
             name="croon-source-path" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
-          ${isRemote ? '' : '<button type="button" id="src-browse" class="ghost">浏览…</button>'}
+          ${isRemote ? '' : "<button type=\"button\" id=\"src-browse\" class=\"ghost\">" + htmlText("浏览…") + "</button>"}
         </span>
       </label>
 
       ${isRemote ? `
-      <label>用户名
-        <input id="src-user" value="${esc(src.username || '')}" placeholder="可选"
+      <label>${htmlText("用户名")}
+        <input id="src-user" value="${esc(src.username || '')}" placeholder="${htmlText("可选")}"
           name="croon-dav-user" autocomplete="off" spellcheck="false">
       </label>
-      <label>密码（留空表示不修改）
+      <label>${htmlText("密码（留空表示不修改）")}
         <input id="src-pass" type="password" placeholder="••••••"
           name="croon-dav-pass" autocomplete="new-password">
       </label>` : ''}
 
-      <label>分组方式
+      <label>${htmlText("分组方式")}
         <select id="src-layout">
-          <option value="book"${src.layout === 'book' ? ' selected' : ''}>按书目录（一级目录算一部书）</option>
-          <option value="dir"${src.layout === 'dir' ? ' selected' : ''}>按音频目录（每个目录各算一部）</option>
+          <option value="book"${src.layout === 'book' ? ' selected' : ''}>${htmlText("按书目录（一级目录算一部书）")}</option>
+          <option value="dir"${src.layout === 'dir' ? ' selected' : ''}>${htmlText("按音频目录（每个目录各算一部）")}</option>
         </select>
       </label>
 
-      <label>状态
+      <label>${htmlText("状态")}
         <select id="src-enabled">
-          <option value="1"${src.enabled ? ' selected' : ''}>启用</option>
-          <option value="0"${src.enabled ? '' : ' selected'}>停用（暂停扫描与播放）</option>
+          <option value="1"${src.enabled ? ' selected' : ''}>${htmlText("启用")}</option>
+          <option value="0"${src.enabled ? '' : ' selected'}>${htmlText("停用（暂停扫描与播放）")}</option>
         </select>
       </label>
     </div>
 
     <div class="row" style="border:0;padding:14px 0 0">
-      <button type="button" id="src-test" class="ghost">测试连接</button>
+      <button type="button" id="src-test" class="ghost">${htmlText("测试连接")}</button>
       <span class="muted" id="src-test-result"></span>
     </div>
 
     <div class="row" style="border:0;justify-content:flex-end;margin-top:16px">
-      <button type="button" data-cancel class="ghost">取消</button>
-      <button type="button" data-save class="primary">保存</button>
+      <button type="button" data-cancel class="ghost">${htmlText("取消")}</button>
+      <button type="button" data-save class="primary">${htmlText("保存")}</button>
     </div>
   `, () => {});
 
@@ -2941,7 +2942,7 @@ function openSourceEditor(src) {
 
   el.querySelector('#src-test').addEventListener('click', async () => {
     const out = el.querySelector('#src-test-result');
-    out.textContent = '测试中…';
+    out.textContent = tr("测试中…");
 
     const body = { id: src.id, kind: src.kind };
     const path = el.querySelector('#src-path').value.trim();
@@ -2981,7 +2982,7 @@ function openSourceEditor(src) {
 
     try {
       await api('/library/sources/' + src.id, { method: 'PATCH', body });
-      toast('已保存，重新扫描后生效');
+      toast(tr("已保存，重新扫描后生效"));
       back.remove();
       await loadLibrary();
     } catch (ex) {
@@ -3000,7 +3001,7 @@ function openFolderPicker(startPath, onPick) {
   const list = back.querySelector('.folder-list');
 
   const open = async (path) => {
-    head.innerHTML = '<p class="empty">读取中…</p>';
+    head.innerHTML = "<p class=\"empty\">" + htmlText("读取中…") + "</p>";
     list.innerHTML = '';
 
     let data;
@@ -3014,24 +3015,24 @@ function openFolderPicker(startPath, onPick) {
     if (!path) {
       // 起点：根目录、家目录、常见挂载点。
       head.innerHTML = `
-        <h3 style="margin:0 0 4px">选择目录</h3>
-        <p class="muted" style="font-size:12px">这里是服务端能看到的路径。Docker 部署时请确认目录已挂载进容器。</p>`;
+        <h3 style="margin:0 0 4px">${htmlText("选择目录")}</h3>
+        <p class="muted" style="font-size:12px">${htmlText("这里是服务端能看到的路径。Docker 部署时请确认目录已挂载进容器。")}</p>`;
       list.innerHTML = (data.roots || []).map((r) => `
         <div class="folder-row" data-go="${esc(r)}">
           <span class="folder-icon">▸</span><span>${esc(r)}</span>
-        </div>`).join('') || '<p class="empty">没有可用的起点</p>';
+        </div>`).join('') || "<p class=\"empty\">" + htmlText("没有可用的起点") + "</p>";
       bindRows(list, open, onPick, back);
       return;
     }
 
     head.innerHTML = `
       <div class="row" style="border:0;padding:0 0 8px">
-        <button type="button" class="ghost" id="fp-back">${data.parent ? '← 上一级' : '← 起点'}</button>
+        <button type="button" class="ghost" id="fp-back">${data.parent ? tr("← 上一级") : tr("← 起点")}</button>
         <span class="grow muted" style="font-size:12px;word-break:break-all">${esc(data.path)}</span>
       </div>
       ${data.error ? `<p class="error">${esc(data.error)}</p>` : ''}
       <div class="row" style="border:0;padding:0 0 8px">
-        <button type="button" class="primary" id="fp-pick">选择这个目录</button>
+        <button type="button" class="primary" id="fp-pick">${htmlText("选择这个目录")}</button>
       </div>`;
 
     head.querySelector('#fp-back').addEventListener('click', () => open(data.parent));
@@ -3048,8 +3049,8 @@ function openFolderPicker(startPath, onPick) {
       <div class="folder-row" data-go="${esc(e.path)}">
         <span class="folder-icon">${e.has_tracks ? '♪' : '▸'}</span>
         <span class="grow">${esc(e.name)}</span>
-        ${e.has_tracks ? '<span class="muted" style="font-size:11px">含音频</span>' : ''}
-      </div>`).join('') || '<p class="empty">这里没有子目录</p>';
+        ${e.has_tracks ? "<span class=\"muted\" style=\"font-size:11px\">" + htmlText("含音频") + "</span>" : ''}
+      </div>`).join('') || "<p class=\"empty\">" + htmlText("这里没有子目录") + "</p>";
 
     bindRows(list, open, onPick, back);
   };

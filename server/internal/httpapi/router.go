@@ -227,7 +227,7 @@ func New(opts Options) http.Handler {
 	if s.gatewayPrefix != "" {
 		handler = withGatewayPrefix(s.gatewayPrefix, handler)
 	}
-	return recoverPanic(handler)
+	return withLanguage(recoverPanic(handler))
 }
 
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {

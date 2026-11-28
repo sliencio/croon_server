@@ -84,7 +84,7 @@ func (s *Server) createPlugin(w http.ResponseWriter, r *http.Request) {
 // 字段 name、config（可选，JSON 字符串）、file（.wasm 二进制）。
 func (s *Server) createWasmPlugin(w http.ResponseWriter, r *http.Request) {
 	// 留 1MB 给表单其它字段，二进制本身由下面的 LimitReader 再卡一次。
-	r.Body = http.MaxBytesReader(w, r.Body, catalog.MaxPluginWasm+(1<<20))
+	r.Body = http.MaxBytesReader(baseResponseWriter(w), r.Body, catalog.MaxPluginWasm+(1<<20))
 	if err := r.ParseMultipartForm(8 << 20); err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request",
 			"expected multipart/form-data with a name and a file field")
@@ -141,7 +141,7 @@ func (s *Server) replacePluginWasm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	r.Body = http.MaxBytesReader(w, r.Body, catalog.MaxPluginWasm+1)
+	r.Body = http.MaxBytesReader(baseResponseWriter(w), r.Body, catalog.MaxPluginWasm+1)
 	binary, err := io.ReadAll(io.LimitReader(r.Body, catalog.MaxPluginWasm+1))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request", "could not read the request body")

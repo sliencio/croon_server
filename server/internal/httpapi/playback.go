@@ -340,7 +340,7 @@ func (s *Server) putPosition(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, map[string]any{
 			"error": map[string]string{
 				"code":    "stale_revision",
-				"message": "another device has a newer position; refresh and retry",
+				"message": localizedMessage(w, "another device has a newer position; refresh and retry"),
 			},
 			"current": viewPosition(current),
 		})
