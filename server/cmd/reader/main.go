@@ -98,6 +98,10 @@ func main() {
 	}
 
 	catRepo := catalog.NewRepo(db)
+	if err := catRepo.InstallMusicPluginPresets(context.Background()); err != nil {
+		logger.Error("install music plugin presets", "err", err)
+		os.Exit(1)
+	}
 	scan := scanner.New(catRepo, prober, cfg.ScanWorkers, logger).WithVaultKey(vaultKey)
 
 	dispatchCtx, stopDispatch := context.WithCancel(context.Background())
