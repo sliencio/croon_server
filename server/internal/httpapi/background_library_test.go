@@ -1,0 +1,169 @@
+package httpapi
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"net/http"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"croon/server/internal/backup"
+	"croon/server/internal/catalog"
+	"croon/server/internal/scanner"
+	"croon/server/internal/store"
+)
+
+func TestScheduledLibraryJobs(t *testing.T) {
+	ctx := context.Background()
+	data := t.TempDir()
+	db, err := store.Open(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	repo := catalog.NewRepo(db)
+	s := Server{db: db, dataDir: data, scanner: scanner.New(repo, scanner.NoopProber{}, 1, nil)}
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "episode.mp3"), []byte("audio"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	source, err := repo.CreateSource(ctx, catalog.SourceSpec{Title: "Scheduled", Kind: "local", RootPath: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec("INSERT INTO maintenance_jobs(key,interval_minutes,keep_count) VALUES ('backup',1,1),('scan:'||?,1,7)", source.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.runMaintenance(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var successful int
+	if err := db.QueryRow("SELECT count(*) FROM maintenance_jobs WHERE last_success<>'' AND last_error=''").Scan(&successful); err != nil || successful != 2 {
+		t.Fatalf("successful jobs=%d, err=%v", successful, err)
+	}
+	works, _, err := repo.ListWorks(ctx, "", 10, 0)
+	if err != nil || len(works) != 1 {
+		t.Fatalf("scheduled scan works=%v err=%v", works, err)
+	}
+	if _, err = db.Exec("UPDATE maintenance_jobs SET last_attempt='' WHERE key='backup'"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.runMaintenance(ctx); err != nil {
+		t.Fatal(err)
+	}
+	names, err := backup.ScheduledFiles(data)
+	if err != nil || len(names) != 1 {
+		t.Fatalf("scheduled archives=%v err=%v", names, err)
+	}
+	file, err := backup.OpenScheduled(data, names[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	var archive bytes.Buffer
+	if _, err = io.Copy(&archive, file); err != nil {
+		t.Fatal(err)
+	}
+	if err = backup.Validate(bytes.NewReader(archive.Bytes())); err != nil {
+		t.Fatal(err)
+	}
+	dest := t.TempDir()
+	if err = backup.Extract(&archive, dest); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = os.Stat(filepath.Join(dest, "backups")); !os.IsNotExist(err) {
+		t.Fatalf("archive contains old scheduled backups: %v", err)
+	}
+	restored, err := store.Open(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restored.Close()
+	var title string
+	if err := restored.QueryRow("SELECT title FROM works").Scan(&title); err != nil || title != "Scheduled" {
+		t.Fatalf("restored work=%q err=%v", title, err)
+	}
+}
+
+type testPodcastTransport func(*http.Request) (*http.Response, error)
+
+func (f testPodcastTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	return f(request)
+}
+
+func TestPodcastRefreshAndRetention(t *testing.T) {
+	ctx := context.Background()
+	data := t.TempDir()
+	db, err := store.Open(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	s := Server{db: db, dataDir: data}
+	if _, err := db.Exec("INSERT INTO members(id,handle,secret_hash,created_at) VALUES (1,'podcast-test','hash','')"); err != nil {
+		t.Fatal(err)
+	}
+	original := podcastHTTP
+	t.Cleanup(func() { podcastHTTP = original })
+	podcastHTTP = &http.Client{Transport: testPodcastTransport(func(r *http.Request) (*http.Response, error) {
+		response := &http.Response{Request: r, StatusCode: 200, Header: make(http.Header)}
+		if r.URL.Path == "/feed.xml" {
+			response.Body = io.NopCloser(strings.NewReader(`<rss><channel><title>Test podcast</title>
+			<item><guid>ep1</guid><title>First</title><enclosure url="/first.mp3" type="audio/mpeg"/></item>
+			<item><guid>ep2</guid><title>Second</title><enclosure url="/second.mp3" type="audio/mpeg"/></item></channel></rss>`))
+		} else {
+			response.Header.Set("Content-Type", "audio/mpeg")
+			response.Body = io.NopCloser(strings.NewReader("audio"))
+		}
+		return response, nil
+	})}
+	feedURL := "https://podcast.example/feed.xml"
+	title, episodes, err := readPodcast(ctx, feedURL)
+	if err != nil || title != "Test podcast" || len(episodes) != 2 || episodes[0].Audio != "https://podcast.example/first.mp3" {
+		t.Fatalf("feed=%q episodes=%v err=%v", title, episodes, err)
+	}
+	if err := s.saveFeed(ctx, 1, 0, feedURL, title, jobSettings{Interval: 1, Keep: 1}, episodes); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE podcast_feeds SET last_check=''; UPDATE podcast_episodes SET queued_at=12,offset_seconds=42 WHERE guid='ep1'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.runPodcasts(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, episode := range episodes {
+		var id int64
+		if err := db.QueryRow("SELECT id FROM podcast_episodes WHERE guid=?", episode.GUID).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.fetchEpisode(ctx, id, 1, episode.Audio); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var count, queued, offset int
+	if err := db.QueryRow("SELECT count(*) FROM podcast_episodes WHERE downloaded>0").Scan(&count); err != nil || count != 1 {
+		t.Fatalf("downloads=%d err=%v", count, err)
+	}
+	if err := db.QueryRow("SELECT queued_at,offset_seconds FROM podcast_episodes WHERE guid='ep1'").Scan(&queued, &offset); err != nil || queued != 12 || offset != 42 {
+		t.Fatalf("retained progress=%d queued=%d err=%v", offset, queued, err)
+	}
+	downloaded, err := os.ReadDir(filepath.Join(data, "podcast-audio"))
+	if err != nil || len(downloaded) != 1 {
+		t.Fatalf("downloaded files=%v err=%v", downloaded, err)
+	}
+}
+
+func TestPodcastRejectsNonPublicAddresses(t *testing.T) {
+	for _, ip := range []string{"127.0.0.1", "169.254.169.254", "10.1.0.1", "100.64.1.1", "::1", "::ffff:127.0.0.1", "fc00::1", "64:ff9b::a9fe:a9fe"} {
+		if publicPodcastIP(netip.MustParseAddr(ip)) {
+			t.Errorf("accepted non-public address %s", ip)
+		}
+	}
+	if !publicPodcastIP(netip.MustParseAddr("1.1.1.1")) {
+		t.Error("rejected public address")
+	}
+}

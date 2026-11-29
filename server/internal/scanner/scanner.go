@@ -44,6 +44,7 @@ type Scanner struct {
 	workers  int
 	logger   *slog.Logger
 	vaultKey []byte
+	dataDir  string
 	probeCh  chan struct{}
 	wg       sync.WaitGroup
 
@@ -107,7 +108,14 @@ type fileEntry struct {
 	ModTime int64 // UnixNano；远程文件为 0
 }
 
-// ScanSource 只做索引：走目录、取 stat、比对指纹、落库。
+var ErrScanRunning = errors.New("a scan is already running for this source")
+
+func (s *Scanner) ScanSource(ctx context.Context, sourceID int64) (Result, error) {
+	return s.ScanSourceContext(context.WithoutCancel(ctx), sourceID)
+}
+
+// ScanSourceContext respects cancellation from background jobs.
+// ScanSourceContext 索引目录：走目录、取 stat、比对指纹、落库。
 // 全程不读取音频内容，所以几千个文件也是毫秒级。
 //
 // 时长由后台任务补（见 StartProbeWorker），播放不依赖它。
@@ -115,12 +123,12 @@ type fileEntry struct {
 // 增量规则：
 //   - 整目录指纹没变 → 直接跳过
 //   - 指纹变了 → 按文件路径增量同步音轨，音轨 id 保持稳定
-func (s *Scanner) ScanSource(ctx context.Context, sourceID int64) (result Result, err error) {
-	// 扫描可能被界面上的「取消」打断，但不该因为浏览器断开连接就中止，
-	// 所以从 WithoutCancel 派生一个独立可取消的 ctx。
-	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+func (s *Scanner) ScanSourceContext(ctx context.Context, sourceID int64) (result Result, err error) {
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	s.registerCancel(sourceID, cancel)
+	if !s.registerCancel(sourceID, cancel) {
+		return Result{}, ErrScanRunning
+	}
 	defer s.unregisterCancel(sourceID)
 
 	// 取消可能落在任何一次数据库调用之间，那些调用会把 context.Canceled
@@ -204,12 +212,20 @@ func (s *Scanner) ScanSource(ctx context.Context, sourceID int64) (result Result
 		})
 
 		stamp := stampOf(entries)
+		if src.ContentType == catalog.ContentAudiobook {
+			stamp = "book-v1:" + stamp
+		}
 
-		_, prevStamp, prevCount, found, err := s.repo.WorkMeta(ctx, src.ID, relDir)
+		existingID, prevStamp, prevCount, found, err := s.repo.WorkMeta(ctx, src.ID, relDir)
 		if err != nil {
 			return result, err
 		}
 		if found && prevStamp == stamp && prevCount == len(entries) {
+			if src.ContentType == catalog.ContentAudiobook {
+				if err := s.importLocalBook(ctx, existingID, filepath.Join(root, relDir), entries[0].Path, false); err != nil {
+					s.logger.Warn("load local book metadata failed", "work_id", existingID, "err", err)
+				}
+			}
 			result.Tracks += prevCount
 			result.Skipped++
 			continue
@@ -243,6 +259,11 @@ func (s *Scanner) ScanSource(ctx context.Context, sourceID int64) (result Result
 
 		if err := s.repo.SyncTracks(ctx, workID, tracks); err != nil {
 			return result, err
+		}
+		if src.ContentType == catalog.ContentAudiobook {
+			if err := s.importLocalBook(ctx, workID, filepath.Join(root, relDir), entries[0].Path, true); err != nil {
+				s.logger.Warn("load local book metadata failed", "work_id", workID, "err", err)
+			}
 		}
 		if err := s.repo.SetWorkStamp(ctx, workID, stamp); err != nil {
 			return result, err
@@ -300,13 +321,17 @@ func (s *Scanner) Cancel(sourceID int64) bool {
 	return ok
 }
 
-func (s *Scanner) registerCancel(sourceID int64, cancel context.CancelFunc) {
+func (s *Scanner) registerCancel(sourceID int64, cancel context.CancelFunc) bool {
 	s.statusMu.Lock()
 	defer s.statusMu.Unlock()
 	if s.cancels == nil {
 		s.cancels = map[int64]context.CancelFunc{}
 	}
+	if _, exists := s.cancels[sourceID]; exists {
+		return false
+	}
 	s.cancels[sourceID] = cancel
+	return true
 }
 
 func (s *Scanner) unregisterCancel(sourceID int64) {

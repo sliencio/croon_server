@@ -430,13 +430,13 @@ func (r *Repo) GetTrackWithSource(ctx context.Context, id int64) (Track, Source,
 
 	err := r.db.QueryRowContext(ctx,
 		`SELECT t.id, t.work_id, t.ordinal, t.title, t.file_path, t.byte_size, t.duration_ms,
-		        s.id, s.title, s.kind, s.root_path, s.config, s.enabled, s.scanned_at
+		        s.id, s.title, s.kind, s.root_path, s.config, s.enabled, s.scanned_at, w.content_type
 		 FROM tracks t
 		 JOIN works w   ON w.id = t.work_id
 		 JOIN sources s ON s.id = w.source_id
 		 WHERE t.id = ?`, id,
 	).Scan(&t.ID, &t.WorkID, &t.Ordinal, &t.Title, &t.FilePath, &t.ByteSize, &t.DurationMS,
-		&s.ID, &s.Title, &s.Kind, &s.RootPath, &s.Config, &enabled, &scanned)
+		&s.ID, &s.Title, &s.Kind, &s.RootPath, &s.Config, &enabled, &scanned, &s.ContentType)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Track{}, Source{}, ErrNotFound
 	}

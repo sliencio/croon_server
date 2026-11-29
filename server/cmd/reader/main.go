@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -102,7 +103,7 @@ func main() {
 		logger.Error("install music plugin presets", "err", err)
 		os.Exit(1)
 	}
-	scan := scanner.New(catRepo, prober, cfg.ScanWorkers, logger).WithVaultKey(vaultKey)
+	scan := scanner.New(catRepo, prober, cfg.ScanWorkers, logger).WithVaultKey(vaultKey).WithDataDir(cfg.DataDir)
 
 	dispatchCtx, stopDispatch := context.WithCancel(context.Background())
 	hooks := webhook.NewDispatcher(catRepo, logger)
@@ -118,7 +119,10 @@ func main() {
 	hlsManager := hls.NewManager(cfg.DataDir, logger)
 	hlsManager.StartGC(dispatchCtx)
 
+	var apiWorkers sync.WaitGroup
 	handler := httpapi.New(httpapi.Options{
+		Background:  dispatchCtx,
+		Workers:     &apiWorkers,
 		DB:          db,
 		Tokens:      tok,
 		Scanner:     scan,
@@ -203,6 +207,7 @@ func main() {
 	// 先通知后台任务退出，等它们收尾，最后才由 defer 关闭数据库。
 	// 顺序反了会看到 "database is closed" 的告警。
 	stopDispatch()
+	apiWorkers.Wait()
 	scan.Wait()
 }
 
@@ -258,7 +263,7 @@ func applyPendingRestore(dataDir string, logger *slog.Logger) error {
 		switch {
 		case name == ".restore-staging", name == pendingRestoreFile,
 			strings.HasPrefix(name, ".pre-restore-"),
-			cacheDirs[name]:
+			restorePreservedDirs[name]:
 			continue
 		}
 		if err := os.Rename(filepath.Join(dataDir, name), filepath.Join(aside, name)); err != nil {
@@ -289,11 +294,12 @@ func applyPendingRestore(dataDir string, logger *slog.Logger) error {
 
 const pendingRestoreFile = "restore-pending.tar.gz"
 
-// 这些目录是缓存，恢复时保留原地不动。
-var cacheDirs = map[string]bool{
+// 缓存和定时归档在恢复时保留原地。
+var restorePreservedDirs = map[string]bool{
 	"hls":       true,
 	"transcode": true,
 	"temp":      true,
+	"backups":   true,
 }
 
 // resolveJWTSecret 优先用环境变量；没配就每次启动随机生成。

@@ -1368,3 +1368,13 @@ main { padding: 0 40px calc(var(--player-h) + 38px); }
 .login button[type="submit"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
 .login button[type="submit"]:hover { background: var(--accent); filter: brightness(1.08); }
 .home-trend .compact-empty { padding: 0; text-align: start; }
+
+.ebook-modal { width: min(58rem, 94vw); }
+.ebook-modal input, #series-order, #podcast-settings input { width: 8rem; }
+.ebook-pdf { width: 100%; height: min(66vh, 55rem); border: 0; }
+.ebook-text { max-height: 62vh; overflow: auto; white-space: pre-wrap; line-height: 1.65; }
+.podcast-subscriptions { margin-top: .75rem; }
+.podcast-episode { padding-block: .5rem; }
+.podcast-episode p { margin: .25rem 0 0; }
+.podcast-player { max-width: 90vw; }
+.podcast-player audio { display: block; max-width: 100%; margin-block: .75rem; }
