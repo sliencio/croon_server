@@ -197,6 +197,7 @@ func New(opts Options) http.Handler {
 	mux.HandleFunc("PUT /podcasts/{id}/settings", s.requireAuth(s.configurePodcast))
 	mux.HandleFunc("DELETE /podcasts/{id}", s.requireAuth(s.unsubscribePodcast))
 	mux.HandleFunc("POST /podcasts/{id}/refresh", s.requireAuth(s.refreshPodcast))
+	mux.HandleFunc("GET /podcasts/episodes", s.requireAuth(s.podcastEpisodes))
 	mux.HandleFunc("GET /podcasts/{id}/episodes", s.requireAuth(s.podcastEpisodes))
 	mux.HandleFunc("GET /podcast-queue", s.requireAuth(s.podcastEpisodes))
 	mux.HandleFunc("PATCH /podcast-episodes/{id}", s.requireAuth(s.updatePodcastEpisode))

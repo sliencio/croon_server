@@ -349,15 +349,20 @@ async function listAll(path, key, params = {}) {
   }
 }
 
-function modeSwitch() {
+function modeSwitch(includePodcasts = false, podcastSelected = false) {
   return `<div class="mode-switch" role="group" aria-label="${htmlText("内容类型")}">
-    <button data-mode="audiobook" class="${state.contentType === 'audiobook' ? 'active' : ''}">${htmlText("有声书")}</button>
-    <button data-mode="music" class="${state.contentType === 'music' ? 'active' : ''}">${htmlText("音乐")}</button>
+    <button data-mode="audiobook" class="${!podcastSelected && state.contentType === 'audiobook' ? 'active' : ''}">${htmlText("有声书")}</button>
+    <button data-mode="music" class="${!podcastSelected && state.contentType === 'music' ? 'active' : ''}">${htmlText("音乐")}</button>
+    ${includePodcasts ? `<button data-mode="podcasts" class="${podcastSelected ? 'active' : ''}">${htmlText("播客")}</button>` : ''}
   </div>`;
 }
 
 function bindMode(root) {
   $$('[data-mode]', root).forEach((button) => button.addEventListener('click', () => {
+    if (button.dataset.mode === 'podcasts') {
+      loadPodcasts().catch(ex => toast(ex.message));
+      return;
+    }
     state.contentType = button.dataset.mode;
     localStorage.setItem('croon.contentType', state.contentType);
     if (state.view === 'home') loadHome().catch((ex) => toast(ex.message));
@@ -440,7 +445,7 @@ async function loadMusicLibrary(tab = state.musicTab || 'songs', artist = '') {
   const names = { songs: tr("歌曲"), albums: tr("专辑"), artists: tr("歌手"), playlists: tr("歌单") };
   const headings = { songs: "全部歌曲", albums: "全部专辑", artists: "全部歌手", playlists: "全部歌单" };
   const counts = { songs: "{0} 首歌曲", albums: "{0} 张专辑", artists: "{0} 位歌手", playlists: "{0} 个歌单" };
-  root.innerHTML = `<div class="page-heading"><div><h1>${htmlText("音乐库")}</h1><p class="muted">${htmlText("所有你喜欢的声音，都在这里。")}</p></div>${modeSwitch()}</div>
+  root.innerHTML = `<div class="page-heading"><div><h1>${htmlText("音乐库")}</h1><p class="muted">${htmlText("所有你喜欢的声音，都在这里。")}</p></div>${modeSwitch(true)}</div>
     <div class="music-tabs">${Object.entries(names).map(([key, label]) => `<button data-tab="${key}" class="${tab === key ? 'active' : ''}">${label}</button>`).join('')}</div>
     <div class="library-tools"><input id="music-search" value="${esc(q)}" placeholder="${htmlText("搜索歌曲、专辑或歌手")}"><span class="muted">${artist ? tr("歌手：{0}", (esc(artist))) : ''}</span>${tab === 'songs' && data.length ? "<button id=\"play-all\" class=\"primary\">" + htmlText("▶　播放全部") + "</button>" : ''}${state.member.admin ? "<button id=\"music-scrape-all\">" + htmlText("一键刮削音乐") + "</button>" : ''}</div>
     ${state.member.admin ? scrapeProgressHTML('music') : ''}
@@ -740,7 +745,7 @@ function renderShelf() {
   ];
 
   root.innerHTML = `
-    <div class="page-heading"><div><h1>${htmlText("有声书库")}</h1><p class="muted">${htmlText("收藏的故事，都在这里。")}</p></div>${modeSwitch()}</div>
+    <div class="page-heading"><div><h1>${htmlText("有声书库")}</h1><p class="muted">${htmlText("收藏的故事，都在这里。")}</p></div>${modeSwitch(true)}</div>
     <div class="section-heading"><h2>${htmlText("我的书架")}</h2><div class="shelf-filter"><label for="shelf-source">${htmlText("来源")}</label><select id="shelf-source"><option value="">${htmlText("全部书库")}</option>${state.shelfSources.map(src => `<option value="${src.id}"${String(src.id) === state.shelfSource ? ' selected' : ''}>${esc(src.title)}</option>`).join('')}</select><span class="muted">${htmlText("{0} 部作品", (visibleWorks.length))}</span></div></div>
     ${shelfBarHTML()}
     ${cards.length
@@ -1979,49 +1984,58 @@ async function loadLibrary() {
   loadRootOptions();
 
   const sources = await api('/library/sources');
-  const sourceRows = sources.sources.map((s) => `
-    <div class="source-item">
-      <div class="row">
-        <span class="grow"><strong>${esc(s.title)}</strong><br>
-          <span class="muted">${esc(s.root_path)}</span></span>
-        <span class="muted">${s.content_type === 'music' ? tr("音乐") : tr("有声书")} · ${kindLabel(s.kind)} · ${s.layout === 'book' ? tr("按书") : tr("按目录")}</span>
-        <span class="muted">${s.scanned_at ? htmlText("已扫描：{0}", esc(s.scanned_at.slice(0, 10))) : tr("未扫描")}</span>
-        <button data-scan="${s.id}">${htmlText("扫描")}</button>
-        <button data-scan-schedule="${s.id}">${htmlText("定时扫描")}</button>
-        <button data-edit-source="${s.id}">${htmlText("编辑")}</button>
-        <button data-del-source="${s.id}" class="ghost">${htmlText("删除")}</button>
-      </div>
-      <div class="row scan-line" data-progress="${s.id}" hidden>
-        <span class="muted scan-label" style="min-width:130px">${htmlText("准备中…")}</span>
-        <div class="progress-track" style="flex:1;margin:0">
-          <div class="progress-fill" style="width:0%"></div>
+  const sourceCard = (s) => `
+    <article class="management-card">
+      <div class="management-card-main">
+        <div class="management-card-info">
+          <strong>${esc(s.title)}</strong>
+          <div class="muted management-path" title="${esc(s.root_path)}">${esc(s.root_path)}</div>
+          <div class="muted management-meta">${kindLabel(s.kind)}
+            · ${s.layout === 'book' ? tr("按书") : tr("按目录")}
+            · ${s.scanned_at ? htmlText("已扫描：{0}", esc(s.scanned_at.slice(0, 10))) : tr("未扫描")}
+            ${s.enabled === false ? ' · ' + htmlText("已停用") : ''}</div>
+        </div>
+        <div class="management-actions">
+          <button data-scan="${s.id}" ${s.enabled === false ? 'disabled' : ''}>${htmlText("扫描")}</button>
+          <details class="row-actions"><summary>${htmlText("更多")}</summary>
+            <div class="row-action-menu">
+              <button data-edit-source="${s.id}">${htmlText("编辑")}</button>
+              <button data-scan-schedule="${s.id}">${htmlText("定时扫描")}</button>
+              <button data-del-source="${s.id}" class="danger">${htmlText("删除")}</button>
+            </div>
+          </details>
         </div>
       </div>
-    </div>`).join('');
+      <div class="row scan-line" data-progress="${s.id}" hidden>
+        <span class="muted scan-label">${htmlText("准备中…")}</span>
+        <div class="progress-track"><div class="progress-fill"></div></div>
+      </div>
+    </article>`;
+  const groups = [['audiobook', "有声书"], ['music', "音乐"]]
+    .map(([type, name]) => ({name, sources: sources.sources.filter(s => (s.content_type || 'audiobook') === type)}))
+    .filter(group => group.sources.length);
 
   root.innerHTML = `
-    <div class="panel">
-      <h2>${htmlText("媒体源")}</h2>
-      <p class="muted">${htmlText("添加时先选内容类型：音乐源按目录组织（一个目录是一张专辑，里面的音频是歌曲）；\n        有声书源可以选择按书或按目录分组。")}</p>
-      ${sourceRows || "<p class=\"empty\">" + htmlText("还没有媒体源") + "</p>"}
-
-      <div class="row" style="margin-top:14px">
-        <input id="new-source-title" placeholder="${htmlText("名称")}" style="width:120px">
-        <select id="new-source-content">
+    <div class="page-heading"><h1>${htmlText("媒体库管理")}</h1></div>
+    <details class="panel source-add">
+      <summary>${htmlText("添加媒体源")}</summary>
+      <div class="source-form">
+        <label>${htmlText("名称")}<input id="new-source-title"></label>
+        <label>${htmlText("内容类型")}<select id="new-source-content">
           <option value="audiobook">${htmlText("有声书")}</option>
           <option value="music">${htmlText("音乐")}</option>
-        </select>
-        <select id="new-source-kind">
+        </select></label>
+        <label>${htmlText("媒体源类型")}<select id="new-source-kind">
           <option value="local">${htmlText("本地目录")}</option>
           <option value="strm">${htmlText("STRM 目录")}</option>
           <option value="webdav">WebDAV</option>
-        </select>
-        <select id="new-source-layout">
+        </select></label>
+        <label>${htmlText("分组方式")}<select id="new-source-layout">
           <option value="book">${htmlText("按书目录")}</option>
           <option value="dir">${htmlText("按音频目录")}</option>
-        </select>
-        <input id="new-source-target" placeholder="/path/to/audiobooks" class="grow" list="root-options"
-          name="croon-source-path" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+        </select></label>
+        <label class="source-target">${htmlText("地址")}<input id="new-source-target" list="root-options"
+          name="croon-source-path" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
       </div>
       <div class="row" id="webdav-extra" hidden>
         <input id="new-source-user" placeholder="${htmlText("用户名（可选）")}" style="width:150px"
@@ -2033,7 +2047,11 @@ async function loadLibrary() {
         <button id="add-source" class="primary">${htmlText("添加")}</button>
         <span class="muted" id="layout-hint"></span>
       </div>
-    </div>
+    </details>
+    ${groups.length ? groups.map(group => `<section class="management-group">
+      <h2>${htmlText(group.name)}</h2>
+      <div class="management-list">${group.sources.map(sourceCard).join('')}</div>
+    </section>`).join('') : `<p class="empty">${htmlText("还没有媒体源")}</p>`}
   `;
 
   $$('[data-scan-schedule]', root).forEach(btn => btn.onclick = () =>
@@ -2295,18 +2313,26 @@ async function loadPlugins() {
       ? `WASM · ${Math.max(1, Math.round(p.wasm_size / 1024))} KB`
       : `HTTP · ${esc(p.base_url)}`;
     return `
-      <div class="row">
-        <span class="grow"><strong>${esc(p.name)}</strong><br>
-          <span class="muted">${detail}</span></span>
-        <select data-type-plugin="${p.id}" aria-label="${htmlText("插件适用类型")}"><option value="audiobook"${p.content_type === 'audiobook' ? ' selected' : ''}>${htmlText("有声书")}</option><option value="music"${p.content_type === 'music' ? ' selected' : ''}>${htmlText("音乐")}</option></select>
-        <label><input type="radio" name="default-${p.content_type}" data-default-plugin="${p.id}"${p.scrape_default ? ' checked' : ''}> ${htmlText("默认")}</label>
-        <span class="muted">${p.enabled ? tr("已启用") : tr("已停用")}</span>
-        <span class="muted">${p.last_seen ? htmlText("上次使用：{0}", esc(p.last_seen.slice(0, 10))) : tr("还没用过")}</span>
-        <button data-toggle-plugin="${p.id}" data-enabled="${p.enabled ? 1 : 0}">${p.enabled ? tr("停用") : tr("启用")}</button>
-        <button data-config-plugin="${p.id}">${htmlText("配置")}</button>
-        ${p.kind === 'wasm' ? `<button data-replace-plugin="${p.id}">${htmlText("替换文件")}</button>` : ''}
-        <button data-del-plugin="${p.id}" class="ghost">${htmlText("删除")}</button>
-      </div>`;
+      <article class="management-card">
+        <div class="management-card-main">
+          <div class="management-card-info"><strong>${esc(p.name)}</strong>
+            <div class="management-path muted">${detail}</div>
+            <div class="management-meta muted">${p.enabled ? tr("已启用") : tr("已停用")}</div>
+          </div>
+          <div class="management-actions">
+            <select data-type-plugin="${p.id}" aria-label="${htmlText("插件适用类型")}"><option value="audiobook"${p.content_type === 'audiobook' ? ' selected' : ''}>${htmlText("有声书")}</option><option value="music"${p.content_type === 'music' ? ' selected' : ''}>${htmlText("音乐")}</option></select>
+            <label><input type="radio" name="default-${p.content_type}" data-default-plugin="${p.id}"${p.scrape_default ? ' checked' : ''}> ${htmlText("默认")}</label>
+            <details class="row-actions"><summary>${htmlText("更多")}</summary>
+              <div class="row-action-menu">
+                <button data-toggle-plugin="${p.id}" data-enabled="${p.enabled ? 1 : 0}">${p.enabled ? tr("停用") : tr("启用")}</button>
+                <button data-config-plugin="${p.id}">${htmlText("配置")}</button>
+                ${p.kind === 'wasm' ? `<button data-replace-plugin="${p.id}">${htmlText("替换文件")}</button>` : ''}
+                <button data-del-plugin="${p.id}" class="danger">${htmlText("删除")}</button>
+              </div>
+            </details>
+          </div>
+        </div>
+      </article>`;
   }).join('');
 
   root.innerHTML = `
@@ -2316,7 +2342,7 @@ async function loadPlugins() {
       <div class="row"><button data-scrape-all="audiobook" class="primary">${htmlText("刮削所有书籍")}</button><button data-scrape-all="music">${htmlText("一键刮削音乐")}</button></div>
       ${scrapeProgressHTML('audiobook')}
       ${scrapeProgressHTML('music')}
-      ${pluginRows || "<p class=\"empty\">" + htmlText("还没有安装插件") + "</p>"}
+      <div class="management-list">${pluginRows || "<p class=\"empty\">" + htmlText("还没有安装插件") + "</p>"}</div>
 
       <div class="row" style="margin-top:14px">
         <input id="new-wasm-name" placeholder="${htmlText("插件名称")}" style="width:150px">

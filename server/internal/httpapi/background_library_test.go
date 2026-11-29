@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -126,7 +127,7 @@ func TestPodcastRefreshAndRetention(t *testing.T) {
 	if err != nil || title != "Test podcast" || len(episodes) != 2 || episodes[0].Audio != "https://podcast.example/first.mp3" {
 		t.Fatalf("feed=%q episodes=%v err=%v", title, episodes, err)
 	}
-	if err := s.saveFeed(ctx, 1, 0, feedURL, title, jobSettings{Interval: 1, Keep: 1}, episodes); err != nil {
+	if _, err := s.saveFeed(ctx, 1, 0, feedURL, title, jobSettings{Interval: 1, Keep: 1}, episodes); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`UPDATE podcast_feeds SET last_check=''; UPDATE podcast_episodes SET queued_at=12,offset_seconds=42 WHERE guid='ep1'`); err != nil {
@@ -165,5 +166,41 @@ func TestPodcastRejectsNonPublicAddresses(t *testing.T) {
 	}
 	if !publicPodcastIP(netip.MustParseAddr("1.1.1.1")) {
 		t.Error("rejected public address")
+	}
+}
+
+func TestPodcastStreamsRangesWithoutDownloading(t *testing.T) {
+	original := podcastHTTP
+	t.Cleanup(func() { podcastHTTP = original })
+	var requested, method string
+	podcastHTTP = &http.Client{Transport: testPodcastTransport(func(r *http.Request) (*http.Response, error) {
+		requested, method = r.Header.Get("Range"), r.Method
+		mimeType := "audio/mpeg"
+		if r.URL.Path == "/invalid" {
+			mimeType = "text/html"
+		}
+		return &http.Response{
+			StatusCode: http.StatusPartialContent, ContentLength: 4,
+			Header: http.Header{"Content-Type": {mimeType}, "Content-Range": {"bytes 1-4/5"}, "Accept-Ranges": {"bytes"}},
+			Body:   io.NopCloser(strings.NewReader("udio")),
+		}, nil
+	})}
+	s := Server{}
+	for _, verb := range []string{http.MethodGet, http.MethodHead} {
+		req := httptest.NewRequest(verb, "/", nil)
+		req.Header.Set("Range", "bytes=1-4")
+		out := httptest.NewRecorder()
+		s.streamPodcast(out, req, "https://podcast.example/audio")
+		if requested != "bytes=1-4" || method != verb || out.Code != 206 || out.Header().Get("Content-Range") != "bytes 1-4/5" {
+			t.Fatalf("range response = %d, %v, received %s %s", out.Code, out.Header(), method, requested)
+		}
+		if (verb == http.MethodGet && out.Body.String() != "udio") || (verb == http.MethodHead && out.Body.Len() != 0) {
+			t.Fatalf("unexpected %s body %q", verb, out.Body.String())
+		}
+	}
+	out := httptest.NewRecorder()
+	s.streamPodcast(out, httptest.NewRequest("GET", "/", nil), "https://podcast.example/invalid")
+	if out.Code != 502 {
+		t.Fatalf("accepted non-audio content: status %d", out.Code)
 	}
 }

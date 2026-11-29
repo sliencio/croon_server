@@ -46,6 +46,24 @@ func TestPodcastEpisodeOwnershipAndQueue(t *testing.T) {
 			t.Fatalf("episode progress = %v", queue[0])
 		}
 	}
+	for _, path := range []string{"/podcasts/episodes", "/podcasts/episodes?view=continue"} {
+		for _, member := range []struct {
+			token string
+			want  int
+		}{{ownerToken, 1}, {otherToken, 0}} {
+			resp := h.doJSON(t, "GET", path, nil, member.token)
+			body := decode[map[string][]episode](t, resp)
+			if got := len(body["episodes"]); got != member.want {
+				t.Fatalf("%s: got %d episodes, want %d", path, got, member.want)
+			}
+		}
+	}
+	h.doJSON(t, "PATCH", "/podcast-episodes/1", map[string]any{"offset_seconds": 45, "finished": true}, ownerToken)
+	resp = h.doJSON(t, "GET", "/podcasts/episodes?view=continue", nil, ownerToken)
+	if len(decode[map[string][]episode](t, resp)["episodes"]) != 0 {
+		t.Fatal("finished episode still appears in continue listening")
+	}
+
 }
 
 func TestScheduleRoutesRequireAdministrator(t *testing.T) {
