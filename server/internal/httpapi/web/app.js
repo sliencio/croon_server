@@ -2082,7 +2082,7 @@ function openMusicScrape(workID) {
   showModal(`<h3>${workID ? tr("刮削目录中的歌曲") : tr("一键刮削音乐")}</h3>
     <label>${htmlText("刮削插件")} <select id="music-scrape-plugin"></select></label>
     <label>${htmlText("同时刮削")} <input id="music-scrape-concurrency" type="number" min="1" max="8" step="1" value="4"> ${htmlText("首")}</label>
-    <label class="check-item"><input id="music-scrape-fallback" type="checkbox" checked> ${htmlText("无匹配时尝试其他音乐插件")}</label>
+    <label class="check-item"><input id="music-scrape-fallback" type="checkbox" checked> ${htmlText("用其他音乐插件补齐封面和歌词")}</label>
     <p id="music-scrape-status" class="muted" role="status">${htmlText("正在读取插件…")}</p>
     <div class="scrape-footer"><button id="music-scrape-close">${htmlText("关闭")}</button><button id="music-scrape-start" class="primary" disabled>${htmlText("开始刮削")}</button></div>`, async back => {
     const start = $('#music-scrape-start', back);
