@@ -35,13 +35,15 @@ func ReadMusicTags(ctx context.Context, path string) MusicTags {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, prober.Bin, "-v", "error",
-		"-protocol_whitelist", "file", "-show_entries", "format=duration:format_tags=title,artist,album",
+		"-protocol_whitelist", "file", "-select_streams", "a:0",
+		"-show_entries", "format=duration:format_tags=title,artist,album:stream_tags=title,artist,album",
 		"-of", "json", path).Output()
 	if err != nil {
 		return MusicTags{}
 	}
 	var probe struct {
-		Format struct {
+		Streams []struct{ Tags MusicTags }
+		Format  struct {
 			Duration string
 			Tags     MusicTags
 		}
@@ -50,6 +52,18 @@ func ReadMusicTags(ctx context.Context, path string) MusicTags {
 		return MusicTags{}
 	}
 	tags := probe.Format.Tags
+	if len(probe.Streams) > 0 {
+		audioTags := probe.Streams[0].Tags
+		if strings.TrimSpace(tags.Title) == "" {
+			tags.Title = audioTags.Title
+		}
+		if strings.TrimSpace(tags.Artist) == "" {
+			tags.Artist = audioTags.Artist
+		}
+		if strings.TrimSpace(tags.Album) == "" {
+			tags.Album = audioTags.Album
+		}
+	}
 	if seconds, err := strconv.ParseFloat(probe.Format.Duration, 64); err == nil && seconds > 0 && seconds < float64((24*time.Hour)/time.Second) {
 		tags.DurationMS = int64(seconds * 1000)
 	}
