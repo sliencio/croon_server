@@ -166,20 +166,10 @@ func (r *Repo) CreateWasmPlugin(ctx context.Context, name string, binary []byte,
 	}
 	defer tx.Rollback()
 
-	res, err := tx.ExecContext(ctx,
-		`INSERT INTO plugins (name, kind, base_url, token, config, capabilities, enabled, created_at)
-		 VALUES (?, ?, '', '', ?, ?, 1, ?)`,
-		name, PluginKindWasm, config, `["scrape"]`, nowISO())
+	id, err := insertWasmPlugin(ctx, tx, Plugin{
+		Name: name, Config: config, Enabled: true, ContentType: ContentAudiobook,
+	}, binary)
 	if err != nil {
-		return Plugin{}, err
-	}
-	id, err := res.LastInsertId()
-	if err != nil {
-		return Plugin{}, err
-	}
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO plugin_wasm (plugin_id, binary, size, updated_at) VALUES (?, ?, ?, ?)`,
-		id, binary, len(binary), nowISO()); err != nil {
 		return Plugin{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -190,6 +180,25 @@ func (r *Repo) CreateWasmPlugin(ctx context.Context, name string, binary []byte,
 		ID: id, Name: name, Kind: PluginKindWasm, Config: config,
 		Capabilities: []string{"scrape"}, Enabled: true, WasmSize: int64(len(binary)),
 	}, nil
+}
+
+func insertWasmPlugin(ctx context.Context, tx *sql.Tx, p Plugin, binary []byte) (int64, error) {
+	now := nowISO()
+	res, err := tx.ExecContext(ctx,
+		`INSERT INTO plugins (name, kind, base_url, token, config, capabilities, enabled, created_at, content_type, scrape_default)
+		 VALUES (?, ?, '', '', ?, '["scrape"]', ?, ?, ?, ?)`,
+		p.Name, PluginKindWasm, p.Config, p.Enabled, now, p.ContentType, p.ScrapeDefault)
+	if err != nil {
+		return 0, err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return 0, err
+	}
+	_, err = tx.ExecContext(ctx,
+		`INSERT INTO plugin_wasm (plugin_id, binary, size, updated_at) VALUES (?, ?, ?, ?)`,
+		id, binary, len(binary), now)
+	return id, err
 }
 
 // ReplacePluginWasm 换掉已注册插件的二进制（升级插件用）。
