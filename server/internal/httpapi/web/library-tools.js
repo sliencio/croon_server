@@ -115,7 +115,7 @@ function loadEmbeddedChapters(playback, track) {
 
 function bindEmbeddedChapterRows(content, chapters) {
   content.innerHTML = chapters.map((chapter, index) => `<button class="now-row" data-chapter-offset="${chapter.start_ms}">
-    <span>${index + 1}</span><strong>${esc(chapter.title || chapterText(index + 1))}</strong><small>${fmtDur(chapter.end_ms - chapter.start_ms)}</small></button>`).join('');
+    <span>${index + 1}</span><strong>${esc(chapterText(index + 1))}</strong><small>${fmtDur(chapter.end_ms - chapter.start_ms)}</small></button>`).join('');
   $$('[data-chapter-offset]', content).forEach(button => button.onclick = () => {
     audio.currentTime = Number(button.dataset.chapterOffset) / 1000;
     savePosition();

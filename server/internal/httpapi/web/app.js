@@ -380,7 +380,7 @@ async function loadHome() {
   ]);
   if (type !== state.contentType) return;
   const chapters = new Map(((activity && activity.items) || []).map((row) => [row.work.id, row.chapter_ordinal]));
-  const chapterOf = (row) => music ? '' : chapterText(chapters.get(row.work.id), row.work.track_count);
+  const chapterOf = (row) => music ? '' : chapterText(row.chapter_ordinal || chapters.get(row.work.id), row.work.track_count);
   const root = $('#view-home');
   const item = (recent.items || [])[0];
   const music = type === 'music';
@@ -582,7 +582,7 @@ function recentRowHTML(item) {
       ${coverHTML(w, 'cover recent-list-cover')}
       <span class="grow recent-list-body">
         <strong>${esc(w.title)}</strong>
-        <span class="muted"> ${esc([w.narrator || w.author, item.chapter_ordinal ? chapterText(item.chapter_ordinal, w.track_count) : ''].filter(Boolean).join(' · '))}</span>
+        <span class="muted"> ${esc([w.narrator || w.author, chapterText(item.chapter_ordinal)].filter(Boolean).join(' · '))}</span>
         ${device ? `<span class="muted">${deviceIcon(pos)}${esc(device)}</span>` : ''}
         <div class="progress-track" style="max-width:280px;margin-top:6px">
           <div class="progress-fill" style="width:${pct}%"></div>
@@ -1013,20 +1013,29 @@ function renderDetail(detail, collections = state.detailCollections || []) {
   const music = w.content_type === 'music';
   const labels = (detail.labels || []).map((l) => `<span class="muted">#${esc(l)}</span>`).join(' ');
 
-  const allTracks = orderedTracks().map((track, index) => ({ track, index }));
-  const filteredTracks = state.chapterEdit ? allTracks : allTracks.filter(({ track }) => track.title.toLowerCase().includes((state.detailQuery || '').toLowerCase()));
+  const allTracks = orderedTracks().map((track, index) => ({
+    track, index, number: state.chapterEdit ? index + 1 : chapterNo(track, index),
+  }));
+  const query = state.detailQuery || '';
+  const compactQuery = query.normalize('NFKC').replace(/\s+/g, '').toLowerCase();
+  const filteredTracks = state.chapterEdit || !query ? allTracks : allTracks.filter(({ track, number }) => {
+    if (music) return track.title.toLowerCase().includes(query.toLowerCase());
+    if (/^\d+$/.test(compactQuery)) return number === Number(compactQuery);
+    return chapterText(number).normalize('NFKC').replace(/\s+/g, '').toLowerCase().includes(compactQuery);
+  });
   const pages = Math.max(1, Math.ceil(filteredTracks.length / 40));
   state.detailPage = Math.min(state.detailPage || 0, pages - 1);
   const visibleTracks = state.chapterEdit ? filteredTracks : filteredTracks.slice(state.detailPage * 40, (state.detailPage + 1) * 40);
-  const tracksHTML = visibleTracks.map(({ track: t, index: i }) => {
+  const tracksHTML = visibleTracks.map(({ track: t, index: i, number }) => {
     const read = state.readMarks.has(t.id);
     if (state.chapterEdit) {
-      const title = state.chapterDraft.titles.get(t.id) ?? t.title;
       return `
       <div class="track editing${read ? ' read' : ''}" data-i="${i}" data-track="${t.id}">
         <input type="checkbox" class="pick-ch" data-ch="${t.id}"${read ? ' checked' : ''}>
-        <span class="track-idx">${i + 1}</span>
-        <input class="ch-title" data-title="${t.id}" value="${esc(title)}">
+        <span class="track-idx">${number}</span>
+        ${music
+          ? `<input class="ch-title" data-title="${t.id}" value="${esc(state.chapterDraft.titles.get(t.id) ?? t.title)}">`
+          : `<span class="track-title">${esc(chapterText(number))}</span>`}
         <span class="track-dur">${fmtDur(t.duration_ms)}</span>
         <span class="ch-move">
           <button class="ghost" data-move="${t.id}" data-dir="-1" title="${htmlText("上移")}"${i === 0 ? ' disabled' : ''}>↑</button>
@@ -1036,8 +1045,8 @@ function renderDetail(detail, collections = state.detailCollections || []) {
     }
     return `
       <div class="track${read ? ' read' : ''}" data-i="${i}" data-track="${t.id}">
-        <span class="track-idx">${t.ordinal}</span>
-        <span class="track-title">${esc(t.title)}${read ? "<span class=\"read-tag\">" + htmlText("已读") + "</span>" : ''}</span>
+        <span class="track-idx">${number}</span>
+        <span class="track-title">${esc(music ? t.title : chapterText(number))}${read ? "<span class=\"read-tag\">" + htmlText("已读") + "</span>" : ''}</span>
         <span class="track-dur">${fmtDur(t.duration_ms)}</span>
         <button class="ghost" data-play="${i}">${htmlText("播放")}</button>
       </div>`;
@@ -1278,7 +1287,7 @@ function bindChapterBar(root, detail) {
       state.chapterEdit = true;
       state.chapterDraft = {
         order: state.tracks.map((t) => t.id),
-        titles: new Map(state.tracks.map((t) => [t.id, t.title])),
+        titles: new Map(),
       };
       renderDetail(detail, state.detailCollections || []);
     });

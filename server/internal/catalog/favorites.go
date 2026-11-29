@@ -109,9 +109,10 @@ func (r *Repo) ListFavorites(ctx context.Context, memberID int64, sourceIDs []in
 }
 
 type Recent struct {
-	Work     Work
-	Position Position
-	Song     *Song
+	Work           Work
+	Position       Position
+	Song           *Song
+	ChapterOrdinal int
 }
 
 func (r *Repo) ListRecent(ctx context.Context, memberID int64, sourceIDs []int64, contentType string, limit, offset int) ([]Recent, int, error) {
@@ -137,9 +138,11 @@ func (r *Repo) ListRecent(ctx context.Context, memberID int64, sourceIDs []int64
 
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT `+workColumnsAliased+`,
-		        l.track_id, l.offset_ms, l.revision, l.finished, l.touched_at, l.platform, l.device_name
+		        l.track_id, l.offset_ms, l.revision, l.finished, l.touched_at, l.platform, l.device_name,
+		        COALESCE(t.ordinal, 0)
 		 FROM listening l
 		 JOIN works w ON w.id = l.work_id
+		 LEFT JOIN tracks t ON t.id = l.track_id AND t.work_id = w.id AND w.content_type = 'audiobook'
 		 WHERE l.member_id = ?`+clause+`
 		 ORDER BY l.touched_at DESC
 		 LIMIT ? OFFSET ?`, args...)
@@ -156,7 +159,7 @@ func (r *Repo) ListRecent(ctx context.Context, memberID int64, sourceIDs []int64
 
 		if err := scanAliasedWork(rows, &item.Work,
 			&track, &item.Position.OffsetMS, &item.Position.Revision,
-			&finished, &item.Position.TouchedAt, &item.Position.Device.Platform, &item.Position.Device.Name); err != nil {
+			&finished, &item.Position.TouchedAt, &item.Position.Device.Platform, &item.Position.Device.Name, &item.ChapterOrdinal); err != nil {
 			return nil, 0, err
 		}
 		if track.Valid {

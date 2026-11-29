@@ -70,7 +70,8 @@ func TestRecentReflectsProgress(t *testing.T) {
 	after := h.doJSON(t, http.MethodGet, "/recent", nil, token)
 	body := decode[struct {
 		Items []struct {
-			Work struct {
+			ChapterOrdinal int `json:"chapter_ordinal"`
+			Work           struct {
 				Title string `json:"title"`
 			} `json:"work"`
 			Position struct {
@@ -83,7 +84,7 @@ func TestRecentReflectsProgress(t *testing.T) {
 	if body.Total != 1 {
 		t.Fatalf("recent total = %d, want 1", body.Total)
 	}
-	if body.Items[0].Work.Title != "三体" || body.Items[0].Position.OffsetMS != 2500 {
+	if body.Items[0].Work.Title != "三体" || body.Items[0].Position.OffsetMS != 2500 || body.Items[0].ChapterOrdinal != 1 {
 		t.Fatalf("recent item = %+v", body.Items[0])
 	}
 
