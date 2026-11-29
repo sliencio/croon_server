@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"croon/server/internal/catalog"
@@ -107,5 +108,130 @@ func TestMusicScrapeGroupsTracksWithoutMovingFiles(t *testing.T) {
 	metadata := decode[catalog.MusicMetadata](t, h.doJSON(t, "GET", "/tracks/"+itoa(shared[0].ID)+"/music-metadata", nil, token))
 	if metadata.Lyrics == "" || metadata.Artist != "Singer" {
 		t.Fatalf("metadata: %+v", metadata)
+	}
+}
+
+func TestMusicScrapeCompletesFieldsWithMatchingSources(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	token := h.tokenFor(t, h.seedAdmin(t, "admin", "pw"))
+	root := t.TempDir()
+	writeAudio(t, filepath.Join(root, "Local", "07 - Singer - Track_HQ.mp3"), "audio")
+	writeAudio(t, filepath.Join(root, "Local", "02.mp3"), "audio")
+	resp := h.doJSON(t, "POST", "/library/sources", map[string]string{
+		"title": "Music", "root_path": root, "content_type": "music",
+	}, token)
+	src := decode[struct{ ID int64 }](t, resp)
+	resp = h.doJSON(t, "POST", "/library/sources/"+itoa(src.ID)+"/scan", nil, token)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("scan: %d", resp.StatusCode)
+	}
+	list := decode[struct {
+		Songs []struct {
+			ID    int64
+			Title string
+		}
+	}](t, h.doJSON(t, "GET", "/music/songs", nil, token))
+	if len(list.Songs) != 2 {
+		t.Fatalf("song count: %d", len(list.Songs))
+	}
+	var id, bareNumber int64
+	for _, song := range list.Songs {
+		if song.Title == "02" {
+			bareNumber = song.ID
+		} else {
+			id = song.ID
+		}
+	}
+	if err := h.cat.SetProbeResult(ctx, id, 205000, catalog.ProbeDone); err != nil {
+		t.Fatal(err)
+	}
+
+	cover := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/cover" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte("\x89PNG\r\n\x1a\n"))
+	}))
+	defer cover.Close()
+	const timed = "[00:12.50]Synced"
+	addProvider := func(name string, candidates ...plugin.Candidate) int64 {
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var query plugin.Query
+			if err := json.NewDecoder(r.Body).Decode(&query); err != nil ||
+				query.Title != "Track" || query.Author != "Singer" || query.DurationMS != 205000 ||
+				(name != "primary" && query.Album != "Album") {
+				http.Error(w, "unexpected song query", 400)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"candidates": candidates})
+		}))
+		t.Cleanup(upstream.Close)
+		p, err := h.cat.CreatePlugin(ctx, name, upstream.URL, "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		music := catalog.ContentMusic
+		if _, err := h.cat.UpdatePlugin(ctx, p.ID, catalog.PluginPatch{ContentType: &music}); err != nil {
+			t.Fatal(err)
+		}
+		return p.ID
+	}
+
+	primary := addProvider("primary", plugin.Candidate{
+		Title: "Track", Author: "Singer", Album: "Album", AlbumID: "primary-album", Lyrics: "Plain",
+		CoverURL: cover.URL + "/invalid", DurationMS: 205000,
+	})
+	numberResult := decode[struct {
+		Matched  bool
+		Failures []string
+	}](t, h.doJSON(t, "POST", "/tracks/"+itoa(bareNumber)+"/scrape", map[string]any{"plugin_id": primary}, token))
+	if numberResult.Matched || len(numberResult.Failures) != 0 {
+		t.Fatalf("track without identifying hints should not be sent to providers: %+v", numberResult)
+	}
+	addProvider("wrong version",
+		plugin.Candidate{Title: "Track", Author: "Other", Album: "Album", Lyrics: "[00:01]Cover version"},
+		plugin.Candidate{Title: "Track", Author: "Singer", Album: "Other Album", Lyrics: "[00:01]Different album"},
+		plugin.Candidate{Title: "Track", Author: "Singer", Album: "Album", Lyrics: "[00:01]Short edit", DurationMS: 185000},
+	)
+	addProvider("https cover", plugin.Candidate{
+		Title: "Track", Author: "Singer", Album: "Album", AlbumID: "other-album", CoverURL: cover.URL + "/cover",
+	})
+	addProvider("lyrics", plugin.Candidate{
+		Title: "Track", Author: "Singer", Lyrics: timed, DurationMS: 204000,
+	})
+
+	run := func(fallback bool) []string {
+		t.Helper()
+		resp := h.doJSON(t, "POST", "/tracks/"+itoa(id)+"/scrape", map[string]any{"plugin_id": primary, "fallback": fallback}, token)
+		result := decode[struct {
+			Plugin  string
+			Matched bool
+			Sources []string
+		}](t, resp)
+		if resp.StatusCode != http.StatusOK || !result.Matched || result.Plugin != "primary" {
+			t.Fatalf("scrape: %d, %+v", resp.StatusCode, result)
+		}
+		return result.Sources
+	}
+	if sources := run(false); !slices.Equal(sources, []string{"primary"}) {
+		t.Fatalf("one-source scrape: %v", sources)
+	}
+	first, err := h.cat.TrackMusicMetadata(ctx, id)
+	if err != nil || first.Lyrics != "Plain" || first.CoverPath != nil {
+		t.Fatalf("one-source metadata: %+v, %v", first, err)
+	}
+	if sources := run(true); !slices.Equal(sources, []string{"primary", "https cover", "lyrics"}) {
+		t.Fatalf("multi-source scrape: %v", sources)
+	}
+	combined, err := h.cat.TrackMusicMetadata(ctx, id)
+	if err != nil || combined.Artist != "Singer" || combined.AlbumKey != first.AlbumKey || combined.Lyrics != timed || combined.CoverPath == nil {
+		t.Fatalf("multi-source metadata: %+v, %v", combined, err)
+	}
+	run(false)
+	previous, err := h.cat.TrackMusicMetadata(ctx, id)
+	if err != nil || previous.Lyrics != timed || previous.CoverPath == nil {
+		t.Fatalf("complete metadata lost on rerun: %+v, %v", previous, err)
 	}
 }
