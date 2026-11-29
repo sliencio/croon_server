@@ -110,13 +110,14 @@ func (s *Server) listRecent(w http.ResponseWriter, r *http.Request) {
 	}
 
 	type item struct {
-		Work     workView     `json:"work"`
-		Position positionView `json:"position"`
-		Song     *songView    `json:"song,omitempty"`
+		Work           workView     `json:"work"`
+		Position       positionView `json:"position"`
+		Song           *songView    `json:"song,omitempty"`
+		ChapterOrdinal int          `json:"chapter_ordinal,omitempty"`
 	}
 	views := make([]item, 0, len(items))
 	for _, it := range items {
-		row := item{Work: viewWork(it.Work), Position: viewPosition(it.Position)}
+		row := item{Work: viewWork(it.Work), Position: viewPosition(it.Position), ChapterOrdinal: it.ChapterOrdinal}
 		if it.Song != nil {
 			song := viewSong(*it.Song)
 			row.Song = &song
