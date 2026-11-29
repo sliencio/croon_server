@@ -492,9 +492,9 @@ function groupMusicAlbums(songs) {
   return [...albums.values()].map((album, index) => ({ ...album, index }));
 }
 
-function songCoverHTML(song, className) {
-  if (!song.track_cover) return coverHTML({id: song.work_id, title: song.album_title, cover_path: song.cover_path}, className);
-  return `<div class="${className}"><img src="tracks/${song.id}/cover?token=${encodeURIComponent(state.token)}" alt=""></div>`;
+function songCoverHTML(song, className, tag = 'div') {
+  if (!song.track_cover) return coverHTML({id: song.work_id, title: song.album_title, cover_path: song.cover_path}, className, tag);
+  return `<${tag} class="${className}"><img src="tracks/${song.id}/cover?token=${encodeURIComponent(state.token)}" alt=""></${tag}>`;
 }
 
 function albumCardHTML(album) {
@@ -534,7 +534,7 @@ async function playSong(song, queue, alreadySaved = false) {
     ]);
     const index = tracks.tracks.findIndex((track) => track.id === song.id);
     if (index < 0) throw new Error(tr("歌曲不可用"));
-    await startPlayback(index, 0, false, { work: detail.work, tracks: tracks.tracks, position: detail.position }, true);
+    await startPlayback(index, 0, false, { work: detail.work, tracks: tracks.tracks, position: detail.position, song }, true);
     state.playQueue = queue;
     state.queueIndex = queue.findIndex((item) => item.id === song.id);
     updateNowPlaying();
@@ -625,12 +625,12 @@ function pickResume(savedTrackID, savedOffset) {
 
 /* ---------- 书架 / 收藏 / 最近 ---------- */
 
-function coverHTML(work, className = 'cover') {
+function coverHTML(work, className = 'cover', tag = 'div') {
   if (work.cover_path) {
-    return `<div class="${className}"><img src="works/${work.id}/cover?token=${encodeURIComponent(state.token)}" alt=""></div>`;
+    return `<${tag} class="${className}"><img src="works/${work.id}/cover?token=${encodeURIComponent(state.token)}" alt=""></${tag}>`;
   }
   const initial = esc((work.title || '?').slice(0, 1));
-  return `<div class="${className}">${initial}</div>`;
+  return `<${tag} class="${className}">${initial}</${tag}>`;
 }
 
 function cardHTML(work, progress, selectable = false) {
@@ -1370,6 +1370,64 @@ async function setChaptersRead(detail, read) {
 
 const audio = $('#audio');
 
+function playingSong(playback) {
+  const work = playback.work;
+  const track = playback.tracks[playback.index];
+  const song = playback.song?.id === track.id ? playback.song : {};
+  const metadata = playback.musicMetadata?.id === track.id ? playback.musicMetadata.data : null;
+  const filename = track.title.trim();
+  const cleanTitle = filename.replace(/_(?:h|hq|sq)$/i, '').trim() || filename;
+  const parts = cleanTitle.match(/^(.+?)\s+-\s+(.+)$/);
+  const artist = metadata?.artist || song.artist || work.author;
+  const prefix = parts?.[1].trim();
+  const creditKey = value => value.normalize().toLowerCase().replace(/\s+[_/&]\s+/g, ' & ');
+  const hasArtistPrefix = prefix && (!artist || creditKey(prefix) === creditKey(artist));
+  return {
+    id: track.id,
+    work_id: work.id,
+    title: hasArtistPrefix ? parts[2].trim() : cleanTitle,
+    artist: artist || (hasArtistPrefix ? prefix : ''),
+    album_title: metadata?.album_title || song.album_title || work.title,
+    cover_path: work.cover_path,
+    track_cover: Boolean(metadata?.cover_path || song.track_cover),
+  };
+}
+
+function renderPlayerDetails(playback) {
+  const music = playback.work.content_type === 'music';
+  const cover = $('#p-cover');
+  const title = $('#p-title');
+  cover.hidden = !music;
+  $('#p-details').classList.toggle('player-meta-with-cover', music);
+  if (music) {
+    const song = playingSong(playback);
+    title.textContent = song.title;
+    $('#p-chapter').textContent = [song.artist || tr("未知歌手"), song.album_title].filter(Boolean).join(' · ');
+    const artwork = songCoverHTML(song, 'cover player-song-cover', 'span');
+    if (cover.innerHTML !== artwork) cover.innerHTML = artwork;
+  } else {
+    const {work, tracks, index} = playback;
+    title.textContent = bookLine(work);
+    $('#p-chapter').textContent = chapterText(chapterNo(tracks[index], index), work.track_count || tracks.length);
+    cover.replaceChildren();
+  }
+  title.title = title.textContent;
+}
+
+function loadPlayingSongMetadata(playback, track) {
+  if (playback.musicMetadata?.id === track.id) return;
+  const request = {id: track.id, data: null};
+  playback.musicMetadata = request;
+  api('/tracks/' + track.id + '/music-metadata').then(metadata => {
+    if (state.playback !== playback || playback.musicMetadata !== request) return;
+    request.data = metadata;
+    renderPlayerDetails(playback);
+    if (nowPlaying.open) renderNowPlaying();
+  }).catch(() => {
+    if (playback.musicMetadata === request) playback.musicMetadata = null;
+  });
+}
+
 async function startPlayback(index, offsetMs, fromPlayer = false, suppliedSource = null, saved = false) {
   const source = fromPlayer ? state.playback : suppliedSource || { work: state.current, tracks: state.tracks, position: state.position };
   if (!source || !source.tracks[index]) return;
@@ -1387,8 +1445,8 @@ async function startPlayback(index, offsetMs, fromPlayer = false, suppliedSource
   const resumeAt = Math.max(0, (offsetMs || 0) / 1000);
   loadTrackSource(track, resumeAt, false);
   $('#player').hidden = false;
-  $('#p-title').textContent = music ? track.title : bookLine(source.work);
-  $('#p-chapter').textContent = music ? `${source.work.author || tr("未知歌手")} · ${source.work.title}` : chapterText(chapterNo(track, index), source.work.track_count || source.tracks.length);
+  renderPlayerDetails(state.playback);
+  if (music) loadPlayingSongMetadata(state.playback, track);
   $('#p-dur').textContent = fmtDur(track.duration_ms);
   $('#p-mode').hidden = !music;
   $('#p-back15').hidden = music;
@@ -1576,7 +1634,7 @@ $('#p-rate').addEventListener('change', () => {
 });
 
 const nowPlaying = $('#now-playing');
-let nowTab, nowTrackID, nowMetadata, nowLyrics = [], nowQueue, nowQueueIndex;
+let nowTab, nowTrackID, nowLyrics = [], nowQueue, nowQueueIndex;
 
 function openNowPlaying() {
   if (!state.playback || nowPlaying.open) return;
@@ -1678,22 +1736,15 @@ function updateNowPlaying() {
   const playback = state.playback;
   const track = playback.tracks[playback.index];
   const music = playback.work.content_type === 'music';
+  if (music) loadPlayingSongMetadata(playback, track);
   const queueIndex = state.playQueue ? state.queueIndex : playback.index;
   const queueChanged = nowQueue !== state.playQueue || nowQueueIndex !== queueIndex;
   nowQueue = state.playQueue;
   nowQueueIndex = queueIndex;
   if (nowTrackID !== track.id || !nowTab) {
     nowTrackID = track.id;
-    nowMetadata = null;
     if (music ? !['lyrics', 'queue'].includes(nowTab) : !['chapters', 'about'].includes(nowTab)) {
       nowTab = music ? 'lyrics' : 'chapters';
-    }
-    if (music) {
-      api('/tracks/' + track.id + '/music-metadata').then(metadata => {
-        if (!nowPlaying.open || nowTrackID !== track.id) return;
-        nowMetadata = metadata;
-        renderNowPlaying();
-      }).catch(() => {});
     }
     renderNowPlaying();
   } else if (queueChanged && nowTab === 'queue') {
@@ -1708,12 +1759,12 @@ function renderNowPlaying() {
   const work = playback.work;
   const track = playback.tracks[playback.index];
   const music = work.content_type === 'music';
-  const fullTitle = music ? track.title : bookLine(work);
+  const song = music ? playingSong(playback) : null;
+  const fullTitle = music ? song.title : bookLine(work);
   const title = $('#now-title');
-  title.textContent = fullTitle.split(/[|｜]/, 1)[0].trim() || fullTitle;
+  title.textContent = music ? fullTitle : fullTitle.split(/[|｜]/, 1)[0].trim() || fullTitle;
   title.title = fullTitle;
   const artwork = $('.now-artwork', nowPlaying);
-  const song = {id: track.id, work_id: work.id, album_title: work.title, cover_path: work.cover_path, track_cover: Boolean(nowMetadata?.cover_path)};
   artwork.innerHTML = music ? `<div class="now-record">${songCoverHTML(song, 'cover now-label')}</div><span class="now-arm" aria-hidden="true"></span>` : coverHTML(work, 'cover now-book');
 
   const tabs = music ? [['lyrics', tr("歌词")], ['queue', tr("播放队列")]] : [['chapters', tr("章节")], ['about', tr("作品资料")]];
@@ -1728,7 +1779,8 @@ function renderNowPlaying() {
   const content = $('#now-content');
   content.className = 'now-content-' + nowTab;
   if (nowTab === 'lyrics') {
-    nowLyrics = parseLyrics(nowMetadata?.lyrics);
+    const metadata = playback.musicMetadata;
+    nowLyrics = parseLyrics(metadata?.id === track.id ? metadata.data?.lyrics : '');
     content.innerHTML = nowLyrics.length ? nowLyrics.map(line => `<p>${esc(line.text)}</p>`).join('') : "<p class=\"now-empty\">" + htmlText("暂无歌词") + "</p>";
   } else if (nowTab === 'about') {
     content.innerHTML = `<p>${esc([work.author, work.narrator].filter(Boolean).join(' · '))}</p><p>${esc(work.summary || tr("暂无简介"))}</p>`;
