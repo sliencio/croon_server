@@ -15,34 +15,46 @@ function playPodcast(episode, queue = []) {
   const media = $('audio', player);
   const endpoint = `/podcast-episodes/${episode.id}`;
   media.src = `${endpoint.slice(1)}/audio?token=${encodeURIComponent(state.token)}`;
-  let last = episode.offset_seconds;
+  let last = episode.finished ? 0 : episode.offset_seconds;
+  let lastFinished = episode.finished;
   let writes = Promise.resolve();
-  function save() {
+  function save(finished = false) {
     const offset_seconds = Math.floor(media.currentTime);
-    if (!state.token || !Number.isFinite(offset_seconds) || media.readyState === 0 || offset_seconds === last) return;
+    if (!state.token || !Number.isFinite(offset_seconds) || media.readyState === 0 || (offset_seconds === last && finished === lastFinished)) return;
     last = offset_seconds;
+    lastFinished = finished;
     episode.offset_seconds = offset_seconds;
-    writes = writes.then(() => api(endpoint, {method: 'PATCH', body: {offset_seconds}})).catch(() => {});
+    episode.finished = finished;
+    writes = writes.then(() => api(endpoint, {method: 'PATCH', body: {offset_seconds, finished}})).catch(() => {});
   }
   media.onloadedmetadata = () => { media.currentTime = last < media.duration ? last : 0; };
   media.onplay = () => audio.pause();
   media.ontimeupdate = () => { if (Math.abs(media.currentTime - last) >= 15) save(); };
-  media.onseeked = save;
-  media.onpause = save;
+  media.onseeked = () => save(media.ended);
+  media.onpause = () => save(media.ended);
+  media.onerror = () => toast(tr("播放失败"));
   media.onended = () => {
-    save();
+    save(true);
     const index = queue.findIndex(item => item.id === episode.id);
-    const next = index < 0 ? null : queue.slice(index + 1).find(item => item.downloaded);
+    const next = index < 0 ? null : queue[index + 1];
     if (next) playPodcast(next, queue);
   };
   $('button', player).onclick = () => player.close();
   player.onclose = () => {
-    save();
+    save(media.ended);
     media.pause();
     media.removeAttribute('src');
     media.load();
     player.remove();
-    if (podcastPlayback === player) podcastPlayback = null;
+    if (podcastPlayback === player) {
+      podcastPlayback = null;
+      const route = currentRoute;
+      writes.then(() => {
+        if (!podcastPlayback && route === currentRoute && route?.view === 'podcasts' && state.token) {
+          return loadPodcasts(route.feedID, route.offset);
+        }
+      }).catch(error => toast(error.message));
+    }
   };
   podcastPlayback = player;
   document.body.append(player);
@@ -53,19 +65,24 @@ async function loadPodcasts(feedID = 0, offset = 0) {
   const render = {};
   podcastPage = render;
   const limit = 30;
-  const endpoint = feedID ? `/podcasts/${feedID}/episodes` : '/podcast-queue';
-  const [{feeds}, {episodes}] = await Promise.all([api('/podcasts'), api(`${endpoint}?offset=${offset}&limit=${limit}`)]);
+  const queue = feedID === 'queue';
+  const endpoint = queue ? '/podcast-queue' : feedID ? `/podcasts/${feedID}/episodes` : '/podcasts/episodes';
+  const [{feeds}, {episodes}, continuing] = await Promise.all([
+    api('/podcasts'), api(`${endpoint}?offset=${offset}&limit=${limit}`),
+    feedID === 0 && offset === 0 ? api('/podcasts/episodes?view=continue&limit=5') : null,
+  ]);
   if (podcastPage !== render) return;
   const root = $('#view-podcasts');
   const feed = feeds.find(item => item.id === feedID);
-  root.innerHTML = `<div class="page-heading"><h1>${htmlText("播客")}</h1></div>
+  root.innerHTML = `<div class="page-heading"><h1>${htmlText("播客")}</h1>${modeSwitch(true, true)}</div>
     <section class="panel">
       <form id="subscribe-podcast" class="row">
         <input name="url" class="grow" type="url" required maxlength="4096" aria-label="${htmlText("播客 RSS 地址")}" placeholder="${htmlText("播客 RSS 地址")}">
         <button class="primary">${htmlText("订阅")}</button>
       </form>
       <div class="detail-actions podcast-subscriptions">
-        <button data-feed="0" aria-pressed="${feedID === 0}">${htmlText("播放队列")}</button>
+        <button data-feed="0" aria-pressed="${feedID === 0}">${htmlText("最新节目")}</button>
+        <button data-feed="queue" aria-pressed="${queue}">${htmlText("播放队列")}</button>
         ${feeds.map(item => `<button data-feed="${item.id}" aria-pressed="${item.id === feedID}">${esc(item.title)}</button>`).join('')}
       </div>
     </section>
@@ -80,16 +97,28 @@ async function loadPodcasts(feedID = 0, offset = 0) {
       ${feed.last_check ? `<p class="muted">${htmlText("上次检查：{0}", esc(new Date(feed.last_check).toLocaleString()))}</p>` : ''}
       ${feed.last_error ? `<p class="muted">${esc(feed.last_error)}</p>` : ''}
       </section>` : ''}
+    ${continuing?.episodes.length ? `<section class="panel">
+      <h2>${htmlText("继续收听")}</h2>
+      ${continuing.episodes.map((ep, index) => `<div class="row podcast-episode">
+        <div class="grow"><strong>${esc(ep.title || tr("未命名节目"))}</strong><p class="muted">${esc(ep.feed_title)} · ${fmtDur(ep.offset_seconds * 1000)}</p></div>
+        <button data-continue="${index}">${htmlText("播放")}</button>
+      </div>`).join('')}
+    </section>` : ''}
     <section class="panel">
-      <h2>${htmlText(feed ? "节目" : "播放队列")}</h2>
+      <h2>${htmlText(queue ? "播放队列" : feed ? "节目" : "最新节目")}</h2>
       ${episodes.length ? episodes.map(ep => `<div class="row podcast-episode" data-episode="${ep.id}">
         <div class="grow"><strong>${esc(ep.title || tr("未命名节目"))}</strong>
-          <p class="muted">${ep.published ? esc(new Date(ep.published).toLocaleDateString()) : ''}
-          ${ep.offset_seconds ? ` · ${fmtDur(ep.offset_seconds * 1000)}` : ''}</p></div>
-        ${ep.downloaded ? `<button data-play>${htmlText("播放")}</button><button data-delete-download class="ghost">${htmlText("删除下载")}</button>`
-          : `<button data-download>${htmlText("下载")}</button>`}
-        <button class="ghost" data-queue>${htmlText(ep.queued_at ? "移出队列" : "加入队列")}</button>
-      </div>`).join('') : `<p class="muted">${htmlText(feed ? "暂无节目" : "队列为空")}</p>`}
+          <p class="muted">${[!feed && ep.feed_title, ep.published && new Date(ep.published).toLocaleDateString(),
+            ep.offset_seconds && !ep.finished && fmtDur(ep.offset_seconds * 1000)].filter(Boolean).map(esc).join(' · ')}</p></div>
+        <button data-play>${htmlText("播放")}</button>
+        <details class="row-actions"><summary>${htmlText("更多")}</summary>
+          <div class="row-action-menu">
+            <a class="btn-like" download="${esc(ep.title || tr("未命名节目"))}" href="podcast-episodes/${ep.id}/audio?token=${encodeURIComponent(state.token)}">${htmlText("下载")}</a>
+            ${ep.downloaded ? `<button data-delete-download>${htmlText("删除下载")}</button>` : `<button data-download>${htmlText("缓存到服务器")}</button>`}
+            <button data-queue>${htmlText(ep.queued_at ? "移出队列" : "加入队列")}</button>
+          </div>
+        </details>
+      </div>`).join('') : `<p class="muted">${htmlText(queue ? "队列为空" : "暂无节目")}</p>`}
       <div class="row">
         ${offset > 0 ? `<button data-offset="${Math.max(0, offset - limit)}">${htmlText("上一页")}</button>` : ''}
         ${episodes.length === limit ? `<button data-offset="${offset + limit}">${htmlText("下一页")}</button>` : ''}
@@ -109,9 +138,19 @@ async function loadPodcasts(feedID = 0, offset = 0) {
   const subscribe = $('#subscribe-podcast', root);
   subscribe.onsubmit = event => {
     event.preventDefault();
-    act($('button', subscribe), () => api('/podcasts', {method: 'POST', body: {url: subscribe.elements.url.value}}));
+    const button = $('button', subscribe);
+    button.disabled = true;
+    api('/podcasts', {method: 'POST', body: {url: subscribe.elements.url.value}})
+      .then(result => {
+        if (currentRoute?.view === 'podcasts' && podcastPage === render) return loadPodcasts(result.id);
+      })
+      .catch(error => toast(error.message))
+      .finally(() => { button.disabled = false; });
   };
-  $$('[data-feed]', root).forEach(button => button.onclick = () => loadPodcasts(Number(button.dataset.feed)).catch(error => toast(error.message)));
+  bindMode(root);
+  $$('[data-continue]', root).forEach(button => button.onclick = () =>
+    playPodcast(continuing.episodes[Number(button.dataset.continue)]));
+  $$('[data-feed]', root).forEach(button => button.onclick = () => loadPodcasts(button.dataset.feed === 'queue' ? 'queue' : Number(button.dataset.feed)).catch(error => toast(error.message)));
   $$('[data-offset]', root).forEach(button => button.onclick = () => loadPodcasts(feedID, Number(button.dataset.offset)).catch(error => toast(error.message)));
   if (feed) {
     const settings = $('#podcast-settings', root);
@@ -129,7 +168,7 @@ async function loadPodcasts(feedID = 0, offset = 0) {
   $$('[data-episode]', root).forEach((row, index) => {
     const ep = episodes[index];
     const url = `/podcast-episodes/${ep.id}`;
-    $('[data-play]', row)?.addEventListener('click', () => playPodcast(ep, feedID ? [] : episodes));
+    $('[data-play]', row)?.addEventListener('click', () => playPodcast(ep, queue ? episodes : []));
     $('[data-download]', row)?.addEventListener('click', e => act(e.currentTarget, () => api(url + '/download', {method: 'POST'})));
     $('[data-delete-download]', row)?.addEventListener('click', e => act(e.currentTarget, () => api(url + '/download', {method: 'DELETE'})));
     $('[data-queue]', row).onclick = e => act(e.currentTarget, () => api(url, {method: 'PATCH', body: {queued: !ep.queued_at}}));
