@@ -189,6 +189,9 @@ func (s *Server) scanSource(w http.ResponseWriter, r *http.Request) {
 	}
 
 	result, err := s.scanner.ScanSource(r.Context(), id)
+	if scanConflict(w, err) {
+		return
+	}
 	if errors.Is(err, catalog.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "not_found", "source does not exist")
 		return

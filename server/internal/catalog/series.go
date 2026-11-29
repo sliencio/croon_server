@@ -28,7 +28,7 @@ func (r *Repo) WorksInCollection(ctx context.Context, collectionID int64, source
 		`SELECT `+workColumnsAliased+`
 		 FROM works w
 		 WHERE w.collection_id = ?`+clause+`
-		 ORDER BY w.title, w.id
+		 ORDER BY w.series_order IS NULL, w.series_order, w.title, w.id
 		 LIMIT ? OFFSET ?`, args...)
 	if err != nil {
 		return nil, 0, err

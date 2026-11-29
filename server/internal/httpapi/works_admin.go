@@ -35,13 +35,14 @@ func (s *Server) patchWork(w http.ResponseWriter, r *http.Request) {
 	}
 
 	patch := catalog.WorkPatch{
-		Title:       body.Title,
-		Author:      body.Author,
-		Narrator:    body.Narrator,
-		Summary:     body.Summary,
-		ContentType: body.ContentType,
-		Collection:  body.CollectionID,
-		ClearColl:   body.ClearCollection,
+		Title:          body.Title,
+		Author:         body.Author,
+		Narrator:       body.Narrator,
+		Summary:        body.Summary,
+		ContentType:    body.ContentType,
+		Collection:     body.CollectionID,
+		ClearColl:      body.ClearCollection,
+		ManualMetadata: true,
 	}
 
 	work, err := s.catalog.UpdateWork(r.Context(), workID, patch)
@@ -104,11 +105,13 @@ func (s *Server) getWorkDetail(w http.ResponseWriter, r *http.Request) {
 		pos = &v
 	}
 
+	order, _ := s.catalog.SeriesOrder(r.Context(), workID)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"work":     viewWork(work),
-		"labels":   labelNames,
-		"favorite": favorite,
-		"position": pos,
+		"series_order": order,
+		"work":         viewWork(work),
+		"labels":       labelNames,
+		"favorite":     favorite,
+		"position":     pos,
 	})
 }
 

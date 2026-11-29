@@ -187,15 +187,16 @@ func (r *Repo) DeleteCollection(ctx context.Context, id int64) error {
 // ---------- 元数据编辑 ----------
 
 type WorkPatch struct {
-	Title       *string
-	Author      *string
-	Narrator    *string
-	Summary     *string
-	Collection  *int64
-	ClearColl   bool
-	CoverPath   *string
-	ClearCover  bool
-	ContentType *string
+	Title          *string
+	Author         *string
+	Narrator       *string
+	Summary        *string
+	Collection     *int64
+	ClearColl      bool
+	CoverPath      *string
+	ClearCover     bool
+	ManualMetadata bool
+	ContentType    *string
 }
 
 func (r *Repo) UpdateWork(ctx context.Context, id int64, p WorkPatch) (Work, error) {
@@ -219,6 +220,18 @@ func (r *Repo) UpdateWork(ctx context.Context, id int64, p WorkPatch) (Work, err
 	if p.Summary != nil {
 		add("summary = ?", *p.Summary)
 	}
+	if p.ManualMetadata {
+		// Mark empty fields the user deliberately cleared. A scan already keeps nonempty fields.
+		locked := 0
+		for index, field := range []*string{p.Author, p.Narrator, p.Summary} {
+			if field != nil && *field == "" {
+				locked |= 1 << index
+			}
+		}
+		if locked != 0 {
+			add("local_metadata_locked = local_metadata_locked | ?", locked)
+		}
+	}
 	if p.ContentType != nil {
 		parsed, ok := ParseContentType(*p.ContentType)
 		if !ok {
@@ -228,8 +241,10 @@ func (r *Repo) UpdateWork(ctx context.Context, id int64, p WorkPatch) (Work, err
 	}
 	switch {
 	case p.ClearColl:
+		sets = append(sets, "series_order = NULL")
 		add("collection_id = ?", sql.NullInt64{})
 	case p.Collection != nil:
+		add("series_order = CASE WHEN collection_id = ? THEN series_order ELSE NULL END", *p.Collection)
 		add("collection_id = ?", *p.Collection)
 	}
 	switch {
