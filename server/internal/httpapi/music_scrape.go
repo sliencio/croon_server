@@ -110,7 +110,7 @@ func (s *Server) scrapeMusicTrack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tags := scanner.ReadMusicTags(ctx, track.FilePath)
-	query, fallbackQuery := musicQueries(title, previous, track, tags)
+	query, alternativeQueries := musicQueries(title, previous, track, tags)
 	scrapeCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	logger := slog.With("category", "plugin", "track_id", track.ID, "title", title)
@@ -145,12 +145,22 @@ func (s *Server) scrapeMusicTrack(w http.ResponseWriter, r *http.Request) {
 		}
 		c, ok := matchMusicTrack(query, items)
 		matchedQuery := query
-		if !ok && len(sources) == 0 && fallbackQuery.Title != "" {
-			// 带连字符的正式曲名仍然可以用完整名称匹配。
-			items, err = s.plugins.ScrapeSource(scrapeCtx, src, fallbackQuery)
-			if err == nil {
-				c, ok = matchMusicTrack(fallbackQuery, items)
-				matchedQuery = fallbackQuery
+		if !ok && len(sources) == 0 {
+			for _, alternative := range alternativeQueries {
+				items, err = s.plugins.ScrapeSource(scrapeCtx, src, alternative)
+				if err == nil {
+					c, ok = matchMusicTrack(alternative, items)
+					if query.Album != "" && alternative.Album == "" && c.DurationMS <= 0 {
+						ok = false
+					}
+					matchedQuery = alternative
+					if ok {
+						break
+					}
+				}
+				if scrapeCtx.Err() != nil {
+					break
+				}
 			}
 		}
 		if !ok {
@@ -233,7 +243,7 @@ func hasTimedLyrics(lyrics string) bool {
 	return musicLyricTimestamp.MatchString(lyrics)
 }
 
-func musicQueries(title string, previous catalog.MusicMetadata, track catalog.Track, tags scanner.MusicTags) (plugin.Query, plugin.Query) {
+func musicQueries(title string, previous catalog.MusicMetadata, track catalog.Track, tags scanner.MusicTags) (plugin.Query, []plugin.Query) {
 	original := firstMusicValue(musicQualitySuffix.ReplaceAllString(strings.TrimSpace(title), ""), title)
 	name := firstMusicValue(musicTrackNumber.ReplaceAllString(original, ""), original)
 	artist, song, found := strings.Cut(name, " - ")
@@ -245,20 +255,47 @@ func musicQueries(title string, previous catalog.MusicMetadata, track catalog.Tr
 	if duration <= 0 {
 		duration = tags.DurationMS
 	}
+	credit := firstMusicValue(tags.Artist, previous.Artist, artist)
+	if parts := strings.Split(artist, " _ "); len(parts) > 1 {
+		for i, part := range parts {
+			parts[i] = strings.TrimSpace(part)
+		}
+		for _, part := range parts {
+			if strings.EqualFold(credit, part) || credit == artist {
+				credit = strings.Join(parts, " & ")
+				break
+			}
+		}
+	}
 	query := plugin.Query{
-		Title: firstMusicValue(tags.Title, song), Author: firstMusicValue(tags.Artist, previous.Artist, artist),
+		Title: firstMusicValue(tags.Title, song), Author: credit,
 		ContentType: catalog.ContentMusic, Album: firstMusicValue(tags.Album, previous.AlbumTitle), DurationMS: duration,
 	}
-	fallback := query
-	fallback.Title = ""
-	if strings.TrimSpace(tags.Title) == "" && (song != name || name != original) {
+	var alternatives []plugin.Query
+	if strings.TrimSpace(tags.Title) != "" && strings.TrimSpace(song) != "" && musicKey(song) != musicKey(query.Title) {
+		fallback := query
+		fallback.Title = strings.TrimSpace(song)
+		alternatives = append(alternatives, fallback)
+	} else if strings.TrimSpace(tags.Title) == "" && (song != name || name != original) {
+		fallback := query
 		fallback.Title = original
 		if song != name {
 			fallback.Title = name
 		}
 		fallback.Author = firstMusicValue(tags.Artist, previous.Artist)
+		alternatives = append(alternatives, fallback)
 	}
-	return query, fallback
+	// An embedded album name may identify an edition the source does not list.
+	// Require a known credit and duration before relaxing that album hint.
+	if strings.TrimSpace(previous.AlbumTitle) == "" && query.Album != "" && query.Author != "" && query.DurationMS > 0 {
+		for _, fallback := range append([]plugin.Query{query}, alternatives...) {
+			fallback.Album = ""
+			if fallback.Author != "" {
+				alternatives = append(alternatives, fallback)
+			}
+		}
+	}
+	return query, alternatives
 }
 
 func musicKey(value string) string {
