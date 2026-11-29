@@ -13,7 +13,43 @@ function resolveLanguage(preferences) {
   return 'en';
 }
 
-const croonLanguage = resolveLanguage([...(navigator.languages || []), navigator.language || '']);
+const croonLanguageNames = {
+  en: 'English',
+  'zh-Hans': '简体中文',
+  'zh-Hant': '繁體中文',
+  es: 'Español',
+  hi: 'हिन्दी',
+  ar: 'العربية',
+  fr: 'Français',
+  pt: 'Português',
+  ru: 'Русский',
+  ja: '日本語',
+  de: 'Deutsch',
+};
+const languageKey = 'croon.language';
+let languagePreference = 'system';
+
+try {
+  const saved = localStorage.getItem(languageKey);
+  if (Object.hasOwn(croonLanguageNames, saved)) languagePreference = saved;
+} catch (_) { /* The browser may disable local storage. */ }
+
+function activeLanguage() {
+  return languagePreference === 'system'
+    ? resolveLanguage([...(navigator.languages || []), navigator.language || ''])
+    : languagePreference;
+}
+
+let croonLanguage = activeLanguage();
+
+function setLanguagePreference(value) {
+  languagePreference = Object.hasOwn(croonLanguageNames, value) ? value : 'system';
+  try {
+    localStorage.setItem(languageKey, languagePreference);
+  } catch (_) { /* Apply the preference for the current page. */ }
+  croonLanguage = activeLanguage();
+  localizeDocument();
+}
 const translatedAttributes = ['title', 'placeholder', 'aria-label', 'alt'];
 const placeholder = /\{(\d+)\}/g;
 
@@ -40,28 +76,31 @@ function htmlText(source, ...args) {
   return formatMessage(escaped, args);
 }
 
+// Keep the source strings from index.html so static controls can be relocalized
+// without replacing the page, audio element or current session.
+const staticText = [];
+const staticAttributes = [];
+const walker = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_TEXT);
+while (walker.nextNode()) {
+  const node = walker.currentNode;
+  const source = node.data.trim();
+  if (Object.hasOwn(croonMessages.en, source)) staticText.push([node, node.data, source]);
+}
+for (const element of document.querySelectorAll(translatedAttributes.map(attr => `[${attr}]`).join(','))) {
+  for (const attr of translatedAttributes) {
+    const source = element.getAttribute(attr);
+    if (Object.hasOwn(croonMessages.en, source)) staticAttributes.push([element, attr, source]);
+  }
+}
+
 function localizeDocument() {
   document.documentElement.lang = croonLanguage;
   document.documentElement.dir = croonLanguage === 'ar' ? 'rtl' : 'ltr';
-  if (croonLanguage === 'zh-Hans') return;
-
-  const walker = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_TEXT);
-  while (walker.nextNode()) {
-    const node = walker.currentNode;
-    const source = node.data.trim();
-    if (source) {
-      const translated = tr(source);
-      if (translated !== source) node.data = node.data.replace(source, () => translated);
-    }
+  for (const [node, original, source] of staticText) {
+    node.data = original.replace(source, () => tr(source));
   }
-  for (const element of document.querySelectorAll(translatedAttributes.map(attr => `[${attr}]`).join(','))) {
-    for (const attr of translatedAttributes) {
-      const source = element.getAttribute(attr);
-      if (source) {
-        const translated = tr(source);
-        if (translated !== source) element.setAttribute(attr, translated);
-      }
-    }
+  for (const [element, attr, source] of staticAttributes) {
+    element.setAttribute(attr, tr(source));
   }
 }
 
