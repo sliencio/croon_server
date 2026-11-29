@@ -415,7 +415,11 @@ main {
   background: linear-gradient(var(--bg) 62%, transparent);
 }
 
-.topbar input { flex: 1; max-width: 440px; border-radius: var(--r-pill); padding: 0 16px; }
+.topbar input { flex: 1; min-width: 0; max-width: 440px; border-radius: var(--r-pill); padding: 0 16px; }
+
+#stats-line { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; }
+#stats-line > span { white-space: nowrap; }
+#stats-line strong { color: var(--accent); font-size: 15px; font-weight: 750; font-variant-numeric: tabular-nums; }
 
 /* ==========================================================================
    书架
@@ -1202,6 +1206,8 @@ main { padding: 0 40px calc(var(--player-h) + 38px); }
   .song-row > :nth-child(3) { display: none; }
 }
 @media (max-width: 600px) {
+  .topbar { flex-wrap: wrap; gap: 8px; }
+  .topbar input { flex-basis: 100%; }
   .page-heading { align-items: flex-start; flex-direction: column; }
   .explore-grid { grid-template-columns: 1fr; }
   .home-cover { flex-basis: 76px; width: 76px; height: 96px; }

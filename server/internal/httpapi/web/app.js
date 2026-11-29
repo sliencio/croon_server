@@ -1833,9 +1833,14 @@ async function searchBooks(q) {
 
 async function loadStats() {
   try {
-    const s = await api('/stats');
-    $('#stats-line').textContent =
-      tr("服务端：{0} 部作品 · {1} 条音轨 · {2} MB", (s.works), (s.tracks), ((s.total_bytes / 1048576).toFixed(0)));
+    const {works, tracks, total_bytes} = await api('/stats');
+    const number = new Intl.NumberFormat(croonLanguage);
+    const value = count => `<strong>${esc(number.format(count))}</strong>`;
+    $('#stats-line').innerHTML = [
+      htmlText("作品 {0} 部", value(works)),
+      htmlText("音轨 {0} 条", value(tracks)),
+      htmlText("磁盘 {0} MB", value(Math.round(total_bytes / 1048576))),
+    ].map(item => `<span>${item}</span>`).join('');
   } catch (_) { /* 非管理员也能读，失败就算了 */ }
 }
 
