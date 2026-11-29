@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"runtime"
+	"sync"
 
 	"croon/server/internal/account"
 	"croon/server/internal/auth"
@@ -18,6 +19,8 @@ import (
 )
 
 type Options struct {
+	Background  context.Context
+	Workers     *sync.WaitGroup
 	DB          *store.DB
 	Tokens      *auth.Tokenizer
 	Scanner     *scanner.Scanner
@@ -36,6 +39,7 @@ type Options struct {
 }
 
 type Server struct {
+	podcastFiles  sync.Mutex
 	db            *store.DB
 	members       *account.Repo
 	catalog       *catalog.Repo
@@ -85,6 +89,10 @@ func New(opts Options) http.Handler {
 
 	_ = s.db.QueryRow("SELECT id FROM server_identity").Scan(&s.serverID)
 
+	if opts.Background != nil && opts.Workers != nil {
+		opts.Workers.Go(func() { runPeriodically(opts.Background, s.runMaintenance) })
+		opts.Workers.Go(func() { runPeriodically(opts.Background, s.runPodcasts) })
+	}
 	mux := http.NewServeMux()
 
 	// --- 公开 ---
@@ -128,6 +136,11 @@ func New(opts Options) http.Handler {
 	mux.HandleFunc("GET /works/{id}/cover", s.requireAudioAuth(s.serveCover))
 	mux.HandleFunc("POST /works/{id}/cover", s.requireAuth(requireAdmin(s.uploadCover)))
 
+	mux.HandleFunc("GET /works/{id}/ebooks", s.requireAuth(s.listEbooks))
+	mux.HandleFunc("GET /works/{id}/ebooks/{file}/pdf", s.requireAudioAuth(s.servePDF))
+	mux.HandleFunc("GET /works/{id}/ebooks/{file}/chapter", s.requireAuth(s.readEPUB))
+	mux.HandleFunc("PUT /works/{id}/ebooks/{file}/progress", s.requireAuth(s.saveEbookPage))
+
 	// --- 音乐浏览：专辑即作品，这里补歌手聚合与歌曲平铺 ---
 	mux.HandleFunc("GET /music/artists", s.requireAuth(s.listMusicArtists))
 	mux.HandleFunc("GET /music/songs", s.requireAuth(s.listMusicSongs))
@@ -158,6 +171,9 @@ func New(opts Options) http.Handler {
 	mux.HandleFunc("PUT /works/{id}/labels", s.requireAuth(requireAdmin(s.setWorkLabels)))
 
 	// --- 系列 ---
+	mux.HandleFunc("GET /collections/continue", s.requireAuth(s.continueSeries))
+	mux.HandleFunc("PUT /works/{id}/series-order", s.requireAuth(requireAdmin(s.setSeriesOrder)))
+	mux.HandleFunc("GET /tracks/{id}/chapters", s.requireAuth(s.trackChapters))
 	mux.HandleFunc("GET /collections", s.requireAuth(s.listCollections))
 	mux.HandleFunc("POST /collections", s.requireAuth(requireAdmin(s.createCollection)))
 	mux.HandleFunc("POST /collections/auto-group", s.requireAuth(requireAdmin(s.autoGroupSeries)))
@@ -175,6 +191,18 @@ func New(opts Options) http.Handler {
 	mux.HandleFunc("GET /history/activity", s.requireAuth(s.listListeningActivity))
 	mux.HandleFunc("PUT /history/activity/{event}", s.requireAuth(s.putListeningActivity))
 	mux.HandleFunc("GET /history/statistics", s.requireAuth(s.listeningStatistics))
+
+	mux.HandleFunc("GET /podcasts", s.requireAuth(s.podcasts))
+	mux.HandleFunc("POST /podcasts", s.requireAuth(s.subscribePodcast))
+	mux.HandleFunc("PUT /podcasts/{id}/settings", s.requireAuth(s.configurePodcast))
+	mux.HandleFunc("DELETE /podcasts/{id}", s.requireAuth(s.unsubscribePodcast))
+	mux.HandleFunc("POST /podcasts/{id}/refresh", s.requireAuth(s.refreshPodcast))
+	mux.HandleFunc("GET /podcasts/{id}/episodes", s.requireAuth(s.podcastEpisodes))
+	mux.HandleFunc("GET /podcast-queue", s.requireAuth(s.podcastEpisodes))
+	mux.HandleFunc("PATCH /podcast-episodes/{id}", s.requireAuth(s.updatePodcastEpisode))
+	mux.HandleFunc("POST /podcast-episodes/{id}/download", s.requireAuth(s.downloadPodcast))
+	mux.HandleFunc("DELETE /podcast-episodes/{id}/download", s.requireAuth(s.deleteEpisodeFile))
+	mux.HandleFunc("GET /podcast-episodes/{id}/audio", s.requireAudioAuth(s.podcastAudio))
 
 	// --- 统计 ---
 	mux.HandleFunc("GET /stats", s.requireAuth(s.stats))
@@ -196,6 +224,12 @@ func New(opts Options) http.Handler {
 	mux.HandleFunc("POST /webhooks", s.requireAuth(requireAdmin(s.createWebhook)))
 	mux.HandleFunc("DELETE /webhooks/{id}", s.requireAuth(requireAdmin(s.deleteWebhook)))
 	mux.HandleFunc("POST /webhooks/{id}/test", s.requireAuth(requireAdmin(s.testWebhook)))
+
+	mux.HandleFunc("GET /admin/backup/schedule", s.requireAuth(requireAdmin(s.getMaintenance)))
+	mux.HandleFunc("PUT /admin/backup/schedule", s.requireAuth(requireAdmin(s.putMaintenance)))
+	mux.HandleFunc("GET /admin/backup/files/{name}", s.requireAudioAuth(requireAdmin(s.downloadScheduled)))
+	mux.HandleFunc("GET /library/sources/{id}/schedule", s.requireAuth(requireAdmin(s.getMaintenance)))
+	mux.HandleFunc("PUT /library/sources/{id}/schedule", s.requireAuth(requireAdmin(s.putMaintenance)))
 
 	// --- 运维 ---
 	// 这两个是给浏览器直接点下载的，用 <a href> 带不了请求头，所以和音频一样接受 ?token=。

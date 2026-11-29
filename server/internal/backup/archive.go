@@ -3,6 +3,7 @@ package backup
 import (
 	"archive/tar"
 	"compress/gzip"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -13,23 +14,33 @@ import (
 
 // 这些目录是纯缓存，备份时跳过：解压回来也没意义，还会把包撑大。
 var skipDirs = map[string]bool{
-	"hls":       true,
-	"transcode": true,
-	"temp":      true,
+	"hls":              true,
+	"transcode":        true,
+	"temp":             true,
+	"backups":          true,
+	".restore-staging": true,
+	"podcast-audio":    true,
 }
 
 // Create 把数据目录打包成 tar.gz 流。
 func Create(w io.Writer, dataDir string) error {
+	return create(context.Background(), w, dataDir, "")
+}
+
+func create(ctx context.Context, w io.Writer, dataDir, snapshot string) (err error) {
 	gz := gzip.NewWriter(w)
-	defer gz.Close()
+	defer func() { err = errors.Join(err, gz.Close()) }()
 
 	tw := tar.NewWriter(gz)
-	defer tw.Close()
+	defer func() { err = errors.Join(err, tw.Close()) }()
 
 	root := filepath.Clean(dataDir)
 
 	return filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if path == root {
@@ -42,7 +53,7 @@ func Create(w io.Writer, dataDir string) error {
 		}
 
 		if info.IsDir() {
-			if skipDirs[rel] {
+			if skipDirs[rel] || strings.HasPrefix(rel, ".pre-restore-") {
 				return filepath.SkipDir
 			}
 			return nil
@@ -51,6 +62,21 @@ func Create(w io.Writer, dataDir string) error {
 			return nil
 		}
 
+		if strings.HasPrefix(rel, "restore-pending.tar.gz") {
+			return nil
+		}
+		if snapshot != "" {
+			switch rel {
+			case "croon.db":
+				path = snapshot
+				info, err = os.Stat(path)
+				if err != nil {
+					return err
+				}
+			case "croon.db-wal", "croon.db-shm", "croon.db-journal":
+				return nil
+			}
+		}
 		hdr, err := tar.FileInfoHeader(info, "")
 		if err != nil {
 			return err

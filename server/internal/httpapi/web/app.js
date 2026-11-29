@@ -178,6 +178,7 @@ function showLogin() {
 }
 
 function logout() {
+  closePodcastPlayback();
   $('#now-playing')?.close();
   stopLogFollow();
   history.replaceState(null, '');
@@ -255,7 +256,7 @@ function sameRoute(a, b) {
 }
 
 function showView(name, params = {}) {
-  for (const view of ['home', 'shelf', 'favorites', 'playlists', 'recent', 'detail', 'logs', 'library', 'plugins', 'admin']) {
+  for (const view of ['home', 'shelf', 'favorites', 'playlists', 'recent', 'detail', 'logs', 'podcasts', 'library', 'plugins', 'admin']) {
     $('#view-' + view).hidden = view !== name;
   }
   if (name !== 'logs') stopLogFollow();
@@ -296,7 +297,8 @@ async function restoreRoute(route) {
     } else if (route.view === 'playlists') {
       await loadPlaylists();
       if (route.playlist) await openPlaylist(route.playlist);
-    } else if (route.view === 'logs') loadLogs(route.category);
+    } else if (route.view === 'podcasts') await loadPodcasts(route.feedID, route.offset);
+    else if (route.view === 'logs') loadLogs(route.category);
     else await (viewLoaders[route.view] || loadHome)();
   } catch (ex) {
     toast(ex.message);
@@ -311,7 +313,7 @@ async function restoreRoute(route) {
 
 const viewLoaders = {
   home: loadHome, shelf: loadShelf, favorites: loadFavorites, playlists: loadPlaylists,
-  recent: loadRecent, library: loadLibrary, plugins: loadPlugins, admin: loadAdmin,
+  recent: loadRecent, podcasts: loadPodcasts, library: loadLibrary, plugins: loadPlugins, admin: loadAdmin,
 };
 
 window.addEventListener('popstate', event => {
@@ -366,7 +368,7 @@ function bindMode(root) {
 
 async function loadHome() {
   const type = state.contentType;
-  const [recent, works, songs, activity, stats] = await Promise.all([
+  const [recent, works, songs, activity, stats, nextSeries] = await Promise.all([
     api(`/recent?limit=8&content_type=${type}`),
     api(`/works?limit=1&content_type=${type}`),
     type === 'music' ? api('/music/songs?limit=1') : Promise.resolve(null),
@@ -374,6 +376,7 @@ async function loadHome() {
     type === 'music' ? Promise.resolve(null)
       : api('/history/activity?limit=6&group_by=work&content_type=audiobook').catch(() => null),
     api(`/history/statistics?content_type=${type}&days=30&utc_offset=${-new Date().getTimezoneOffset()}`).catch(() => null),
+    type === "audiobook" ? api("/collections/continue").catch(() => null) : null,
   ]);
   if (type !== state.contentType) return;
   const chapters = new Map(((activity && activity.items) || []).map((row) => [row.work.id, row.chapter_ordinal]));
@@ -389,6 +392,8 @@ async function loadHome() {
       ${item ? `<div class="home-continue">${coverHTML(item.work, 'cover home-cover')}<div class="home-continue-body"><span class="home-kicker">${htmlText("{0} · 继续播放", (music ? tr("音乐") : tr("有声书")))}</span><h2>${esc(music ? item.work.title : bookLine(item.work))}</h2><p>${esc(music ? (item.work.author || tr("未知歌手")) : (chapterOf(item) || item.work.author || tr("未知作者")))}</p><span>${htmlText("上次播放至 {0}", (fmtDur(item.position?.offset_ms)))}</span></div><button id="resume-btn" class="home-play" aria-label="${htmlText("继续播放")}">▶</button></div>` : `<div class="home-empty"><strong>${htmlText("从喜欢的声音开始")}</strong><p>${htmlText("还没有播放记录，去媒体库看看吧。")}</p><button id="home-library" class="primary">${htmlText("浏览媒体库")}</button></div>`}
       <div class="home-summary"><h3>${htmlText("你的{0}", (music ? tr("音乐") : tr("有声书")))}</h3><strong>${music ? songs.total : works.total}</strong><span>${music ? tr("首歌曲") : tr("部作品")}</span><p>${music ? tr("{0} 张专辑", (works.total)) : tr("在媒体库中继续发现")}</p></div>
     </div>
+    ${nextSeries?.works?.length ? `<div class="section-heading"><h2>${htmlText("系列下一部")}</h2></div>
+      <div class="home-recent">${nextSeries.works.map(work => `<button class="recent-card" data-work="${work.id}">${coverHTML(work, 'cover recent-cover')}<span><strong>${esc(work.title)}</strong><small>${esc(work.narrator || work.author)}</small></span></button>`).join('')}</div>` : ''}
     <div class="section-heading"><h2>${htmlText("收听统计")}</h2></div>
     <div class="home-trend">${trendHTML(stats)}</div>
     <div class="section-heading"><h2>${htmlText(music ? "最近播放" : "最近收听")}</h2><button class="text-button" id="home-recent">${htmlText("查看全部 →")}</button></div>
@@ -1003,7 +1008,7 @@ function orderedTracks() {
   return state.chapterDraft.order.map((id) => byID.get(id)).filter(Boolean);
 }
 
-function renderDetail(detail, collections = []) {
+function renderDetail(detail, collections = state.detailCollections || []) {
   const w = detail.work;
   const music = w.content_type === 'music';
   const labels = (detail.labels || []).map((l) => `<span class="muted">#${esc(l)}</span>`).join(' ');
@@ -1074,8 +1079,11 @@ function renderDetail(detail, collections = []) {
               ${collections.map((c) => `<option value="${c.id}"${c.id === w.collection_id ? ' selected' : ''}>${esc(c.title)}</option>`).join('')}
               <option value="__new">${htmlText("＋ 新建系列…")}</option>
             </select>
-            <button id="save-series">${htmlText("保存")}</button>` : ''}
+            <button id="save-series">${htmlText("保存")}</button>
+            ${!music && w.collection_id ? `<label>${htmlText("系列顺序")} <input id="series-order" type="number" min="0" max="1000000" step="any" value="${esc(detail.series_order)}"></label>
+            <button id="save-series-order">${htmlText("保存顺序")}</button>` : ''}` : ''}
         </div>
+        ${music ? '' : '<div id="ebook-links" class="detail-actions"></div>'}
         ${state.member.admin && music ? scrapeProgressHTML('music', w.id) : ''}
       </div>
     </div>
@@ -1087,6 +1095,19 @@ function renderDetail(detail, collections = []) {
     </div>
   `;
 
+  if (!music) renderEbookLinks(w.id);
+  $('#save-series-order', root)?.addEventListener('click', async () => {
+    const input = $('#series-order', root);
+    if (!input.reportValidity()) return;
+    try {
+      const order = input.value === '' ? null : input.valueAsNumber;
+      await api(`/works/${w.id}/series-order`, {method: 'PUT', body: {series_order: order}});
+      detail.series_order = order;
+      toast(tr("资料已保存"));
+    } catch (error) {
+      toast(error.message);
+    }
+  });
   renderScrapeProgress();
   $('#detail-back').addEventListener('click', () => loadShelf().catch((ex) => toast(ex.message)));
   let detailTimer;
@@ -1510,6 +1531,7 @@ async function savePosition(finished = false) {
   const track = playback.tracks[playback.index];
   if (!track) return;
   const offset = Math.max(0, Math.floor(audio.currentTime * 1000));
+  finished = finished || audio.ended;
   const isIPad = /Mac/i.test(navigator.platform || '') && navigator.maxTouchPoints > 1;
   const operation = async () => {
   if (playback.conflict) return;
@@ -1589,7 +1611,11 @@ $('#p-queue').addEventListener('click', () => {
   });
 });
 
-audio.addEventListener('play', () => { $('#p-toggle').textContent = '⏸'; syncNowControls(); });
+audio.addEventListener('play', () => {
+  $('#p-toggle').textContent = '⏸';
+  if (state.playback && !state.saveTimer && !state.playback.conflict) startSaving();
+  syncNowControls();
+});
 audio.addEventListener('pause', () => {
   $('#p-toggle').textContent = '▶';
   syncNowControls();
@@ -1625,7 +1651,16 @@ $('#p-seek').addEventListener('change', () => {
 });
 
 audio.addEventListener('ended', () => {
-  savePosition(true).then(() => movePlayback(1, true));
+  const playback = state.playback;
+  savePosition(true).then(() => {
+    if (!playback || state.playback !== playback) return;
+    if (playback.work.content_type === 'audiobook' && playback.index === playback.tracks.length - 1) {
+      stopSaving();
+      if (currentRoute?.view === 'home') loadHome().catch(() => {});
+      return;
+    }
+    return movePlayback(1, true);
+  });
 });
 
 $('#p-rate').addEventListener('change', () => {
@@ -1706,6 +1741,15 @@ function syncNowProgress() {
   seek.value = value;
   seek.style.setProperty('--fill', value / 10 + '%');
   $('#now-time').textContent = `${fmtDur(audio.currentTime * 1000)} / ${fmtDur(duration * 1000)}`;
+  if (nowTab === 'chapters') {
+    const rows = $$('[data-chapter-offset]', nowPlaying);
+    const active = rows.findLast(row => Number(row.dataset.chapterOffset) <= audio.currentTime * 1000);
+    const previous = $('[data-chapter-offset][aria-current]', nowPlaying);
+    if (active !== previous) {
+      previous?.removeAttribute('aria-current');
+      active?.setAttribute('aria-current', 'true');
+    }
+  }
   if (nowTab !== 'lyrics') return;
   let active = nowLyrics.length - 1;
   while (active >= 0 && (nowLyrics[active].time === null || nowLyrics[active].time > audio.currentTime)) active--;
@@ -1737,6 +1781,7 @@ function updateNowPlaying() {
   const track = playback.tracks[playback.index];
   const music = playback.work.content_type === 'music';
   if (music) loadPlayingSongMetadata(playback, track);
+  else loadEmbeddedChapters(playback, track);
   const queueIndex = state.playQueue ? state.queueIndex : playback.index;
   const queueChanged = nowQueue !== state.playQueue || nowQueueIndex !== queueIndex;
   nowQueue = state.playQueue;
@@ -1784,6 +1829,8 @@ function renderNowPlaying() {
     content.innerHTML = nowLyrics.length ? nowLyrics.map(line => `<p>${esc(line.text)}</p>`).join('') : "<p class=\"now-empty\">" + htmlText("暂无歌词") + "</p>";
   } else if (nowTab === 'about') {
     content.innerHTML = `<p>${esc([work.author, work.narrator].filter(Boolean).join(' · '))}</p><p>${esc(work.summary || tr("暂无简介"))}</p>`;
+  } else if (!music && playback.embedded?.id === track.id && playback.embedded.chapters.length) {
+    bindEmbeddedChapterRows(content, playback.embedded.chapters);
   } else {
     const queue = music && state.playQueue ? state.playQueue : playback.tracks;
     const current = music && state.playQueue ? state.queueIndex : playback.index;
@@ -1932,6 +1979,7 @@ async function loadLibrary() {
         <span class="muted">${s.content_type === 'music' ? tr("音乐") : tr("有声书")} · ${kindLabel(s.kind)} · ${s.layout === 'book' ? tr("按书") : tr("按目录")}</span>
         <span class="muted">${s.scanned_at ? htmlText("已扫描：{0}", esc(s.scanned_at.slice(0, 10))) : tr("未扫描")}</span>
         <button data-scan="${s.id}">${htmlText("扫描")}</button>
+        <button data-scan-schedule="${s.id}">${htmlText("定时扫描")}</button>
         <button data-edit-source="${s.id}">${htmlText("编辑")}</button>
         <button data-del-source="${s.id}" class="ghost">${htmlText("删除")}</button>
       </div>
@@ -1980,6 +2028,8 @@ async function loadLibrary() {
     </div>
   `;
 
+  $$('[data-scan-schedule]', root).forEach(btn => btn.onclick = () =>
+    showSchedule("定时扫描", `/library/sources/${btn.dataset.scanSchedule}/schedule`, false).catch(error => toast(error.message)));
   $$('[data-scan]', root).forEach((btn) => {
     btn.addEventListener('click', async () => {
       const sourceId = Number(btn.dataset.scan);
@@ -2505,6 +2555,7 @@ async function loadAdmin() {
       <div class="row" style="margin-top:10px">
         <span class="grow muted">${htmlText("备份包含数据库和配置；恢复后服务会自动重启")}</span>
         <a class="btn-like" href="admin/backup?token=${encodeURIComponent(state.token)}" download>${htmlText("下载备份")}</a>
+        <button id="scheduled-backup">${htmlText("定时备份")}</button>
         <button id="restore-backup" class="ghost">${htmlText("从备份恢复")}</button>
         <input id="restore-file" type="file" accept=".gz,.tgz,.tar.gz" hidden>
       </div>
@@ -2550,6 +2601,8 @@ async function loadAdmin() {
     });
   });
 
+  $('#scheduled-backup', root)?.addEventListener('click', () =>
+    showSchedule("定时备份", "/admin/backup/schedule", true).catch(error => toast(error.message)));
   const openLogs = $('#open-logs', root);
   if (openLogs) openLogs.addEventListener('click', () => loadLogs());
 
