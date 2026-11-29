@@ -207,7 +207,6 @@ async function bootstrap() {
   $('#login-view').hidden = true;
   $('#shell').hidden = false;
   $('#me-name').textContent = state.member.display_name || state.member.handle;
-  $('#nav-admin').hidden = !state.member.admin;
   $('#nav-library').hidden = !state.member.admin;
   $('#nav-plugins').hidden = !state.member.admin;
 
@@ -274,7 +273,7 @@ function showView(name, params = {}) {
 
 async function restoreRoute(route) {
   if (!state.member) return;
-  if (!state.member.admin && ['admin', 'logs', 'library', 'plugins'].includes(route.view)) {
+  if (!state.member.admin && ['logs', 'library', 'plugins'].includes(route.view)) {
     route = { view: 'home', type: route.type };
   }
   if (sameRoute(route, currentRoute)) return;
@@ -2490,13 +2489,20 @@ async function loadAdmin() {
   const root = $('#view-admin');
   root.innerHTML = "<p class=\"empty\">" + htmlText("加载中…") + "</p>";
 
+  const admin = state.member.admin;
   const [sources, members, stats, about] = await Promise.all([
-    api('/library/sources'),
-    state.member.admin ? api('/members') : Promise.resolve({ members: [] }),
-    api('/stats'),
+    admin ? api('/library/sources') : { sources: [] },
+    admin ? api('/members') : { members: [] },
+    admin ? api('/stats') : null,
     api('/about').catch(() => ({ version: 'dev' })),
   ]);
 
+  renderAdmin({ admin, sources, members, stats, about });
+  showView('admin');
+}
+
+function renderAdmin({ admin, sources, members, stats, about }) {
+  const root = $('#view-admin');
   const sourceName = (id) => {
     const hit = sources.sources.find((s) => s.id === id);
     return hit ? hit.title : `#${id}`;
@@ -2520,17 +2526,18 @@ async function loadAdmin() {
 
   root.innerHTML = `
     <div class="panel">
-      <h2>${htmlText("概况")}</h2>
-      <div class="kv">
-        <div><strong>${stats.works}</strong><span>${htmlText("作品")}</span></div>
-        <div><strong>${stats.tracks}</strong><span>${htmlText("音轨")}</span></div>
-        <div><strong>${stats.members}</strong><span>${htmlText("用户")}</span></div>
-        <div><strong>${fmtDur(stats.total_ms)}</strong><span>${htmlText("总时长")}</span></div>
-        <div><strong>${(stats.total_bytes / 1048576).toFixed(0)} MB</strong><span>${htmlText("占用")}</span></div>
+      <h2>${htmlText("通用")}</h2>
+      <div class="row">
+        <label for="interface-language" class="grow">${htmlText("界面语言")}</label>
+        <select id="interface-language">
+          <option value="system"${languagePreference === 'system' ? ' selected' : ''}>${htmlText("跟随系统")}</option>
+          ${Object.entries(croonLanguageNames).map(([code, name]) =>
+            `<option value="${code}"${languagePreference === code ? ' selected' : ''}>${esc(name)}</option>`).join('')}
+        </select>
       </div>
     </div>
 
-    ${state.member.admin ? `
+    ${admin ? `
     <div class="panel">
       <h2>${htmlText("用户")}</h2>
       ${memberRows || "<p class=\"empty\">" + htmlText("没有用户") + "</p>"}
@@ -2553,7 +2560,7 @@ async function loadAdmin() {
             </label>`).join('') || "<span class=\"muted\">" + htmlText("还没有媒体源") + "</span>"}
         </div>
       </div>
-    </div>` : ''}
+    </div>
 
     <div class="panel">
       <h2>${htmlText("运维")}</h2>
@@ -2571,6 +2578,17 @@ async function loadAdmin() {
     </div>
 
     <div class="panel">
+      <h2>${htmlText("概况")}</h2>
+      <div class="kv">
+        <div><strong>${stats.works}</strong><span>${htmlText("作品")}</span></div>
+        <div><strong>${stats.tracks}</strong><span>${htmlText("音轨")}</span></div>
+        <div><strong>${stats.members}</strong><span>${htmlText("用户")}</span></div>
+        <div><strong>${fmtDur(stats.total_ms)}</strong><span>${htmlText("总时长")}</span></div>
+        <div><strong>${(stats.total_bytes / 1048576).toFixed(0)} MB</strong><span>${htmlText("占用")}</span></div>
+      </div>
+    </div>` : ''}
+
+    <div class="panel">
       <h2>${htmlText("关于")}</h2>
       <div class="kv">
         <div><strong>${esc(version)}</strong><span>${htmlText("版本")}</span></div>
@@ -2580,6 +2598,17 @@ async function loadAdmin() {
       <p class="muted" style="margin-top:12px">${htmlText("Croon · 自托管有声书与音乐服务")}</p>
     </div>
   `;
+
+  $('#interface-language', root).addEventListener('change', (event) => {
+    setLanguagePreference(event.currentTarget.value);
+    if (state.playback) {
+      renderPlayerDetails(state.playback);
+      if (nowPlaying.open) renderNowPlaying();
+    }
+    loadStats();
+    renderAdmin({ admin, sources, members, stats, about });
+    $('#interface-language', root).focus();
+  });
 
   const addMember = $('#add-member');
   if (addMember) {
@@ -2616,8 +2645,6 @@ async function loadAdmin() {
   if (openLogs) openLogs.addEventListener('click', () => loadLogs());
 
   bindRestore(root);
-
-  showView('admin');
 }
 
 // bindRestore 把上传的备份交给服务端，等服务端重启后再提示用户。

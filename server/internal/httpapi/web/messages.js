@@ -1,6 +1,10 @@
 // Text catalogs keyed by the Simplified Chinese source message.
 const croonMessages = {
   "en": {
+    "设置": "Settings",
+    "界面语言": "Interface language",
+    "跟随系统": "Follow system",
+    "通用": "General",
     "系列下一部": "Next in series",
     "阅读 {0}": "Read {0}",
     "播客": "Podcasts",
@@ -421,6 +425,10 @@ const croonMessages = {
     "{0} 分钟": "{0} min",
   },
   "es": {
+    "设置": "Ajustes",
+    "界面语言": "Idioma de la interfaz",
+    "跟随系统": "Seguir el sistema",
+    "通用": "General",
     " · 演播 ": "·Estudio",
     "(无标题)": "(sin título)",
     "/path/to/music/专辑目录": "/ruta/al directorio/música/álbum",
@@ -815,6 +823,10 @@ const croonMessages = {
     "{0} 分钟": "{0} min",
   },
   "hi": {
+    "设置": "सेटिंग",
+    "界面语言": "इंटरफ़ेस की भाषा",
+    "跟随系统": "सिस्टम के अनुसार",
+    "通用": "सामान्य",
     " · 演播 ": "·स्टूडियो",
     "(无标题)": "(शीर्षक रहित)",
     "/path/to/music/专辑目录": "/पथ/से/संगीत/एल्बम निर्देशिका",
@@ -1209,6 +1221,10 @@ const croonMessages = {
     "{0} 分钟": "{0} मिनट",
   },
   "ar": {
+    "设置": "الإعدادات",
+    "界面语言": "لغة الواجهة",
+    "跟随系统": "وفق إعداد النظام",
+    "通用": "عام",
     " · 演播 ": "· الاستوديو",
     "(无标题)": "(بدون عنوان)",
     "/path/to/music/专辑目录": "/ المسار / إلى / الموسيقى / دليل الألبوم",
@@ -1603,6 +1619,10 @@ const croonMessages = {
     "{0} 分钟": "{0} دقيقة",
   },
   "fr": {
+    "设置": "Paramètres",
+    "界面语言": "Langue de l’interface",
+    "跟随系统": "Suivre le système",
+    "通用": "Général",
     " · 演播 ": "·Atelier",
     "(无标题)": "(sans titre)",
     "/path/to/music/专辑目录": "/chemin/vers/musique/album répertoire",
@@ -1997,6 +2017,10 @@ const croonMessages = {
     "{0} 分钟": "{0} min",
   },
   "pt": {
+    "设置": "Configurações",
+    "界面语言": "Idioma da interface",
+    "跟随系统": "Seguir o sistema",
+    "通用": "Geral",
     " · 演播 ": "·Estúdio",
     "(无标题)": "(sem título)",
     "/path/to/music/专辑目录": "diretório /caminho/para/música/álbum",
@@ -2391,6 +2415,10 @@ const croonMessages = {
     "{0} 分钟": "{0} min",
   },
   "ru": {
+    "设置": "Настройки",
+    "界面语言": "Язык интерфейса",
+    "跟随系统": "Как в системе",
+    "通用": "Общие",
     " · 演播 ": "·Студия",
     "(无标题)": "(без названия)",
     "/path/to/music/专辑目录": "/путь/к/каталогу/музыки/альбома",
@@ -2785,6 +2813,10 @@ const croonMessages = {
     "{0} 分钟": "{0} мин",
   },
   "ja": {
+    "设置": "設定",
+    "界面语言": "表示言語",
+    "跟随系统": "システム設定に従う",
+    "通用": "一般",
     " · 演播 ": "・スタジオ",
     "(无标题)": "(無題)",
     "/path/to/music/专辑目录": "/path/to/music/album ディレクトリ",
@@ -3179,6 +3211,10 @@ const croonMessages = {
     "{0} 分钟": "{0}分",
   },
   "de": {
+    "设置": "Einstellungen",
+    "界面语言": "Oberflächensprache",
+    "跟随系统": "Systemeinstellung verwenden",
+    "通用": "Allgemein",
     " · 演播 ": "·Studio",
     "(无标题)": "(ohne Titel)",
     "/path/to/music/专辑目录": "/path/to/music/album-Verzeichnis",
@@ -3573,6 +3609,10 @@ const croonMessages = {
     "{0} 分钟": "{0} Min.",
   },
   "zh-Hant": {
+    "设置": "設定",
+    "界面语言": "介面語言",
+    "跟随系统": "跟隨系統",
+    "通用": "一般",
     "系列下一部": "系列下一部",
     "阅读 {0}": "閱讀 {0}",
     "播客": "Podcast",
