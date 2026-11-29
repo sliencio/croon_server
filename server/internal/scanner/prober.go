@@ -2,13 +2,59 @@ package scanner
 
 import (
 	"context"
+	"encoding/json"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
 	"croon/server/internal/toolbin"
 )
+
+type MusicTags struct {
+	Title, Artist, Album string
+	DurationMS           int64
+}
+
+// ReadMusicTags uses FFprobe only for local audio files. Remote and STRM paths
+// are not absolute filesystem paths and can still use filename-based scraping.
+func ReadMusicTags(ctx context.Context, path string) MusicTags {
+	if !filepath.IsAbs(path) {
+		return MusicTags{}
+	}
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return MusicTags{}
+	}
+	prober, ok := Detect().(FfprobeProber)
+	if !ok {
+		return MusicTags{}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, prober.Bin, "-v", "error",
+		"-protocol_whitelist", "file", "-show_entries", "format=duration:format_tags=title,artist,album",
+		"-of", "json", path).Output()
+	if err != nil {
+		return MusicTags{}
+	}
+	var probe struct {
+		Format struct {
+			Duration string
+			Tags     MusicTags
+		}
+	}
+	if json.Unmarshal(out, &probe) != nil {
+		return MusicTags{}
+	}
+	tags := probe.Format.Tags
+	if seconds, err := strconv.ParseFloat(probe.Format.Duration, 64); err == nil && seconds > 0 && seconds < float64((24*time.Hour)/time.Second) {
+		tags.DurationMS = int64(seconds * 1000)
+	}
+	return tags
+}
 
 // NoopProber 用于没有 ffprobe 的环境：时长一律 0，其余功能不受影响。
 type NoopProber struct{}

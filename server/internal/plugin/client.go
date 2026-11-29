@@ -28,6 +28,7 @@ type Query struct {
 	Author      string `json:"author"`
 	ContentType string `json:"content_type,omitempty"`
 	Album       string `json:"album,omitempty"`
+	DurationMS  int64  `json:"duration_ms,omitempty"`
 }
 
 type Candidate struct {
@@ -41,6 +42,7 @@ type Candidate struct {
 	AlbumArtist string `json:"album_artist"`
 	AlbumID     string `json:"album_id"`
 	Lyrics      string `json:"lyrics"`
+	DurationMS  int64  `json:"duration_ms,omitempty"`
 }
 
 // Source 是一次刮削要用到的插件：HTTP 插件看 Plugin.BaseURL，
