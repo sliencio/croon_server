@@ -3,6 +3,8 @@ package catalog
 import (
 	"bytes"
 	"testing"
+
+	"croon/server/internal/wasmtest"
 )
 
 func TestInstallMusicPluginPresets(t *testing.T) {
@@ -11,25 +13,32 @@ func TestInstallMusicPluginPresets(t *testing.T) {
 		t.Fatal(err)
 	}
 	list, err := repo.ListPlugins(ctx)
-	if err != nil || len(list) != 2 {
+	if err != nil || len(list) != 1 {
 		t.Fatalf("presets = %+v, err = %v", list, err)
 	}
-	primary, lyrics := list[0], list[1]
-	if primary.Name != "QQ 音乐 + 酷狗" || lyrics.Name != "LRCLIB 歌曲" ||
-		!primary.ScrapeDefault || lyrics.ScrapeDefault {
-		t.Fatalf("unexpected preset order or default: %+v", list)
+	lyrics := list[0]
+	if lyrics.Name != "LRCLIB 歌曲" || lyrics.Enabled || lyrics.ScrapeDefault ||
+		lyrics.ContentType != ContentMusic || lyrics.Kind != PluginKindWasm || lyrics.WasmSize == 0 {
+		t.Fatalf("invalid preset: %+v", lyrics)
 	}
-	for _, p := range list {
-		if !p.Enabled || p.ContentType != ContentMusic || p.Kind != PluginKindWasm || p.WasmSize == 0 {
-			t.Fatalf("invalid preset: %+v", p)
-		}
-	}
-	disabled := false
-	if _, err := repo.UpdatePlugin(ctx, primary.ID, PluginPatch{Enabled: &disabled}); err != nil {
+	enabled := true
+	if _, err := repo.UpdatePlugin(ctx, lyrics.ID, PluginPatch{Enabled: &enabled}); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.ReplacePluginWasm(ctx, primary.ID, lrclibWasm); err != nil {
+	replacement := wasmtest.Static(`{"candidates":[]}`)
+	if err := repo.ReplacePluginWasm(ctx, lyrics.ID, replacement); err != nil {
 		t.Fatal(err)
+	}
+	if err := repo.InstallMusicPluginPresets(ctx); err != nil {
+		t.Fatal(err)
+	}
+	list, err = repo.ListPlugins(ctx)
+	if err != nil || len(list) != 1 || list[0].ID != lyrics.ID || !list[0].Enabled {
+		t.Fatalf("preset settings changed: %+v, err = %v", list, err)
+	}
+	binary, err := repo.PluginWasm(ctx, lyrics.ID)
+	if err != nil || !bytes.Equal(binary, replacement) {
+		t.Fatalf("replacement binary lost: %v", err)
 	}
 	if err := repo.DeletePlugin(ctx, lyrics.ID); err != nil {
 		t.Fatal(err)
@@ -38,18 +47,14 @@ func TestInstallMusicPluginPresets(t *testing.T) {
 		t.Fatal(err)
 	}
 	list, err = repo.ListPlugins(ctx)
-	if err != nil || len(list) != 1 || list[0].ID != primary.ID || list[0].Enabled {
-		t.Fatalf("preset settings changed: %+v, err = %v", list, err)
-	}
-	binary, err := repo.PluginWasm(ctx, primary.ID)
-	if err != nil || !bytes.Equal(binary, lrclibWasm) {
-		t.Fatalf("replacement binary lost: %v", err)
+	if err != nil || len(list) != 0 {
+		t.Fatalf("deleted preset was restored: %+v, err = %v", list, err)
 	}
 }
 
 func TestMusicPresetsPreserveExistingConfiguration(t *testing.T) {
 	repo, ctx := testRepo(t)
-	custom, err := repo.CreateWasmPlugin(ctx, "我的音乐源", chinaMusicWasm, `{"custom":true}`)
+	custom, err := repo.CreateWasmPlugin(ctx, "我的音乐源", lrclibWasm, `{"custom":true}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,13 +66,10 @@ func TestMusicPresetsPreserveExistingConfiguration(t *testing.T) {
 		t.Fatal(err)
 	}
 	list, err := repo.ListPlugins(ctx)
-	if err != nil || len(list) != 2 {
-		t.Fatalf("expected one custom and one preinstalled plugin, got %+v, err = %v", list, err)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("expected existing copy only, got %+v, err = %v", list, err)
 	}
 	if list[0].ID != custom.ID || !list[0].Enabled || !list[0].ScrapeDefault || list[0].Config != `{"custom":true}` {
 		t.Fatalf("existing plugin changed: %+v", list[0])
-	}
-	if list[1].Name != "LRCLIB 歌曲" || list[1].Enabled || list[1].ScrapeDefault || list[1].ContentType != ContentMusic {
-		t.Fatalf("unexpected supplementary preset: %+v", list[1])
 	}
 }
