@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,8 +27,15 @@ type podcastFeed struct {
 	LastError string `json:"last_error"`
 }
 
+const podcastMaxBytes = 512 << 20
+
+var podcastByteRange = regexp.MustCompile(`^bytes=(?:[0-9]+-[0-9]*|-[0-9]+)$`)
+
 type podcastEpisode struct {
 	ID         int64  `json:"id"`
+	FeedTitle  string `json:"feed_title"`
+	PlayedAt   string `json:"played_at"`
+	Finished   bool   `json:"finished"`
 	FeedID     int64  `json:"feed_id"`
 	Title      string `json:"title"`
 	Published  string `json:"published"`
@@ -79,7 +88,7 @@ func (s *Server) subscribePodcast(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, _ := auth.FromContext(r.Context())
-	err = s.saveFeed(r.Context(), p.MemberID, 0, body.URL, title, body.jobSettings, episodes)
+	id, err := s.saveFeed(r.Context(), p.MemberID, 0, body.URL, title, body.jobSettings, episodes)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, 409, "already_subscribed", "podcast is already subscribed")
 		return
@@ -88,13 +97,13 @@ func (s *Server) subscribePodcast(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "internal_error", "could not save podcast")
 		return
 	}
-	w.WriteHeader(http.StatusCreated)
+	writeJSON(w, http.StatusCreated, map[string]int64{"id": id})
 }
 
-func (s *Server) saveFeed(ctx context.Context, owner, id int64, feedURL, title string, settings jobSettings, episodes []feedEpisode) error {
+func (s *Server) saveFeed(ctx context.Context, owner, id int64, feedURL, title string, settings jobSettings, episodes []feedEpisode) (int64, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer tx.Rollback()
 	stamp := time.Now().UTC().Format(time.RFC3339)
@@ -107,20 +116,20 @@ func (s *Server) saveFeed(ctx context.Context, owner, id int64, feedURL, title s
 			title, stamp, id, owner).Scan(&id)
 	}
 	if err != nil {
-		return err
+		return 0, err
 	}
 	stmt, err := tx.PrepareContext(ctx, `INSERT INTO podcast_episodes(feed_id,guid,title,description,published,audio_url) VALUES(?,?,?,?,?,?)
 		ON CONFLICT(feed_id,guid) DO UPDATE SET title=excluded.title,description=excluded.description,published=excluded.published,audio_url=excluded.audio_url`)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer stmt.Close()
 	for _, ep := range episodes {
 		if _, err := stmt.ExecContext(ctx, id, ep.GUID, ep.Title, ep.Description, ep.Published, ep.Audio); err != nil {
-			return err
+			return 0, err
 		}
 	}
-	return tx.Commit()
+	return id, tx.Commit()
 }
 
 func (s *Server) refreshFeed(ctx context.Context, owner, id int64, feedURL string) error {
@@ -130,7 +139,8 @@ func (s *Server) refreshFeed(ctx context.Context, owner, id int64, feedURL strin
 			time.Now().UTC().Format(time.RFC3339), err.Error(), id, owner)
 		return errors.Join(err, dbErr)
 	}
-	return s.saveFeed(ctx, owner, id, feedURL, title, jobSettings{}, episodes)
+	_, err = s.saveFeed(ctx, owner, id, feedURL, title, jobSettings{}, episodes)
+	return err
 }
 
 func (s *Server) refreshPodcast(w http.ResponseWriter, r *http.Request) {
@@ -186,7 +196,12 @@ func (s *Server) runPodcasts(ctx context.Context) error {
 
 func (s *Server) podcastEpisodes(w http.ResponseWriter, r *http.Request) {
 	p, _ := auth.FromContext(r.Context())
-	filter, args := "e.queued_at>0 ORDER BY e.queued_at,e.id", []any{p.MemberID}
+	filter, args := " ORDER BY e.published DESC,e.id DESC", []any{p.MemberID}
+	if r.Pattern == "GET /podcast-queue" {
+		filter = " AND e.queued_at>0 ORDER BY e.queued_at,e.id"
+	} else if r.URL.Query().Get("view") == "continue" {
+		filter = " AND e.offset_seconds>0 AND e.finished=0 ORDER BY e.played_at DESC,e.id DESC"
+	}
 	limit := clamp(queryInt(r, "limit", 50), 1, 200)
 	offset := clamp(queryInt(r, "offset", 0), 0, 1000000)
 	if r.PathValue("id") != "" {
@@ -194,11 +209,11 @@ func (s *Server) podcastEpisodes(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		filter = "f.id=? ORDER BY e.published DESC,e.id DESC"
+		filter = " AND f.id=? ORDER BY e.published DESC,e.id DESC"
 		args = append(args, id)
 	}
-	query := `SELECT e.id,e.feed_id,e.title,e.published,e.downloaded,e.queued_at,e.offset_seconds
-		FROM podcast_episodes e JOIN podcast_feeds f ON f.id=e.feed_id WHERE f.owner_id=? AND ` + filter + " LIMIT ? OFFSET ?"
+	query := `SELECT e.id,e.feed_id,e.title,e.published,e.downloaded,e.queued_at,e.offset_seconds,e.finished,f.title,e.played_at
+		FROM podcast_episodes e JOIN podcast_feeds f ON f.id=e.feed_id WHERE f.owner_id=?` + filter + " LIMIT ? OFFSET ?"
 	rows, err := s.db.QueryContext(r.Context(), query, append(args, limit, offset)...)
 	if err != nil {
 		writeError(w, 500, "internal_error", "could not load episodes")
@@ -209,7 +224,7 @@ func (s *Server) podcastEpisodes(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var ep podcastEpisode
 		var downloaded int64
-		if err := rows.Scan(&ep.ID, &ep.FeedID, &ep.Title, &ep.Published, &downloaded, &ep.QueuedAt, &ep.Offset); err != nil {
+		if err := rows.Scan(&ep.ID, &ep.FeedID, &ep.Title, &ep.Published, &downloaded, &ep.QueuedAt, &ep.Offset, &ep.Finished, &ep.FeedTitle, &ep.PlayedAt); err != nil {
 			writeError(w, 500, "internal_error", "could not load episodes")
 			return
 		}
@@ -253,8 +268,9 @@ func (s *Server) updatePodcastEpisode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Queue  *bool `json:"queued"`
-		Offset *int  `json:"offset_seconds"`
+		Queue    *bool `json:"queued"`
+		Offset   *int  `json:"offset_seconds"`
+		Finished *bool `json:"finished"`
 	}
 	if !decodeJSON(w, r, &body) {
 		return
@@ -273,7 +289,10 @@ func (s *Server) updatePodcastEpisode(w http.ResponseWriter, r *http.Request) {
 	}
 	_, err := s.db.ExecContext(r.Context(), `UPDATE podcast_episodes SET
 		queued_at=CASE WHEN ?>0 AND queued_at>0 THEN queued_at ELSE COALESCE(?,queued_at) END,
-		offset_seconds=COALESCE(?,offset_seconds) WHERE id=?`, queued, queued, body.Offset, id)
+		offset_seconds=COALESCE(?,offset_seconds),
+		finished=COALESCE(?,CASE WHEN ? IS NOT NULL THEN 0 ELSE finished END),
+		played_at=CASE WHEN ? IS NOT NULL THEN ? ELSE played_at END WHERE id=?`,
+		queued, queued, body.Offset, body.Finished, body.Offset, body.Offset, time.Now().UTC().Format(time.RFC3339Nano), id)
 	if err != nil {
 		writeError(w, 500, "internal_error", "could not save episode")
 		return
@@ -282,13 +301,13 @@ func (s *Server) updatePodcastEpisode(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) podcastAudio(w http.ResponseWriter, r *http.Request) {
-	id, _, _, mimeType, ok := s.podcastAccess(w, r)
+	id, _, audio, mimeType, ok := s.podcastAccess(w, r)
 	if !ok {
 		return
 	}
 	file, err := os.Open(s.podcastFile(id))
 	if err != nil {
-		writeError(w, 404, "not_found", "download the episode first")
+		s.streamPodcast(w, r, audio)
 		return
 	}
 	defer file.Close()
@@ -297,7 +316,7 @@ func (s *Server) podcastAudio(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 404, "not_found", "episode audio is unavailable")
 		return
 	}
-	if strings.HasPrefix(mimeType, "audio/") {
+	if strings.HasPrefix(mimeType, "audio/") || mimeType == "application/ogg" {
 		w.Header().Set("Content-Type", mimeType)
 	} else {
 		w.Header().Set("Content-Type", "application/octet-stream")
@@ -305,6 +324,60 @@ func (s *Server) podcastAudio(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "private, no-store")
 	http.ServeContent(w, r, info.Name(), info.ModTime(), file)
+}
+
+// Use the same DNS and redirect validation as RSS and episode downloads.
+func (s *Server) streamPodcast(w http.ResponseWriter, r *http.Request, audio string) {
+	byteRange := r.Header.Get("Range")
+	if byteRange != "" && (len(byteRange) > 64 || !podcastByteRange.MatchString(byteRange)) {
+		writeError(w, http.StatusRequestedRangeNotSatisfiable, "bad_request", "invalid audio range")
+		return
+	}
+	res, err := openPodcast(r.Context(), r.Method, audio, byteRange)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "podcast_fetch_failed", err.Error())
+		return
+	}
+	defer res.Body.Close()
+	switch res.StatusCode {
+	case http.StatusOK, http.StatusPartialContent:
+	case http.StatusRequestedRangeNotSatisfiable:
+		w.Header().Set("Content-Range", res.Header.Get("Content-Range"))
+		w.WriteHeader(res.StatusCode)
+		return
+	default:
+		writeError(w, http.StatusBadGateway, "podcast_fetch_failed", "could not stream episode audio")
+		return
+	}
+	mimeType, ok := podcastContentType(res.Header.Get("Content-Type"))
+	if !ok || res.ContentLength > podcastMaxBytes {
+		writeError(w, http.StatusBadGateway, "podcast_fetch_failed", "could not stream episode audio")
+		return
+	}
+
+	w.Header().Set("Content-Type", mimeType)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "private, no-store")
+	if res.ContentLength >= 0 {
+		w.Header().Set("Content-Length", strconv.FormatInt(res.ContentLength, 10))
+	}
+	for _, key := range []string{"Content-Range", "Accept-Ranges"} {
+		if value := res.Header.Get(key); value != "" {
+			w.Header().Set(key, value)
+		}
+	}
+	w.WriteHeader(res.StatusCode)
+	if r.Method != http.MethodHead {
+		_, _ = io.Copy(w, io.LimitReader(res.Body, podcastMaxBytes))
+	}
+}
+
+func podcastContentType(header string) (string, bool) {
+	mimeType, _, _ := mime.ParseMediaType(header)
+	if mimeType == "" {
+		return "application/octet-stream", header == ""
+	}
+	return mimeType, strings.HasPrefix(mimeType, "audio/") || mimeType == "application/octet-stream" || mimeType == "application/ogg"
 }
 
 func (s *Server) downloadPodcast(w http.ResponseWriter, r *http.Request) {
@@ -324,7 +397,6 @@ func (s *Server) downloadPodcast(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) fetchEpisode(ctx context.Context, id, feed int64, audio string) error {
-	const maxBytes = 512 << 20
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Minute)
 	defer cancel()
 	target := s.podcastFile(id)
@@ -336,11 +408,11 @@ func (s *Server) fetchEpisode(ctx context.Context, id, feed int64, audio string)
 		return err
 	}
 	defer res.Body.Close()
-	if res.ContentLength > maxBytes {
+	if res.ContentLength > podcastMaxBytes {
 		return errors.New("episode exceeds 512 MiB")
 	}
-	mimeType, _, _ := mime.ParseMediaType(res.Header.Get("Content-Type"))
-	if mimeType != "" && mimeType != "application/octet-stream" && !strings.HasPrefix(mimeType, "audio/") {
+	mimeType, ok := podcastContentType(res.Header.Get("Content-Type"))
+	if !ok {
 		return errors.New("podcast host did not return audio")
 	}
 	if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
@@ -351,9 +423,9 @@ func (s *Server) fetchEpisode(ctx context.Context, id, feed int64, audio string)
 		return err
 	}
 	defer os.Remove(temp.Name())
-	size, copyErr := io.Copy(temp, io.LimitReader(res.Body, maxBytes+1))
+	size, copyErr := io.Copy(temp, io.LimitReader(res.Body, podcastMaxBytes+1))
 	closeErr := temp.Close()
-	if copyErr != nil || closeErr != nil || size <= 0 || size > maxBytes {
+	if copyErr != nil || closeErr != nil || size <= 0 || size > podcastMaxBytes {
 		return errors.New("could not save episode within size limit")
 	}
 	s.podcastFiles.Lock()

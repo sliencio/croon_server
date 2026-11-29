@@ -91,7 +91,19 @@ var podcastHTTP = &http.Client{
 }
 
 func fetchPodcast(ctx context.Context, rawURL string) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	res, err := openPodcast(ctx, http.MethodGet, rawURL, "")
+	if err != nil {
+		return nil, err
+	}
+	if res.StatusCode != http.StatusOK {
+		res.Body.Close()
+		return nil, fmt.Errorf("podcast host returned HTTP %d", res.StatusCode)
+	}
+	return res, nil
+}
+
+func openPodcast(ctx context.Context, method, rawURL, byteRange string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, rawURL, nil)
 	if err != nil {
 		return nil, errors.New("invalid podcast URL")
 	}
@@ -99,13 +111,13 @@ func fetchPodcast(ctx context.Context, rawURL string) (*http.Response, error) {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", "Croon podcast")
+	req.Header.Set("Accept-Encoding", "identity")
+	if byteRange != "" {
+		req.Header.Set("Range", byteRange)
+	}
 	res, err := podcastHTTP.Do(req)
 	if err != nil {
 		return nil, errors.New("could not reach public podcast host")
-	}
-	if res.StatusCode != http.StatusOK {
-		res.Body.Close()
-		return nil, fmt.Errorf("podcast host returned HTTP %d", res.StatusCode)
 	}
 	return res, nil
 }

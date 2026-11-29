@@ -1,0 +1,2 @@
+ALTER TABLE podcast_episodes ADD COLUMN played_at TEXT NOT NULL DEFAULT '';
+ALTER TABLE podcast_episodes ADD COLUMN finished INTEGER NOT NULL DEFAULT 0;
