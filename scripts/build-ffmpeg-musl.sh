@@ -13,7 +13,7 @@ set -e
 VERSION="${1:-9.1}"
 cd "/build/ffmpeg-${VERSION}"
 
-# 服务端只用两种输出：/transcode 的整段 mp4，和 /hls 的 mpegts 分片。
+# 服务端只用两种输出：/transcode 的整段 mp4 或 mp3，和 /hls 的 mpegts 分片。
 # 输入覆盖 scanner.go 的 audioExts，外加 .strm 指向的 http(s) 远程音源。
 ./configure \
     --disable-everything \
@@ -28,6 +28,7 @@ cd "/build/ffmpeg-${VERSION}"
     --disable-protocols \
     --enable-protocol=file,pipe,http,https \
     --enable-openssl \
+    --enable-libmp3lame \
     --disable-filters \
     --enable-filter=aresample,aformat,anull \
     --disable-demuxers \
@@ -37,9 +38,9 @@ cd "/build/ffmpeg-${VERSION}"
     --disable-decoders \
     --enable-decoder=mp3,aac,flac,vorbis,opus,alac,ape,pcm_s16le,pcm_s24le,pcm_f32le,pcm_s16be,pcm_s24be,pcm_s32be,wmav1,wmav2,wmapro \
     --disable-encoders \
-    --enable-encoder=aac \
+    --enable-encoder=aac,libmp3lame \
     --disable-muxers \
-    --enable-muxer=mp4,mpegts,hls \
+    --enable-muxer=mp4,mpegts,hls,mp3 \
     --enable-bsf=aac_adtstoasc \
     --disable-shared \
     --enable-static \
