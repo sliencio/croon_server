@@ -8,9 +8,9 @@ on:
   workflow_dispatch:
     inputs:
       ffmpeg_version:
-        description: 'FFmpeg 版本（如 8.1）'
+        description: 'FFmpeg 版本（如 9.1）'
         required: true
-        default: '8.1'
+        default: '9.1'
       publish:
         description: '发布成 Release 资产（供打包流程复用）'
         type: boolean
@@ -63,7 +63,6 @@ jobs:
             --disable-autodetect \
             --disable-avdevice \
             --disable-swscale \
-            --disable-postproc \
             --disable-indevs \
             --disable-outdevs \
             --disable-protocols \
