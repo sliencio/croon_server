@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"net/http"
 	"testing"
+	"time"
 )
 
 type musicWorkList struct {
@@ -129,6 +130,24 @@ func TestMusicBrowsingEndpoints(t *testing.T) {
 			history.Items[0].Position.Platform != platforms[1-i] || history.Items[0].Position.ClientType != clients[1-i] {
 			t.Fatalf("history page %d: %+v", i, history)
 		}
+	}
+
+	// Detailed music history keeps the app independently from the platform.
+	track := byArtist.Songs[1]
+	now := time.Now().UTC()
+	resp := h.doJSON(t, http.MethodPut, "/history/activity/30000000000000000000000000000001", map[string]any{
+		"work_id": track.WorkID, "track_id": track.ID, "platform": "Windows",
+		"client_type": "vscode", "device_name": "VS Code",
+		"started_at": now.Add(-time.Second), "touched_at": now, "listened_ms": 1000,
+	}, token)
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("record song activity: %d", resp.StatusCode)
+	}
+	history := decode[recent](t, h.doJSON(t, http.MethodGet, "/history/activity?content_type=music", nil, token))
+	if history.Total != 2 || len(history.Items) != 2 || history.Items[0].Song.ID != track.ID ||
+		history.Items[0].Position.Platform != "Windows" || history.Items[0].Position.ClientType != "vscode" ||
+		history.Items[1].Position.Platform != "Android" || history.Items[1].Position.ClientType != "croon" {
+		t.Fatalf("detailed music history sources: %+v", history)
 	}
 
 	chapterPage := decode[struct {

@@ -1247,7 +1247,11 @@ main { padding: 0 40px calc(var(--player-h) + 38px); }
 .shelf-filter { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .shelf-filter label { color: var(--muted); font-size: 13px; }
 .shelf-filter select { width: auto; min-width: 120px; }
+.recent-list-row { height: auto; justify-content: flex-start; text-align: start; background: transparent; border: 0; border-bottom: 1px solid var(--line-soft); }
+.recent-list-body > span { display: block; }
+.recent-list-body .progress-fill { display: block; }
 .recent-list-cover { width: 48px; height: 64px; flex: 0 0 48px; border-radius: 8px; font-size: 19px; }
+.recent-song-cover { height: 48px; }
 .recent-list-body { min-width: 0; }
 .recent-list-body strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
 .plugin-help { display: inline-block; position: relative; vertical-align: middle; font-size: 13px; font-weight: normal; }
