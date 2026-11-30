@@ -15,6 +15,8 @@ import (
 	"croon/server/internal/toolbin"
 )
 
+var ErrFFmpegUnavailable = errors.New("ffmpeg is unavailable")
+
 var segmentPattern = regexp.MustCompile(`^seg\d{5}\.ts$`)
 
 const (
@@ -23,10 +25,11 @@ const (
 )
 
 type Manager struct {
-	dataDir string
-	ffmpeg  string
-	idleTTL time.Duration
-	logger  *slog.Logger
+	dataDir  string
+	ffmpeg   string
+	ffmpegOK bool
+	idleTTL  time.Duration
+	logger   *slog.Logger
 
 	mu       sync.Mutex
 	sessions map[int64]*session
@@ -52,6 +55,7 @@ func NewManager(dataDir string, logger *slog.Logger) *Manager {
 	return &Manager{
 		dataDir:  dataDir,
 		ffmpeg:   ffmpeg,
+		ffmpegOK: ok,
 		idleTTL:  defaultIdleTTL,
 		logger:   logger,
 		sessions: map[int64]*session{},
@@ -61,6 +65,9 @@ func NewManager(dataDir string, logger *slog.Logger) *Manager {
 // Ensure 保证某个音轨有可用的 HLS 会话，返回分片目录。
 // 已经在转的会话直接复用，不会重复起 ffmpeg。
 func (m *Manager) Ensure(ctx context.Context, trackID int64, input string) (string, error) {
+	if !m.ffmpegOK {
+		return "", ErrFFmpegUnavailable
+	}
 	m.mu.Lock()
 	s := m.sessions[trackID]
 	if s == nil {

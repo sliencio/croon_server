@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"runtime"
 	"sync"
@@ -27,6 +28,7 @@ type Options struct {
 	Hooks       *webhook.Dispatcher
 	HLS         *hls.Manager
 	Logs        *logbuf.Buffer
+	Logger      *slog.Logger
 	VaultKey    []byte
 	DataDir     string
 	AllowSignup bool
@@ -49,6 +51,8 @@ type Server struct {
 	hooks         *webhook.Dispatcher
 	hls           *hls.Manager
 	logs          *logbuf.Buffer
+	logger        *slog.Logger
+	transcodeTest sync.Mutex
 	plugins       *plugin.Client
 	vaultKey      []byte
 	dataDir       string
@@ -78,6 +82,7 @@ func New(opts Options) http.Handler {
 		hooks:         opts.Hooks,
 		hls:           opts.HLS,
 		logs:          opts.Logs,
+		logger:        opts.Logger,
 		plugins:       plugin.NewClient(),
 		vaultKey:      opts.VaultKey,
 		dataDir:       opts.DataDir,
@@ -85,6 +90,9 @@ func New(opts Options) http.Handler {
 		version:       opts.Version,
 		gatewayPrefix: opts.GatewayPrefix,
 		shutdown:      opts.Shutdown,
+	}
+	if s.logger == nil {
+		s.logger = slog.Default()
 	}
 
 	_ = s.db.QueryRow("SELECT id FROM server_identity").Scan(&s.serverID)
@@ -237,7 +245,10 @@ func New(opts Options) http.Handler {
 	mux.HandleFunc("GET /admin/backup", s.requireAudioAuth(requireAdmin(s.backupAll)))
 	mux.HandleFunc("POST /admin/backup/restore", s.requireAuth(requireAdmin(s.restoreBackup)))
 	mux.HandleFunc("GET /logs", s.requireAuth(requireAdmin(s.listLogs)))
+	mux.HandleFunc("DELETE /logs", s.requireAuth(requireAdmin(s.clearLogs)))
 	mux.HandleFunc("GET /logs/download", s.requireAudioAuth(requireAdmin(s.downloadLogs)))
+	mux.HandleFunc("GET /admin/diagnostics", s.requireAuth(requireAdmin(s.diagnostics)))
+	mux.HandleFunc("POST /admin/diagnostics/transcode", s.requireAuth(requireAdmin(s.testTranscode)))
 
 	// --- 插件与刮削 ---
 	mux.HandleFunc("GET /plugins", s.requireAuth(requireAdmin(s.listPlugins)))
@@ -254,13 +265,13 @@ func New(opts Options) http.Handler {
 	mux.HandleFunc("GET /tracks/{id}/music-metadata", s.requireAuth(s.getMusicMetadata))
 	mux.HandleFunc("GET /tracks/{id}/cover", s.requireAudioAuth(s.serveMusicCover))
 	mux.HandleFunc("POST /tracks/{id}/scrape", s.requireAuth(requireAdmin(s.scrapeMusicTrack)))
-	mux.HandleFunc("GET /tracks/{id}/audio", s.requireAudioAuth(s.streamTrack))
+	mux.HandleFunc("GET /tracks/{id}/audio", s.observeMedia("direct", s.requireAudioAuth(s.streamTrack)))
 	mux.HandleFunc("GET /events", s.requireAudioAuth(s.streamEvents))
 
 	// 服务端转码：浏览器放不了的格式走这条。
-	mux.HandleFunc("GET /tracks/{id}/hls/playlist.m3u8", s.requireAudioAuth(s.hlsPlaylist))
+	mux.HandleFunc("GET /tracks/{id}/hls/playlist.m3u8", s.observeMedia("hls", s.requireAudioAuth(s.hlsPlaylist)))
 	mux.HandleFunc("GET /tracks/{id}/hls/{segment}", s.requireAudioAuth(s.hlsSegment))
-	mux.HandleFunc("GET /tracks/{id}/transcode", s.requireAudioAuth(s.transcodeTrack))
+	mux.HandleFunc("GET /tracks/{id}/transcode", s.observeMedia("transcode", s.requireAudioAuth(s.transcodeTrack)))
 
 	// --- 内嵌 Web 界面 ---
 	// 放在最后：更具体的路由优先匹配，这里兜底静态资源。

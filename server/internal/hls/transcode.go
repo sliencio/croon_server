@@ -26,6 +26,9 @@ func (m *Manager) EnsureFile(ctx context.Context, trackID int64, input string) (
 	if _, err := os.Stat(target); err == nil {
 		return target, nil
 	}
+	if !m.ffmpegOK {
+		return "", ErrFFmpegUnavailable
+	}
 
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return "", err
@@ -53,18 +56,8 @@ func (m *Manager) EnsureFile(ctx context.Context, trackID int64, input string) (
 	}()
 
 	tmp := target + ".part"
-	args := []string{
-		"-hide_banner", "-loglevel", "error", "-y",
-		"-i", input,
-		"-vn",
-		"-c:a", "aac", "-b:a", "128k",
-		"-movflags", "+faststart",
-		// 临时文件带 .part 后缀，ffmpeg 猜不出封装格式，必须显式指定。
-		"-f", "mp4",
-		tmp,
-	}
-
-	cmd := exec.Command(m.ffmpeg, args...)
+	m.logger.Info("transcode started", "track_id", trackID)
+	cmd := exec.Command(m.ffmpeg, aacArgs(input, tmp)...)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		_ = os.Remove(tmp)
@@ -81,6 +74,14 @@ func (m *Manager) EnsureFile(ctx context.Context, trackID int64, input string) (
 
 	m.logger.Info("transcode finished", "track_id", trackID, "path", target)
 	return target, nil
+}
+
+func aacArgs(input, output string) []string {
+	return []string{
+		"-hide_banner", "-loglevel", "error", "-y",
+		"-i", input, "-vn", "-c:a", "aac", "-b:a", "128k",
+		"-movflags", "+faststart", "-f", "mp4", output,
+	}
 }
 
 func truncate(s string, limit int) string {

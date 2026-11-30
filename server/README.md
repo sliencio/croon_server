@@ -48,6 +48,7 @@ sudo ../deploy/install.sh bin/croon-server-linux-amd64
 | `CROON_GATEWAY_PREFIX` | 空 | fnOS 网关前缀（如 `/app/croon-server`）；非空时服务端先剥掉再路由，并给页面注入 `<base>` |
 | `CROON_FFMPEG` | 自动查找 | 转码用的 ffmpeg，发布包**不再内置** |
 | `CROON_FFPROBE` | 自动查找 | 时长探测用的 ffprobe，发布包内置 |
+| `CROON_LOG_LEVEL` | `info` | 服务端记录级别，排查分段读取等细节时可在启动前设为 `debug` |
 
 外部工具（`ffmpeg` / `ffprobe`）的查找顺序：
 
@@ -59,6 +60,10 @@ sudo ../deploy/install.sh bin/croon-server-linux-amd64
 找不到 ffprobe 时扫描照常进行，只是时长显示为 0；找不到 ffmpeg 时转码与 HLS
 不可用，启动日志会给出提示。`.fpk` 只带 ffprobe，ffmpeg 请装到系统上
 （飞牛等 NAS 一般已自带）。
+
+管理员可在「设置 → 运维 → 日志」查看或导出最近 2,000 条内存日志，按系统日志或插件日志分开清空。清空操作只影响网页所读的缓冲，服务进程已写到标准输出的日志由宿主保存。播放日志包含音轨编号、音源类型、HTTP 状态和错误码，并在 `debug` 级别记录更细的分段读取。
+
+「设置 → 运维 → 开发者测试」可以检查数据库、数据目录写权限、FFmpeg 和 FFprobe。转码测试走正式的 AAC 转码参数，将一秒内置样音转为可试听的 AAC，测试文件随请求清理。测试通过说明服务端的基础转码链路可用，具体音轨的可读性及 WebDAV 转码支持仍取决于音源。
 
 ## 功能
 
