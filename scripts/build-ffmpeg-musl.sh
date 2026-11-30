@@ -35,7 +35,7 @@ cd "/build/ffmpeg-${VERSION}"
     --disable-parsers \
     --enable-parser=mpegaudio,aac,flac,vorbis,opus \
     --disable-decoders \
-    --enable-decoder=mp3,aac,flac,vorbis,opus,alac,ape,pcm_s16le,pcm_s24le,pcm_f32le,wmav1,wmav2,wmapro \
+    --enable-decoder=mp3,aac,flac,vorbis,opus,alac,ape,pcm_s16le,pcm_s24le,pcm_f32le,pcm_s16be,pcm_s24be,pcm_s32be,wmav1,wmav2,wmapro \
     --disable-encoders \
     --enable-encoder=aac \
     --disable-muxers \
