@@ -620,11 +620,9 @@ function songsHTML(songs, { showAlbum = true } = {}) {
   if (!songs.length) return '';
   return `<div class="song-selection">
     <button type="button" class="primary" data-play-all>${htmlText("▶　播放全部")}</button>
+    <button type="button" data-song-select-all hidden>${htmlText("全选")}</button>
     <button type="button" data-song-select aria-pressed="false">${htmlText("选择")}</button>
-    <div data-selection-controls hidden>
-      <button type="button" data-song-select-all>${htmlText("全选")}</button>
-      <button type="button" class="primary" data-add-selected disabled>${htmlText("添加到歌单")}</button>
-    </div>
+    <button type="button" class="primary" data-add-selected hidden disabled>${htmlText("添加到歌单")}</button>
   </div><div class="music-list song-list${showAlbum ? '' : ' album-songs'}"><div class="song-row song-head">
     <span>${htmlText("歌曲")}</span><span class="song-artist">${htmlText("歌手")}</span>
     ${showAlbum ? `<span class="song-album">${htmlText("专辑")}</span>` : ''}
@@ -645,9 +643,9 @@ function songsHTML(songs, { showAlbum = true } = {}) {
 
 function bindSongs(root, songs) {
   if (!songs.length) return;
-  $('[data-play-all]', root).addEventListener('click', () => playSong(songs[0], songs));
+  const playAll = $('[data-play-all]', root);
+  playAll.addEventListener('click', () => playSong(songs[0], songs));
   const toggle = $('[data-song-select]', root);
-  const controls = $('[data-selection-controls]', root);
   const checkboxes = $$('[data-pick-song]', root);
   const addSelected = $('[data-add-selected]', root);
   const all = $('[data-song-select-all]', root);
@@ -663,7 +661,8 @@ function bindSongs(root, songs) {
     selecting = !selecting;
     toggle.textContent = tr(selecting ? "完成" : "选择");
     toggle.setAttribute('aria-pressed', String(selecting));
-    controls.hidden = !selecting;
+    playAll.hidden = selecting;
+    all.hidden = addSelected.hidden = !selecting;
     list.classList.toggle('is-selecting', selecting);
     for (const box of checkboxes) {
       box.closest('label').hidden = !selecting;
@@ -2825,89 +2824,99 @@ function renderAdmin({ admin, sources, members, stats, about }) {
   const version = about.version || 'dev';
 
   root.innerHTML = `
-    <div class="panel">
-      <h2>${htmlText("通用")}</h2>
-      <div class="row">
-        <label for="interface-language" class="grow">${htmlText("界面语言")}</label>
-        <select id="interface-language">
-          <option value="system"${languagePreference === 'system' ? ' selected' : ''}>${htmlText("跟随系统")}</option>
-          ${Object.entries(croonLanguageNames).map(([code, name]) =>
-            `<option value="${code}"${languagePreference === code ? ' selected' : ''}>${esc(name)}</option>`).join('')}
-        </select>
-      </div>
-      <div class="row">
-        <label for="interface-appearance" class="grow">${htmlText("外观")}</label>
-        <select id="interface-appearance">
-          ${[['system', "跟随系统"], ['light', "浅色"], ['dark', "深色"]].map(([value, label]) =>
-            `<option value="${value}"${appearancePreference === value ? ' selected' : ''}>${htmlText(label)}</option>`).join('')}
-        </select>
-      </div>
-    </div>
-
-    ${admin ? `
-    <div class="panel">
-      <h2>${htmlText("用户")}</h2>
-      ${memberRows || "<p class=\"empty\">" + htmlText("没有用户") + "</p>"}
-      <div class="row" style="margin-top:12px">
-        <input id="new-member-handle" placeholder="${htmlText("账号")}" style="width:110px">
-        <input id="new-member-secret" type="password" placeholder="${htmlText("密码")}" style="width:130px">
-        <input id="new-member-name" placeholder="${htmlText("显示名（可选）")}" style="width:130px">
-        <select id="new-member-role">
-          <option value="user">${htmlText("普通用户")}</option>
-          <option value="admin">${htmlText("管理员")}</option>
-        </select>
-        <button id="add-member" class="primary">${htmlText("添加用户")}</button>
-      </div>
-      <div style="margin-top:10px">
-        <span class="muted" style="font-size:12px">${htmlText("可访问的媒体源（不选 = 全部，管理员不受限制）")}</span>
-        <div class="check-list" id="new-member-sources" style="margin-top:8px">
-          ${sources.sources.map((s) => `
-            <label class="check-item">
-              <input type="checkbox" value="${s.id}"><span>${esc(s.title)}</span>
-            </label>`).join('') || "<span class=\"muted\">" + htmlText("还没有媒体源") + "</span>"}
+    <section class="settings-section" aria-labelledby="settings-general">
+      <h2 id="settings-general">${htmlText("通用")}</h2>
+      <div class="panel">
+        <div class="row">
+          <label for="interface-language" class="grow">${htmlText("界面语言")}</label>
+          <select id="interface-language">
+            <option value="system"${languagePreference === 'system' ? ' selected' : ''}>${htmlText("跟随系统")}</option>
+            ${Object.entries(croonLanguageNames).map(([code, name]) =>
+              `<option value="${code}"${languagePreference === code ? ' selected' : ''}>${esc(name)}</option>`).join('')}
+          </select>
+        </div>
+        <div class="row">
+          <label for="interface-appearance" class="grow">${htmlText("外观")}</label>
+          <select id="interface-appearance">
+            ${[['system', "跟随系统"], ['light', "浅色"], ['dark', "深色"]].map(([value, label]) =>
+              `<option value="${value}"${appearancePreference === value ? ' selected' : ''}>${htmlText(label)}</option>`).join('')}
+          </select>
         </div>
       </div>
-    </div>
+    </section>
 
-    <div class="panel">
-      <h2>${htmlText("运维")}</h2>
-      <div class="row">
-        <span class="grow muted">${htmlText("查看最近的运行日志，排查扫描、播放、WebDAV 之类的问题")}</span>
-        <button id="open-logs" class="primary">${htmlText("日志")}</button>
+    ${admin ? `
+    <section class="settings-section" aria-labelledby="settings-users">
+      <h2 id="settings-users">${htmlText("用户")}</h2>
+      <div class="panel">
+        ${memberRows || "<p class=\"empty\">" + htmlText("没有用户") + "</p>"}
+        <div class="row" style="margin-top:12px">
+          <input id="new-member-handle" placeholder="${htmlText("账号")}" style="width:110px">
+          <input id="new-member-secret" type="password" placeholder="${htmlText("密码")}" style="width:130px">
+          <input id="new-member-name" placeholder="${htmlText("显示名（可选）")}" style="width:130px">
+          <select id="new-member-role">
+            <option value="user">${htmlText("普通用户")}</option>
+            <option value="admin">${htmlText("管理员")}</option>
+          </select>
+          <button id="add-member" class="primary">${htmlText("添加用户")}</button>
+        </div>
+        <div style="margin-top:10px">
+          <span class="muted" style="font-size:12px">${htmlText("可访问的媒体源（不选 = 全部，管理员不受限制）")}</span>
+          <div class="check-list" id="new-member-sources" style="margin-top:8px">
+            ${sources.sources.map((s) => `
+              <label class="check-item">
+                <input type="checkbox" value="${s.id}"><span>${esc(s.title)}</span>
+              </label>`).join('') || "<span class=\"muted\">" + htmlText("还没有媒体源") + "</span>"}
+          </div>
+        </div>
       </div>
-      <div class="row">
-        <span class="grow muted">${htmlText("检查服务端运行环境并测试音频转码")}</span>
-        <button id="open-diagnostics">${htmlText("开发者测试")}</button>
-      </div>
-      <div class="row" style="margin-top:10px">
-        <span class="grow muted">${htmlText("备份包含数据库和配置；恢复后服务会自动重启")}</span>
-        <a class="btn-like" href="admin/backup?token=${encodeURIComponent(state.token)}" download>${htmlText("下载备份")}</a>
-        <button id="scheduled-backup">${htmlText("定时备份")}</button>
-        <button id="restore-backup" class="ghost">${htmlText("从备份恢复")}</button>
-        <input id="restore-file" type="file" accept=".gz,.tgz,.tar.gz" hidden>
-      </div>
-    </div>
+    </section>
 
-    <div class="panel">
-      <h2>${htmlText("概况")}</h2>
-      <div class="kv">
-        <div><strong>${stats.works}</strong><span>${htmlText("作品")}</span></div>
-        <div><strong>${stats.tracks}</strong><span>${htmlText("音轨")}</span></div>
-        <div><strong>${stats.members}</strong><span>${htmlText("用户")}</span></div>
-        <div><strong>${fmtDur(stats.total_ms)}</strong><span>${htmlText("总时长")}</span></div>
-        <div><strong>${(stats.total_bytes / 1048576).toFixed(0)} MB</strong><span>${htmlText("占用")}</span></div>
+    <section class="settings-section" aria-labelledby="settings-maintenance">
+      <h2 id="settings-maintenance">${htmlText("运维")}</h2>
+      <div class="panel">
+        <div class="row">
+          <span class="grow muted">${htmlText("查看最近的运行日志，排查扫描、播放、WebDAV 之类的问题")}</span>
+          <button id="open-logs" class="primary">${htmlText("日志")}</button>
+        </div>
+        <div class="row">
+          <span class="grow muted">${htmlText("检查服务端运行环境并测试音频转码")}</span>
+          <button id="open-diagnostics">${htmlText("开发者测试")}</button>
+        </div>
+        <div class="row" style="margin-top:10px">
+          <span class="grow muted">${htmlText("备份包含数据库和配置；恢复后服务会自动重启")}</span>
+          <a class="btn-like" href="admin/backup?token=${encodeURIComponent(state.token)}" download>${htmlText("下载备份")}</a>
+          <button id="scheduled-backup">${htmlText("定时备份")}</button>
+          <button id="restore-backup" class="ghost">${htmlText("从备份恢复")}</button>
+          <input id="restore-file" type="file" accept=".gz,.tgz,.tar.gz" hidden>
+        </div>
       </div>
-    </div>` : ''}
+    </section>
 
-    <div class="panel">
-      <h2>${htmlText("关于")}</h2>
-      <div class="kv">
-        <div><strong>${esc(version)}</strong><span>${htmlText("版本")}</span></div>
-        <div><strong>${esc(about.go || '')}</strong><span>Go</span></div>
-        <div><strong>${esc((about.os || '') + '/' + (about.arch || ''))}</strong><span>${htmlText("平台")}</span></div>
+    <section class="settings-section" aria-labelledby="settings-overview">
+      <h2 id="settings-overview">${htmlText("概况")}</h2>
+      <div class="panel">
+        <div class="kv">
+          <div><strong>${stats.works}</strong><span>${htmlText("作品")}</span></div>
+          <div><strong>${stats.tracks}</strong><span>${htmlText("音轨")}</span></div>
+          <div><strong>${stats.members}</strong><span>${htmlText("用户")}</span></div>
+          <div><strong>${fmtDur(stats.total_ms)}</strong><span>${htmlText("总时长")}</span></div>
+          <div><strong>${(stats.total_bytes / 1048576).toFixed(0)} MB</strong><span>${htmlText("占用")}</span></div>
+        </div>
       </div>
-      <p class="muted" style="margin-top:12px">${htmlText("Croon · 自托管有声书与音乐服务")}</p>
-    </div>
+    </section>` : ''}
+
+    <section class="settings-section" aria-labelledby="settings-about">
+      <h2 id="settings-about">${htmlText("关于")}</h2>
+      <div class="panel">
+        <div class="kv">
+          <div><strong>${esc(version)}</strong><span>${htmlText("版本")}</span></div>
+          <div><strong>${esc(about.go || '')}</strong><span>Go</span></div>
+          <div><strong>${esc((about.os || '') + '/' + (about.arch || ''))}</strong><span>${htmlText("平台")}</span></div>
+        </div>
+        <p class="muted" style="margin-top:12px">${htmlText("Croon · 自托管有声书与音乐服务")}</p>
+      </div>
+    </section>
   `;
 
   $('#interface-appearance', root).addEventListener('change', event => {
