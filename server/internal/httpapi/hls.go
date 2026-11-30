@@ -15,7 +15,7 @@ import (
 // 适合浏览器原生放不了的格式（WMA、某些 OGG 等）。
 func (s *Server) hlsPlaylist(w http.ResponseWriter, r *http.Request) {
 	if s.hls == nil {
-		writeError(w, http.StatusNotImplemented, "transcode_unavailable", "transcoding is not enabled on this server")
+		writeError(w, http.StatusNotImplemented, "transcode_unavailable", "transcoding is disabled on this server")
 		return
 	}
 
@@ -54,7 +54,7 @@ func (s *Server) hlsPlaylist(w http.ResponseWriter, r *http.Request) {
 
 	dir, err := s.hls.Ensure(r.Context(), trackID, input)
 	if errors.Is(err, hls.ErrFFmpegUnavailable) {
-		writeError(w, http.StatusNotImplemented, "transcode_unavailable", "transcoding is not enabled on this server")
+		writeError(w, http.StatusNotImplemented, "transcode_unavailable", ffmpegUnavailable)
 		return
 	}
 	if err != nil {

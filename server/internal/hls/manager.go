@@ -50,7 +50,7 @@ func NewManager(dataDir string, logger *slog.Logger) *Manager {
 	ffmpeg, ok := toolbin.Resolve("CROON_FFMPEG", "ffmpeg")
 	if !ok {
 		logger.Warn("ffmpeg not found; HLS and transcoding are unavailable",
-			"hint", "install ffmpeg or set CROON_FFMPEG")
+			"hint", "install ffmpeg, put it in bin/ next to the server binary, or set CROON_FFMPEG")
 	}
 	return &Manager{
 		dataDir:  dataDir,
@@ -60,6 +60,14 @@ func NewManager(dataDir string, logger *slog.Logger) *Manager {
 		logger:   logger,
 		sessions: map[int64]*session{},
 	}
+}
+
+// FFmpegHint 在找不到 ffmpeg 时说明查找顺序，便于部署方自查。
+func (m *Manager) FFmpegHint() string {
+	if m == nil || m.ffmpegOK {
+		return ""
+	}
+	return "ffmpeg was not found; looked at $CROON_FFMPEG, the bin/ directory next to the server binary, and PATH"
 }
 
 // Ensure 保证某个音轨有可用的 HLS 会话，返回分片目录。

@@ -45,7 +45,11 @@ func Resolve(envVar, name string) (string, bool) {
 func resolve(exeDir, envVar, name string) (string, bool) {
 	if envVar != "" {
 		if v := os.Getenv(envVar); v != "" {
-			return v, true
+			// 只有路径真的能用才采纳覆盖值。写错时继续往下找，
+			// 避免 ffmpegOK 被误判成 true，把错误推迟到转码时才暴露。
+			if isRunnable(v) {
+				return v, true
+			}
 		}
 	}
 

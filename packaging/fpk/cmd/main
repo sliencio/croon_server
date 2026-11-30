@@ -14,6 +14,15 @@ export CROON_SOCKET="${TRIM_APPDEST}/croon-server.sock"
 # 网关转发时带上的前缀，需与 ui/config 里的 gatewayPrefix 一致
 export CROON_GATEWAY_PREFIX="/app/croon-server"
 
+# 可选覆盖：把额外的环境变量写进数据目录的 croon.env（KEY=VALUE 每行一条），
+# 例如 CROON_FFMPEG=/usr/bin/ffmpeg。改完重启应用生效。
+if [ -f "${TRIM_PKGVAR}/croon.env" ]; then
+    set -a
+    # shellcheck disable=SC1090
+    . "${TRIM_PKGVAR}/croon.env"
+    set +a
+fi
+
 log_msg() {
     if [ -n "$LOG_FILE" ]; then
         echo "$(date '+%Y-%m-%d %H:%M:%S') - $1" >> "${LOG_FILE}"
