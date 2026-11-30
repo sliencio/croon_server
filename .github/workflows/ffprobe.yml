@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       ffmpeg_version:
-        description: 'FFmpeg 版本（如 7.1）'
+        description: 'FFmpeg 版本（如 9.1）'
         required: true
-        default: '7.1'
+        default: '9.1'
       publish:
         description: '发布成 Release 资产（供打包流程复用）'
         type: boolean
@@ -50,6 +50,9 @@ jobs:
 
           # 只保留「读容器头拿时长」需要的部分：
           # 音频 demuxer + 解析器，关掉编解码、滤镜、网络、设备。
+          #
+          # -march=x86-64 -mtune=generic 必须保留：静态链接时 glibc 会把
+          # x86-64-v2/v3 写进 ELF 属性，在只支持基线的 CPU 上直接 SIGILL。
           ./configure \
             --disable-everything \
             --disable-doc \
@@ -59,7 +62,6 @@ jobs:
             --disable-autodetect \
             --disable-avdevice \
             --disable-avfilter \
-            --disable-postproc \
             --disable-swscale \
             --disable-encoders \
             --disable-decoders \
@@ -73,7 +75,7 @@ jobs:
             --enable-parser=mpegaudio,aac,flac,vorbis,opus \
             --disable-shared \
             --enable-static \
-            --extra-cflags="-Os" \
+            --extra-cflags="-Os -march=x86-64 -mtune=generic" \
             --extra-ldflags="-s -static"
 
           make -j"$(nproc)"

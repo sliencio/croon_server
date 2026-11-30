@@ -75,7 +75,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           SUFFIX: ${{ matrix.suffix }}
           # 由 ffprobe.yml 只编译一次并发布成 Release 资产，这里直接复用。
-          FFPROBE_TAG: ffprobe-min-7.1
+          FFPROBE_TAG: ffprobe-min-9.1
         run: |
           set -euo pipefail
           # 精简版 ffprobe 只有约 2MB，替代了原来 80MB 的完整静态包。
