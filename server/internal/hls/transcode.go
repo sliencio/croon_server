@@ -70,8 +70,7 @@ func (m *Manager) EnsureFile(ctx context.Context, trackID int64, input string, f
 	if format != FormatMP3 {
 		format = FormatAAC
 	}
-	target := filepath.Join(m.dataDir, "transcode",
-		fmt.Sprintf("%d.%s", trackID, format.ext()))
+	target := m.cachePath(trackID, format)
 
 	if _, err := os.Stat(target); err == nil {
 		return target, nil
@@ -125,6 +124,23 @@ func (m *Manager) EnsureFile(ctx context.Context, trackID int64, input string, f
 
 	m.logger.Info("transcode finished", "track_id", trackID, "format", string(format), "path", target)
 	return target, nil
+}
+
+// cachePath 是整段转码的缓存位置，格式不同文件不同。
+func (m *Manager) cachePath(trackID int64, format Format) string {
+	if format != FormatMP3 {
+		format = FormatAAC
+	}
+	return filepath.Join(m.dataDir, "transcode", fmt.Sprintf("%d.%s", trackID, format.ext()))
+}
+
+// CachedPath 返回已经转好的整段文件；没有缓存时第二个返回值为 false。
+func (m *Manager) CachedPath(trackID int64, format Format) (string, bool) {
+	path := m.cachePath(trackID, format)
+	if _, err := os.Stat(path); err != nil {
+		return "", false
+	}
+	return path, true
 }
 
 func encodeArgs(format Format, input, output string) []string {
