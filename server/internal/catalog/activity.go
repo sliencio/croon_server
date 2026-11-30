@@ -28,8 +28,8 @@ type ActivityUpdate struct {
 func (r *Repo) RecordActivity(ctx context.Context, memberID int64, a ActivityUpdate) (bool, error) {
 	const stamp = "2006-01-02T15:04:05.000000000Z"
 	result, err := r.db.ExecContext(ctx, `INSERT INTO listening_activity
-		(member_id, event_id, track_id, started_at, touched_at, listened_ms, offset_ms, platform, device_name)
-		SELECT ?, ?, t.id, ?, ?, ?, ?, ?, ? FROM tracks t WHERE t.id = ? AND t.work_id = ?
+		(member_id, event_id, track_id, started_at, touched_at, listened_ms, offset_ms, platform, device_name, client_type)
+		SELECT ?, ?, t.id, ?, ?, ?, ?, ?, ?, ? FROM tracks t WHERE t.id = ? AND t.work_id = ?
 		ON CONFLICT(member_id, event_id) DO UPDATE SET
 			touched_at = MAX(listening_activity.touched_at, excluded.touched_at),
 			listened_ms = excluded.listened_ms, offset_ms = excluded.offset_ms
@@ -37,7 +37,7 @@ func (r *Repo) RecordActivity(ctx context.Context, memberID int64, a ActivityUpd
 			listening_activity.started_at = excluded.started_at AND
 			excluded.listened_ms > listening_activity.listened_ms`,
 		memberID, a.EventID, a.StartedAt.UTC().Format(stamp), a.TouchedAt.UTC().Format(stamp),
-		a.ListenedMS, a.OffsetMS, a.Device.Platform, a.Device.Name, a.TrackID, a.WorkID)
+		a.ListenedMS, a.OffsetMS, a.Device.Platform, a.Device.Name, a.Device.ClientType, a.TrackID, a.WorkID)
 	if err != nil {
 		return false, err
 	}
@@ -61,16 +61,18 @@ type ActivityFilter struct {
 }
 
 func (r *Repo) ListActivity(ctx context.Context, memberID int64, sources []int64, contentType string, filter ActivityFilter, limit, offset int) ([]ListeningActivity, int, error) {
-	legacy := `SELECT l.work_id, l.track_id, l.offset_ms, l.touched_at, l.platform, l.device_name, 0, ''
+	legacy := `SELECT l.work_id, l.track_id, l.offset_ms, l.touched_at, l.platform, l.device_name, l.client_type, 0, ''
 		FROM listening l WHERE l.member_id = ? AND NOT EXISTS (
 			SELECT 1 FROM listening_activity a JOIN tracks t ON t.id = a.track_id
-			WHERE a.member_id = l.member_id AND t.work_id = l.work_id)`
+			WHERE a.member_id = l.member_id AND t.work_id = l.work_id AND (l.client_type = '' OR (
+				a.client_type = l.client_type AND a.platform = l.platform AND a.device_name = l.device_name)))`
 	if contentType == ContentMusic {
-		legacy = `SELECT t.work_id, l.track_id, l.offset_ms, l.touched_at, l.platform, l.device_name, 0, ''
+		legacy = `SELECT t.work_id, l.track_id, l.offset_ms, l.touched_at, l.platform, l.device_name, l.client_type, 0, ''
 			FROM music_history l JOIN tracks t ON t.id = l.track_id WHERE l.member_id = ? AND NOT EXISTS (
-				SELECT 1 FROM listening_activity a WHERE a.member_id = l.member_id AND a.track_id = l.track_id)`
+				SELECT 1 FROM listening_activity a WHERE a.member_id = l.member_id AND a.track_id = l.track_id AND (l.client_type = '' OR (
+				a.client_type = l.client_type AND a.platform = l.platform AND a.device_name = l.device_name)))`
 	}
-	history := `SELECT t.work_id, a.track_id, a.offset_ms, a.touched_at, a.platform, a.device_name, a.listened_ms, a.event_id
+	history := `SELECT t.work_id, a.track_id, a.offset_ms, a.touched_at, a.platform, a.device_name, a.client_type, a.listened_ms, a.event_id
 		FROM listening_activity a JOIN tracks t ON t.id = a.track_id WHERE a.member_id = ?
 		UNION ALL ` + legacy
 	if filter.GroupByWork {
@@ -94,7 +96,7 @@ func (r *Repo) ListActivity(ctx context.Context, memberID int64, sources []int64
 		return nil, 0, err
 	}
 	rows, err := r.db.QueryContext(ctx, `SELECT `+workColumnsAliased+`,
-		h.track_id, h.offset_ms, h.touched_at, h.platform, h.device_name, h.listened_ms,
+		h.track_id, h.offset_ms, h.touched_at, h.platform, h.device_name, h.client_type, h.listened_ms,
 		COALESCE(t.title, ''), COALESCE(t.file_path, ''), COALESCE(t.ordinal, 0), COALESCE(t.duration_ms, 0),
 		COALESCE(NULLIF(m.album_title, ''), w.title), COALESCE(NULLIF(m.artist, ''), w.author), m.cover_path`+base+
 		` ORDER BY h.touched_at DESC, h.event_id DESC, w.id DESC, h.track_id DESC LIMIT ? OFFSET ?`, append(args, limit, offset)...)
@@ -110,7 +112,7 @@ func (r *Repo) ListActivity(ctx context.Context, memberID int64, sources []int64
 		var cover sql.NullString
 		if err := scanAliasedWork(rows, &item.Work,
 			&track, &item.Position.OffsetMS, &item.Position.TouchedAt, &item.Position.Device.Platform,
-			&item.Position.Device.Name, &item.ListenedMS,
+			&item.Position.Device.Name, &item.Position.Device.ClientType, &item.ListenedMS,
 			&song.Title, &song.FilePath, &song.Ordinal, &song.DurationMS,
 			&song.AlbumTitle, &song.Artist, &cover); err != nil {
 			return nil, 0, err

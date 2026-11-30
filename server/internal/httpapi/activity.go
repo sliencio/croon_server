@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"regexp"
-	"strings"
 	"time"
 
 	"croon/server/internal/auth"
@@ -24,6 +23,7 @@ func (s *Server) putListeningActivity(w http.ResponseWriter, r *http.Request) {
 		OffsetMS   int64     `json:"offset_ms"`
 		Platform   string    `json:"platform"`
 		DeviceName string    `json:"device_name"`
+		ClientType string    `json:"client_type"`
 	}
 	id := r.PathValue("event")
 	if !activityID.MatchString(id) ||
@@ -43,7 +43,7 @@ func (s *Server) putListeningActivity(w http.ResponseWriter, r *http.Request) {
 		EventID: id, WorkID: body.WorkID, TrackID: body.TrackID,
 		StartedAt: body.StartedAt, TouchedAt: body.TouchedAt,
 		ListenedMS: body.ListenedMS, OffsetMS: body.OffsetMS,
-		Device: catalog.PlaybackDevice{Platform: strings.TrimSpace(body.Platform), Name: strings.TrimSpace(body.DeviceName)},
+		Device: playbackDevice(body.Platform, body.DeviceName, body.ClientType, r.UserAgent()),
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "could not save listening activity")

@@ -96,9 +96,10 @@ func TestMusicBrowsingEndpoints(t *testing.T) {
 	}
 	current := revision{}
 	platforms := []string{"Android", "Windows"}
+	clients := []string{"croon", "vscode"}
 	for i, track := range byArtist.Songs {
 		resp := h.doJSON(t, http.MethodPut, "/works/"+itoa(track.WorkID)+"/position",
-			map[string]any{"track_id": track.ID, "offset_ms": 0, "revision": current.Revision, "platform": platforms[i]}, token)
+			map[string]any{"track_id": track.ID, "offset_ms": 0, "revision": current.Revision, "platform": platforms[i], "client_type": clients[i]}, token)
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("save song position: %d", resp.StatusCode)
 		}
@@ -112,7 +113,8 @@ func TestMusicBrowsingEndpoints(t *testing.T) {
 				Artist string `json:"artist"`
 			} `json:"song"`
 			Position struct {
-				Platform string `json:"platform"`
+				Platform   string `json:"platform"`
+				ClientType string `json:"client_type"`
 			} `json:"position"`
 		} `json:"items"`
 		Total int `json:"total"`
@@ -124,7 +126,7 @@ func TestMusicBrowsingEndpoints(t *testing.T) {
 		if history.Total != 2 || len(history.Items) != 1 ||
 			history.Items[0].Song.ID != expected.ID || history.Items[0].Song.Title != expected.Title ||
 			history.Items[0].Song.Artist != expected.Artist ||
-			history.Items[0].Position.Platform != platforms[1-i] {
+			history.Items[0].Position.Platform != platforms[1-i] || history.Items[0].Position.ClientType != clients[1-i] {
 			t.Fatalf("history page %d: %+v", i, history)
 		}
 	}

@@ -7,9 +7,10 @@ import (
 	"croon/server/internal/catalog"
 )
 
-func playbackDevice(platform, name, userAgent string) catalog.PlaybackDevice {
+func playbackDevice(platform, name, clientType, userAgent string) catalog.PlaybackDevice {
+	platform = strings.TrimSpace(platform)
 	switch platform {
-	case "iPhone", "iPad", "iOS", "Windows", "Mac", "Android", "Linux", "Web":
+	case "iPhone", "iPad", "iOS", "Windows", "Mac", "Android", "Linux", "HarmonyOS", "Web":
 	default:
 		ua := strings.ToLower(userAgent)
 		switch {
@@ -38,5 +39,14 @@ func playbackDevice(platform, name, userAgent string) catalog.PlaybackDevice {
 	if len(runes) > 80 {
 		name = strings.TrimSpace(string(runes[:80]))
 	}
-	return catalog.PlaybackDevice{Platform: platform, Name: name}
+	clientType = strings.ToLower(strings.TrimSpace(clientType))
+	switch clientType {
+	case "croon", "vscode", "jetbrains":
+	default:
+		clientType = ""
+	}
+	if strings.EqualFold(name, "VS Code") && (clientType == "" || clientType == "vscode") {
+		clientType, name = "vscode", ""
+	}
+	return catalog.PlaybackDevice{Platform: platform, Name: name, ClientType: clientType}
 }

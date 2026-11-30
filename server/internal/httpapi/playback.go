@@ -265,13 +265,14 @@ type positionView struct {
 	TouchedAt  string `json:"touched_at,omitempty"`
 	Platform   string `json:"platform,omitempty"`
 	DeviceName string `json:"device_name,omitempty"`
+	ClientType string `json:"client_type,omitempty"`
 }
 
 func viewPosition(p catalog.Position) positionView {
 	return positionView{
 		TrackID: p.TrackID, OffsetMS: p.OffsetMS,
 		Revision: p.Revision, Finished: p.Finished, TouchedAt: p.TouchedAt,
-		Platform: p.Device.Platform, DeviceName: p.Device.Name,
+		Platform: p.Device.Platform, DeviceName: p.Device.Name, ClientType: p.Device.ClientType,
 	}
 }
 
@@ -313,6 +314,7 @@ func (s *Server) putPosition(w http.ResponseWriter, r *http.Request) {
 		Finished   bool   `json:"finished"`
 		Platform   string `json:"platform"`
 		DeviceName string `json:"device_name"`
+		ClientType string `json:"client_type"`
 	}
 	if !decodeJSON(w, r, &body) {
 		return
@@ -335,7 +337,7 @@ func (s *Server) putPosition(w http.ResponseWriter, r *http.Request) {
 	pos, err := s.catalog.SavePositionWithDevice(
 		r.Context(), p.MemberID, workID,
 		body.TrackID, body.OffsetMS, body.Revision, body.Finished,
-		playbackDevice(body.Platform, body.DeviceName, r.UserAgent()),
+		playbackDevice(body.Platform, body.DeviceName, body.ClientType, r.UserAgent()),
 	)
 
 	if errors.Is(err, catalog.ErrStale) {
