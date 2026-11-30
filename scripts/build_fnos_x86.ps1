@@ -92,6 +92,9 @@ function Get-ReleaseTool([string]$Tag, [string]$Name, [string]$Destination) {
             -Headers $headers -OutFile $sumFile -TimeoutSec 60
         $hash = ([IO.File]::ReadAllText($sumFile) -split '\s+')[0].Trim().ToLowerInvariant()
         if ($hash -notmatch '^[0-9a-f]{64}$') { throw "$Name.sha256 格式不正确。" }
+        # 缓存命中就跳过下载。ffmpeg 会随构建参数换代（比如新加编解码器），
+        # 只判断文件存在会把旧产物一直打进去，所以必须对哈希。
+        if ((Test-FileHash $Destination $hash)) { return }
         Receive-VerifiedFile "$repoApi/releases/assets/$($asset.id)" $Destination $hash $headers
     } finally {
         if ([IO.File]::Exists($sumFile)) { [IO.File]::Delete($sumFile) }
@@ -267,10 +270,8 @@ try {
         $local
     } else {
         $cached = Join-Path $cache $ffmpegName
-        if (-not [IO.File]::Exists($cached)) {
-            Write-Host '下载并校验 Linux x86_64 版 ffmpeg。'
-            Get-ReleaseTool 'ffmpeg-musl-9.1' $ffmpegName $cached
-        }
+        Write-Host '校验 Linux x86_64 版 ffmpeg（缺失或过期时下载）。'
+        Get-ReleaseTool 'ffmpeg-musl-9.1' $ffmpegName $cached
         $cached
     }
     [IO.File]::Copy($ffmpeg, (Join-Path $bin 'bin/ffmpeg'))
