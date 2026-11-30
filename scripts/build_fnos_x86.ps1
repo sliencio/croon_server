@@ -13,11 +13,12 @@ $cache = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Croon
 $tempRoot = [IO.Path]::GetTempPath().TrimEnd('\', '/')
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 $repoApi = 'https://api.github.com/repos/sliencio/croon_server'
-$ffprobeName = 'ffprobe-min-9.1-x86_64'
-# 9.1 基线 ISA 版，替换原先要求 x86-64-v3、在老 CPU 上 SIGILL 的 7.1 构建。
-$ffprobeHash = 'd5fe7a372f13bf69bf7ef773e5617af9f100ff5b6198d172453b5ccb05e6c0bb'
+$ffprobeName = 'ffprobe-musl-9.1-x86_64'
+# musl 静态版：glibc 静态链接的产物要在运行时 dlopen 目标系统的 NSS 模块，
+# 域名解析会段错误，所以两个工具统一用 Alpine/musl 编译。
+$ffprobeHash = '2a355a07611cdf93f423362574d380b1b9b8c32aca119d27950aff40db0e198f'
 # 精简版 ffmpeg：由 .github/workflows/ffmpeg.yml 发布，哈希随 .sha256 资产一起校验。
-$ffmpegName = 'ffmpeg-min-9.1-x86_64'
+$ffmpegName = 'ffmpeg-musl-9.1-x86_64'
 $fnpackHash = 'd7af4bd716b009c58f5bcd931615f39db121e7d4b75dc759e575c4fb2879b6ee'
 
 function New-BuildDirectory([string]$Parent) {
@@ -245,7 +246,7 @@ try {
         if (-not (Test-FileHash $cached $ffprobeHash)) {
             Write-Host '下载并校验 Linux x86_64 版 ffprobe。'
             $headers = Get-GitHubHeaders
-            $release = Invoke-RestMethod -Uri "$repoApi/releases/tags/ffprobe-min-9.1" -Headers $headers -TimeoutSec 30
+            $release = Invoke-RestMethod -Uri "$repoApi/releases/tags/ffprobe-musl-9.1" -Headers $headers -TimeoutSec 30
             $asset = $release.assets | Where-Object name -EQ $ffprobeName | Select-Object -First 1
             if (-not $asset) { throw "Release 中未找到 $ffprobeName。" }
             $headers.Accept = 'application/octet-stream'
@@ -268,7 +269,7 @@ try {
         $cached = Join-Path $cache $ffmpegName
         if (-not [IO.File]::Exists($cached)) {
             Write-Host '下载并校验 Linux x86_64 版 ffmpeg。'
-            Get-ReleaseTool 'ffmpeg-min-9.1' $ffmpegName $cached
+            Get-ReleaseTool 'ffmpeg-musl-9.1' $ffmpegName $cached
         }
         $cached
     }
