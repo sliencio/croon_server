@@ -25,6 +25,9 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 }
 
 func writeError(w http.ResponseWriter, status int, code, message string) {
+	if response, ok := baseResponseWriter(w).(*mediaResponse); ok {
+		response.code = code
+	}
 	message = localizedMessage(w, message)
 	writeJSON(w, status, errEnvelope{Error: errDetail{Code: code, Message: message}})
 }

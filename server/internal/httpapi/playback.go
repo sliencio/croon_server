@@ -70,6 +70,7 @@ func (s *Server) streamTrack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	recordMediaSource(w, source)
 	switch {
 	case strings.HasPrefix(track.FilePath, remotePrefix):
 		s.streamRemote(w, r, track, source)

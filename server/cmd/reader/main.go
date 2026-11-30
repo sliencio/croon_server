@@ -40,8 +40,12 @@ func main() {
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 
-	logBuf := logbuf.New(500)
-	logger := slog.New(logbuf.NewHandler(os.Stdout, logBuf, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	logBuf := logbuf.New(2000)
+	var logLevel slog.Level
+	if err := logLevel.UnmarshalText([]byte(strings.TrimSpace(os.Getenv("CROON_LOG_LEVEL")))); err != nil {
+		logLevel = slog.LevelInfo
+	}
+	logger := slog.New(logbuf.NewHandler(os.Stdout, logBuf, &slog.HandlerOptions{Level: logLevel}))
 	slog.SetDefault(logger)
 
 	if *showVersion {
@@ -129,6 +133,7 @@ func main() {
 		Hooks:       hooks,
 		HLS:         hlsManager,
 		Logs:        logBuf,
+		Logger:      logger,
 		VaultKey:    vaultKey,
 		DataDir:     cfg.DataDir,
 		AllowSignup: cfg.AllowSignup,

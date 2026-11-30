@@ -13,11 +13,24 @@
 package toolbin
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 )
+
+// Version 返回 FFmpeg 系工具的首行版本信息。
+func Version(ctx context.Context, path string) (string, error) {
+	output, err := exec.CommandContext(ctx, path, "-version").Output()
+	if err != nil {
+		return "", err
+	}
+	line, _, _ := strings.Cut(string(output), "\n")
+	line, _, _ = strings.Cut(line, " Copyright")
+	return strings.TrimSpace(line), nil
+}
 
 // Resolve 返回工具的路径，以及这个路径是否确实存在。
 func Resolve(envVar, name string) (string, bool) {

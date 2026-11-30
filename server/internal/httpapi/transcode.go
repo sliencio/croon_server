@@ -7,6 +7,7 @@ import (
 
 	"croon/server/internal/auth"
 	"croon/server/internal/catalog"
+	"croon/server/internal/hls"
 )
 
 // transcodeTrack 把音轨整段转成 AAC 后用 Range 提供。
@@ -36,6 +37,7 @@ func (s *Server) transcodeTrack(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "track does not exist")
 		return
 	}
+	recordMediaSource(w, source)
 	input, ok := s.transcodableInput(track)
 	if !ok {
 		writeError(w, http.StatusNotImplemented, "transcode_unavailable",
@@ -44,6 +46,10 @@ func (s *Server) transcodeTrack(w http.ResponseWriter, r *http.Request) {
 	}
 
 	path, err := s.hls.EnsureFile(r.Context(), trackID, input)
+	if errors.Is(err, hls.ErrFFmpegUnavailable) {
+		writeError(w, http.StatusNotImplemented, "transcode_unavailable", "transcoding is not enabled on this server")
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "transcode_failed", err.Error())
 		return

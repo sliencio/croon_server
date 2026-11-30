@@ -255,7 +255,7 @@ function sameRoute(a, b) {
 }
 
 function showView(name, params = {}) {
-  for (const view of ['home', 'shelf', 'favorites', 'playlists', 'recent', 'detail', 'logs', 'podcasts', 'library', 'plugins', 'admin']) {
+  for (const view of ['home', 'shelf', 'favorites', 'playlists', 'recent', 'detail', 'logs', 'diagnostics', 'podcasts', 'library', 'plugins', 'admin']) {
     $('#view-' + view).hidden = view !== name;
   }
   if (name !== 'logs') stopLogFollow();
@@ -273,7 +273,7 @@ function showView(name, params = {}) {
 
 async function restoreRoute(route) {
   if (!state.member) return;
-  if (!state.member.admin && ['logs', 'library', 'plugins'].includes(route.view)) {
+  if (!state.member.admin && ['logs', 'diagnostics', 'library', 'plugins'].includes(route.view)) {
     route = { view: 'home', type: route.type };
   }
   if (sameRoute(route, currentRoute)) return;
@@ -313,6 +313,7 @@ async function restoreRoute(route) {
 const viewLoaders = {
   home: loadHome, shelf: loadShelf, favorites: loadFavorites, playlists: loadPlaylists,
   recent: loadRecent, podcasts: loadPodcasts, library: loadLibrary, plugins: loadPlugins, admin: loadAdmin,
+  diagnostics: loadDiagnostics,
 };
 
 window.addEventListener('popstate', event => {
@@ -2594,6 +2595,10 @@ function renderAdmin({ admin, sources, members, stats, about }) {
         <span class="grow muted">${htmlText("查看最近的运行日志，排查扫描、播放、WebDAV 之类的问题")}</span>
         <button id="open-logs" class="primary">${htmlText("日志")}</button>
       </div>
+      <div class="row">
+        <span class="grow muted">${htmlText("检查服务端运行环境并测试音频转码")}</span>
+        <button id="open-diagnostics">${htmlText("开发者测试")}</button>
+      </div>
       <div class="row" style="margin-top:10px">
         <span class="grow muted">${htmlText("备份包含数据库和配置；恢复后服务会自动重启")}</span>
         <a class="btn-like" href="admin/backup?token=${encodeURIComponent(state.token)}" download>${htmlText("下载备份")}</a>
@@ -2669,6 +2674,7 @@ function renderAdmin({ admin, sources, members, stats, about }) {
     showSchedule("定时备份", "/admin/backup/schedule", true).catch(error => toast(error.message)));
   const openLogs = $('#open-logs', root);
   if (openLogs) openLogs.addEventListener('click', () => loadLogs());
+  $('#open-diagnostics', root)?.addEventListener('click', loadDiagnostics);
 
   bindRestore(root);
 }
@@ -2718,6 +2724,82 @@ function bindRestore(root) {
   });
 }
 
+/* ---------- 开发者测试 ---------- */
+
+function loadDiagnostics() {
+  const root = $('#view-diagnostics');
+  const checks = [
+    ['database', '数据库'],
+    ['data_dir', '数据目录写入'],
+    ['ffmpeg', 'FFmpeg'],
+    ['ffprobe', 'FFprobe'],
+  ];
+  root.innerHTML = `
+    <div class="row" style="border:0;padding:0 0 12px">
+      <button id="diagnostics-back" class="ghost">${htmlText("← 管理")}</button>
+      <strong>${htmlText("开发者测试")}</strong>
+    </div>
+    <div class="panel">
+      <h2>${htmlText("运行环境")}</h2>
+      ${checks.map(([key, label]) => `
+        <div class="row">
+          <span>${htmlText(label)}</span>
+          <span class="grow muted" data-diagnostics-check="${key}" role="status">—</span>
+        </div>`).join('')}
+      <button id="diagnostics-refresh">${htmlText("重新检查")}</button>
+    </div>
+    <div class="panel">
+      <h2>${htmlText("音频转码测试")}</h2>
+      <p class="muted">${htmlText("将内置 WAV 样音转为 AAC，可试听转码结果。")}</p>
+      <button id="diagnostics-transcode" class="primary">${htmlText("测试转码")}</button>
+      <p id="diagnostics-result" class="muted" role="status"></p>
+      <audio id="diagnostics-audio" controls preload="none" hidden></audio>
+    </div>`;
+
+  $('#diagnostics-back', root).addEventListener('click', () =>
+    loadAdmin().catch(error => toast(error.message)));
+  const refresh = $('#diagnostics-refresh', root);
+  const result = $('#diagnostics-result', root);
+  const sample = $('#diagnostics-audio', root);
+  const test = $('#diagnostics-transcode', root);
+  const checkEnvironment = async () => {
+    refresh.disabled = true;
+    const rows = $$('[data-diagnostics-check]', root);
+    rows.forEach(row => { row.textContent = tr("加载中…"); });
+    try {
+      const data = await api('/admin/diagnostics');
+      rows.forEach(row => {
+        const check = data[row.dataset.diagnosticsCheck];
+        row.textContent = [tr(check.ok ? "通过" : "失败"), check.detail].filter(Boolean).join(' · ');
+      });
+    } catch (error) {
+      rows.forEach(row => { row.textContent = error.message; });
+    } finally {
+      refresh.disabled = false;
+    }
+  };
+  refresh.addEventListener('click', checkEnvironment);
+  test.addEventListener('click', async () => {
+    test.disabled = true;
+    sample.hidden = true;
+    sample.removeAttribute('src');
+    sample.load();
+    result.textContent = tr("正在转码…");
+    try {
+      const data = await api('/admin/diagnostics/transcode', { method: 'POST' });
+      result.textContent = tr("AAC 转码通过 · {0} 毫秒 · {1} 字节", data.elapsed_ms, data.bytes);
+      sample.src = 'data:audio/mp4;base64,' + data.sample;
+      sample.hidden = false;
+    } catch (error) {
+      result.textContent = tr("转码测试失败 · {0}", error.message);
+    } finally {
+      test.disabled = false;
+    }
+  });
+  showView('diagnostics');
+  checkEnvironment();
+}
+
 /* ---------- 系统日志 ---------- */
 
 function loadLogs(category = 'system') {
@@ -2734,7 +2816,8 @@ function loadLogs(category = 'system') {
         <option value="debug">debug</option>
       </select>
       <button id="load-logs">${htmlText("刷新")}</button>
-      <a class="btn-like" id="download-logs" href="logs/download?limit=1000" download>${htmlText("导出")}</a>
+      <a class="btn-like" id="download-logs" download>${htmlText("导出")}</a>
+      <button id="clear-logs">${htmlText("清空日志")}</button>
       <label class="check-item" style="margin-left:auto">
         <input type="checkbox" id="log-follow" checked><span>${htmlText("自动刷新")}</span>
       </label>
@@ -2742,12 +2825,6 @@ function loadLogs(category = 'system') {
     <div class="music-tabs" aria-label="${htmlText("日志分类")}"><button data-log-tab="system">${htmlText("系统日志")}</button><button data-log-tab="plugin">${htmlText("插件日志")}</button></div>
     <pre class="log-view log-view-full" id="log-view">${htmlText("加载中…")}</pre>
   `;
-
-  // 导出走普通链接，但带不上 Authorization 头，所以把 token 拼在查询串里。
-  $('#download-logs', root).setAttribute(
-    'href',
-    'logs/download?limit=1000&category=system&token=' + encodeURIComponent(state.token),
-  );
 
   $('#back-admin', root).addEventListener('click', () => {
     stopLogFollow();
@@ -2779,22 +2856,27 @@ function bindLogs(root, category) {
   const view = $('#log-view', root);
   const levelSelect = $('#log-level', root);
   const follow = $('#log-follow', root);
+  const clearButton = $('#clear-logs', root);
   if (!view) return;
   let refreshID = 0;
+  const updateDownload = () => {
+    const query = new URLSearchParams({ limit: 2000, category, level: levelSelect.value, token: state.token });
+    $('#download-logs', root).href = 'logs/download?' + query;
+  };
   const updateCategory = () => {
     $$('[data-log-tab]', root).forEach(btn => {
       const active = btn.dataset.logTab === category;
       btn.classList.toggle('active', active);
       btn.setAttribute('aria-pressed', active);
     });
-    $('#download-logs', root).href = 'logs/download?limit=1000&category=' + category + '&token=' + encodeURIComponent(state.token);
+    updateDownload();
   };
   updateCategory();
 
   const refresh = async () => {
     const id = ++refreshID;
     try {
-      const data = await api(`/logs?limit=200&level=${levelSelect.value}&category=${category}`);
+      const data = await api(`/logs?limit=2000&level=${levelSelect.value}&category=${category}`);
       if (id !== refreshID) return;
       const lines = (data.entries || []).map(fmtLogEntry);
       const atBottom = view.scrollTop + view.clientHeight >= view.scrollHeight - 24;
@@ -2815,7 +2897,24 @@ function bindLogs(root, category) {
     refresh();
   }));
   $('#load-logs', root).addEventListener('click', refresh);
-  levelSelect.addEventListener('change', refresh);
+  levelSelect.addEventListener('change', () => {
+    updateDownload();
+    refresh();
+  });
+  clearButton.addEventListener('click', async () => {
+    const selected = category;
+    const label = tr(selected === 'plugin' ? "插件日志" : "系统日志");
+    if (!confirm(tr("清空{0}的全部级别记录？", label))) return;
+    clearButton.disabled = true;
+    try {
+      await api('/logs?category=' + selected, { method: 'DELETE' });
+      await refresh();
+    } catch (error) {
+      toast(error.message);
+    } finally {
+      clearButton.disabled = false;
+    }
+  });
 
   stopLogFollow();
   refresh();

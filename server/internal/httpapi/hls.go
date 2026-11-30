@@ -8,6 +8,7 @@ import (
 
 	"croon/server/internal/auth"
 	"croon/server/internal/catalog"
+	"croon/server/internal/hls"
 )
 
 // hlsPlaylist 按需为某个音轨启动转码，然后返回 m3u8。
@@ -37,6 +38,7 @@ func (s *Server) hlsPlaylist(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "track does not exist")
 		return
 	}
+	recordMediaSource(w, source)
 	if strings.HasPrefix(track.FilePath, remotePrefix) {
 		writeError(w, http.StatusNotImplemented, "transcode_unavailable",
 			"transcoding is only supported for local sources and .strm targets")
@@ -51,6 +53,10 @@ func (s *Server) hlsPlaylist(w http.ResponseWriter, r *http.Request) {
 	}
 
 	dir, err := s.hls.Ensure(r.Context(), trackID, input)
+	if errors.Is(err, hls.ErrFFmpegUnavailable) {
+		writeError(w, http.StatusNotImplemented, "transcode_unavailable", "transcoding is not enabled on this server")
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "transcode_failed", err.Error())
 		return
