@@ -110,10 +110,10 @@ func (h *Handler) Enabled(ctx context.Context, level slog.Level) bool {
 func (h *Handler) Handle(ctx context.Context, r slog.Record) error {
 	attrs := make(map[string]any, len(h.attrs)+r.NumAttrs())
 	for _, a := range h.attrs {
-		attrs[a.Key] = a.Value.Any()
+		attrs[a.Key] = attrValue(a.Value)
 	}
 	r.Attrs(func(a slog.Attr) bool {
-		attrs[a.Key] = a.Value.Any()
+		attrs[a.Key] = attrValue(a.Value)
 		return true
 	})
 
@@ -126,6 +126,17 @@ func (h *Handler) Handle(ctx context.Context, r slog.Record) error {
 	})
 
 	return h.inner.Handle(ctx, r)
+}
+
+// attrValue 把 slog 值转成界面能直接显示的值。
+// error 必须转成字符串：把它塞进 map[string]any 后，JSON 只会序列化成 {}，
+// 页面上就显示成 "[object Object]"，真实报错全丢了。
+func attrValue(v slog.Value) any {
+	v = v.Resolve()
+	if err, ok := v.Any().(error); ok {
+		return err.Error()
+	}
+	return v.Any()
 }
 
 func (h *Handler) WithAttrs(attrs []slog.Attr) slog.Handler {

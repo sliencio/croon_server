@@ -1,11 +1,34 @@
 package logbuf
 
 import (
+	"errors"
 	"io"
 	"log/slog"
 	"reflect"
 	"testing"
 )
+
+func TestEntryFormatsErrorAsString(t *testing.T) {
+	buffer := New(4)
+	logger := slog.New(NewHandler(io.Discard, buffer, nil))
+
+	logger.Warn("transcode failed", "track_id", 18899, "err", errors.New("protocol not found"))
+	entries := buffer.Snapshot(slog.LevelInfo, 0)
+	if len(entries) != 1 {
+		t.Fatalf("got %d entries", len(entries))
+	}
+	// error 若原样存进 map，JSON 会变成 {}，界面显示 [object Object]。
+	got, ok := entries[0].Attrs["err"].(string)
+	if !ok {
+		t.Fatalf("err attr is %T, want string", entries[0].Attrs["err"])
+	}
+	if got != "protocol not found" {
+		t.Fatalf("err = %q", got)
+	}
+	if n, ok := entries[0].Attrs["track_id"].(int64); !ok || n != 18899 {
+		t.Fatalf("track_id = %#v", entries[0].Attrs["track_id"])
+	}
+}
 
 func TestClearWrappedLogCategory(t *testing.T) {
 	buffer := New(3)
