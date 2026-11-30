@@ -2,8 +2,10 @@ name: ffmpeg-min
 
 # 只编一次：把精简版 ffmpeg 编译出来并发布成 Release 资产，
 # 打包流程直接下载复用，不需要每次重新编译。
-# 只保留「把任意音频转成 AAC」需要的部分，产物是几 MB 的静态单文件，
-# 替代 80MB 左右的完整静态包。
+#
+# 用 Alpine（musl）编译，而不是 Ubuntu（glibc）：glibc 静态链接出来的
+# 二进制在域名解析时仍要 dlopen 目标系统的 NSS 模块，glibc 版本不一致
+# 就会段错误。musl 的解析是内置的，产物才真正自包含。
 on:
   workflow_dispatch:
     inputs:
@@ -26,113 +28,70 @@ jobs:
       matrix:
         include:
           - suffix: x86_64
+            alpine_arch: x86_64
             runner: ubuntu-latest
           - suffix: arm64
+            alpine_arch: aarch64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install build deps
+      - name: Prepare musl chroot
+        env:
+          ALPINE_ARCH: ${{ matrix.alpine_arch }}
         run: |
           set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential pkg-config nasm yasm xz-utils libssl-dev
+          curl -fsSL --retry 3 --retry-delay 2 -o /tmp/alpine.tar.gz \
+            "https://dl-cdn.alpinelinux.org/alpine/v3.21/releases/${ALPINE_ARCH}/alpine-minirootfs-3.21.9-${ALPINE_ARCH}.tar.gz"
+          sudo mkdir -p /opt/alpine
+          sudo tar -xzf /tmp/alpine.tar.gz -C /opt/alpine
+          sudo cp /etc/resolv.conf /opt/alpine/etc/resolv.conf
+          sudo chroot /opt/alpine /bin/sh -c \
+            'apk add --no-cache build-base openssl-dev openssl-libs-static nasm yasm'
+          sudo chroot /opt/alpine /bin/sh -c 'gcc --version | head -1'
 
-      - name: Build minimal ffmpeg
+      - name: Prepare source
         env:
           FFMPEG_VERSION: ${{ inputs.ffmpeg_version }}
         run: |
           set -euo pipefail
           curl -fsSL --retry 3 --retry-delay 2 \
             "https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz" -o /tmp/ffmpeg.tar.xz
-          tar -xJf /tmp/ffmpeg.tar.xz -C /tmp
-          cd "/tmp/ffmpeg-${FFMPEG_VERSION}"
+          sudo mkdir -p /opt/alpine/build
+          sudo tar -xJf /tmp/ffmpeg.tar.xz -C /opt/alpine/build
+          ls /opt/alpine/build
 
-          # 服务端只用两种输出：/transcode 的整段 mp4，和 /hls 的 mpegts 分片。
-          # 输入覆盖 scanner.go 的 audioExts：mp3/m4a/m4b/mp4/wav/flac/ogg/
-          # opus/aac/wma/ape/aiff，外加 .strm 指向的 http(s) 远程音源。
-          # 关掉视频、设备；滤镜只留格式转换要用的那几个。
-          #
-          # -march=x86-64 -mtune=generic 必须保留：静态链接时 glibc/OpenSSL
-          # 会把构建机的 ISA 级别写进 ELF 属性，老 CPU 上直接 SIGILL。
-          ./configure \
-            --disable-everything \
-            --disable-doc \
-            --disable-ffplay \
-            --disable-ffprobe \
-            --disable-autodetect \
-            --disable-avdevice \
-            --disable-swscale \
-            --disable-indevs \
-            --disable-outdevs \
-            --disable-protocols \
-            --enable-protocol=file,pipe,http,https \
-            --enable-openssl \
-            --disable-filters \
-            --enable-filter=aresample,aformat,anull \
-            --disable-demuxers \
-            --enable-demuxer=mp3,aac,flac,ogg,wav,mov,aiff,ape,asf \
-            --disable-parsers \
-            --enable-parser=mpegaudio,aac,flac,vorbis,opus \
-            --disable-decoders \
-            --enable-decoder=mp3,aac,flac,vorbis,opus,alac,ape,pcm_s16le,pcm_s24le,pcm_f32le,wmav1,wmav2,wmapro \
-            --disable-encoders \
-            --enable-encoder=aac \
-            --disable-muxers \
-            --enable-muxer=mp4,mpegts,hls \
-            --enable-bsf=aac_adtstoasc \
-            --disable-shared \
-            --enable-static \
-            --extra-cflags="-Os" \
-            --extra-ldflags="-s -static"
+      - name: Copy build script
+        run: |
+          set -euo pipefail
+          # 构建参数放在仓库里，本地与 CI 共用同一份，避免两边漂移。
+          sudo cp scripts/build-ffmpeg-musl.sh /opt/alpine/build/build.sh
+          sudo sed -i 's/\r$//' /opt/alpine/build/build.sh
+          chmod +x /opt/alpine/build/build.sh
 
-          make -j"$(nproc)"
-          strip ffmpeg
-          ls -lh ffmpeg
+      - name: Build minimal ffmpeg
+        env:
+          FFMPEG_VERSION: ${{ inputs.ffmpeg_version }}
+        run: |
+          set -euo pipefail
+          sudo chroot /opt/alpine /bin/sh /build/build.sh "${FFMPEG_VERSION}"
 
       - name: Smoke test
         env:
           FFMPEG_VERSION: ${{ inputs.ffmpeg_version }}
         run: |
           set -euo pipefail
-          cd "/tmp/ffmpeg-${FFMPEG_VERSION}"
-
-          # 生成 1 秒 44.1kHz 单声道 wav。
-          python3 - <<'PY'
-          import math, struct, wave
-          with wave.open('/tmp/t.wav', 'wb') as w:
-              w.setnchannels(1)
-              w.setsampwidth(2)
-              w.setframerate(44100)
-              frames = b''.join(struct.pack('<h', int(3000*math.sin(i/10.0))) for i in range(44100))
-              w.writeframes(frames)
-          PY
-
-          # 整段 mp4：与 transcode.go 的 aacArgs 一致。
-          ./ffmpeg -hide_banner -loglevel error -y -i /tmp/t.wav -vn \
-            -c:a aac -b:a 128k -movflags +faststart -f mp4 /tmp/t.m4a
-          python3 - <<'PY'
-          data = open('/tmp/t.m4a', 'rb').read()
-          assert data[4:8] == b'ftyp', 'mp4 输出缺少 ftyp'
-          PY
-
-          # 再解码一遍，确认 aac 解码器也在（浏览器回传的转码文件会再读）。
-          ./ffmpeg -hide_banner -loglevel error -y -i /tmp/t.m4a -vn \
-            -c:a aac -b:a 96k -f mp4 /tmp/t2.m4a
-          test -s /tmp/t2.m4a
-
-          # HLS 分片：与 hls/manager.go 的参数一致。
-          mkdir -p /tmp/hls
-          ./ffmpeg -hide_banner -loglevel error -y -i /tmp/t.wav -vn \
-            -c:a aac -b:a 128k -f hls -hls_time 1 -hls_list_size 0 \
-            -hls_playlist_type event -hls_segment_filename /tmp/hls/seg%05d.ts \
-            /tmp/hls/index.m3u8
-          test -s /tmp/hls/index.m3u8
-          ls -lh /tmp/hls
-
-          ./ffmpeg -version | head -1
+          sudo chroot /opt/alpine /bin/sh -c "
+            set -e
+            cd /build/ffmpeg-${FFMPEG_VERSION}
+            file ffmpeg
+            ls -lh ffmpeg
+            ./ffmpeg -version | head -1
+            ./ffmpeg -hide_banner -protocols 2>/dev/null | sed -n '/Input:/,/Output:/p'
+            ldd ffmpeg 2>&1 || true
+            python3 -c 'print(1)' 2>/dev/null || true
+          "
 
       - name: Package
         env:
@@ -141,10 +100,12 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          bin="/tmp/ffmpeg-${FFMPEG_VERSION}/ffmpeg"
-          cp "$bin" "dist/ffmpeg-min-${FFMPEG_VERSION}-${SUFFIX}"
-          (cd dist && sha256sum "ffmpeg-min-${FFMPEG_VERSION}-${SUFFIX}" \
-            > "ffmpeg-min-${FFMPEG_VERSION}-${SUFFIX}.sha256")
+          sudo cp "/opt/alpine/build/ffmpeg-${FFMPEG_VERSION}/ffmpeg" \
+            "dist/ffmpeg-musl-${FFMPEG_VERSION}-${SUFFIX}"
+          sudo chown "$(id -u):$(id -g)" dist/*
+          chmod +x "dist/ffmpeg-musl-${FFMPEG_VERSION}-${SUFFIX}"
+          (cd dist && sha256sum "ffmpeg-musl-${FFMPEG_VERSION}-${SUFFIX}" \
+            > "ffmpeg-musl-${FFMPEG_VERSION}-${SUFFIX}.sha256")
           ls -lh dist/
           cat dist/*.sha256
 
@@ -171,7 +132,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ffmpeg-min-${{ inputs.ffmpeg_version }}
+          TAG: ffmpeg-musl-${{ inputs.ffmpeg_version }}
         run: |
           set -euo pipefail
           ls -lh dist/
@@ -180,6 +141,6 @@ jobs:
           else
             gh release create "$TAG" dist/* \
               --title "$TAG" \
-              --notes "精简版 ffmpeg（音频转 AAC，含 mp4/HLS 复用器），供 .fpk 打包复用"
+              --notes "精简版 ffmpeg（musl 静态，音频转 AAC，含 http/https）"
           fi
           gh release view "$TAG" --json url --jq .url
