@@ -1,12 +1,13 @@
 package httpapi
 
 import (
-	"croon/server/internal/logbuf"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
 	"time"
+
+	"croon/server/internal/logbuf"
 )
 
 func parseLogLevel(raw string) slog.Level {
@@ -29,14 +30,33 @@ func (s *Server) listLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	limit := clamp(queryInt(r, "limit", 200), 1, 1000)
+	limit := clamp(queryInt(r, "limit", 200), 1, 2000)
 	level := parseLogLevel(r.URL.Query().Get("level"))
+	w.Header().Set("Cache-Control", "no-store")
 
 	entries := filterLogCategory(s.logs.Snapshot(level, 0), r.URL.Query().Get("category"))
 	if len(entries) > limit {
 		entries = entries[len(entries)-limit:]
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"entries": entries})
+}
+
+func (s *Server) clearLogs(w http.ResponseWriter, r *http.Request) {
+	if s.logs == nil {
+		writeError(w, http.StatusNotImplemented, "logs_unavailable", "log buffer is not enabled")
+		return
+	}
+	var match func(logbuf.Entry) bool
+	switch category := r.URL.Query().Get("category"); category {
+	case "system", "plugin":
+		match = func(entry logbuf.Entry) bool { return matchesLogCategory(entry, category) }
+	case "":
+	default:
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid log category")
+		return
+	}
+	s.logs.Clear(match)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // downloadLogs 把当前缓冲里的日志直接下成一个文本文件，
@@ -70,10 +90,13 @@ func filterLogCategory(entries []logbuf.Entry, category string) []logbuf.Entry {
 	}
 	out := make([]logbuf.Entry, 0, len(entries))
 	for _, entry := range entries {
-		isPlugin := entry.Attrs["category"] == "plugin"
-		if (category == "plugin") == isPlugin {
+		if matchesLogCategory(entry, category) {
 			out = append(out, entry)
 		}
 	}
 	return out
+}
+
+func matchesLogCategory(entry logbuf.Entry, category string) bool {
+	return (category == "plugin") == (entry.Attrs["category"] == "plugin")
 }

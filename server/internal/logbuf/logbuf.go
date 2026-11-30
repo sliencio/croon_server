@@ -23,6 +23,7 @@ type Buffer struct {
 	mu      sync.RWMutex
 	entries []Entry
 	cap     int
+	next    int
 }
 
 func New(capacity int) *Buffer {
@@ -40,8 +41,31 @@ func (b *Buffer) add(e Entry) {
 		b.entries = append(b.entries, e)
 		return
 	}
-	copy(b.entries, b.entries[1:])
-	b.entries[len(b.entries)-1] = e
+	b.entries[b.next] = e
+	b.next = (b.next + 1) % b.cap
+}
+
+// Clear 移除匹配的日志，nil 表示清空整个缓冲。
+func (b *Buffer) Clear(match func(Entry) bool) int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	size := len(b.entries)
+	if match == nil {
+		clear(b.entries)
+		b.entries = b.entries[:0]
+	} else {
+		kept := make([]Entry, 0, b.cap)
+		for i := range b.entries {
+			e := b.entries[(b.next+i)%size]
+			if !match(e) {
+				kept = append(kept, e)
+			}
+		}
+		b.entries = kept
+	}
+	b.next = 0
+	return size - len(b.entries)
 }
 
 // Snapshot 返回不低于是 min 级别的最后 limit 条。
@@ -56,10 +80,11 @@ func (b *Buffer) Snapshot(min slog.Level, limit int) []Entry {
 	out := make([]Entry, 0, limit)
 	// 从后往前收集够数，再反过来，保证顺序是时间正序。
 	for i := len(b.entries) - 1; i >= 0 && len(out) < limit; i-- {
-		if b.entries[i].rank < min {
+		e := b.entries[(b.next+i)%len(b.entries)]
+		if e.rank < min {
 			continue
 		}
-		out = append(out, b.entries[i])
+		out = append(out, e)
 	}
 	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
 		out[i], out[j] = out[j], out[i]

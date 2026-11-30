@@ -1036,6 +1036,14 @@ main {
   min-height: 320px;
 }
 
+#diagnostics-audio {
+  width: min(100%, 360px);
+}
+
+#diagnostics-result:empty {
+  display: none;
+}
+
 /* 编辑模式：卡片左上角出现勾选框 */
 .card.selectable { position: relative; }
 .card.selectable:hover { border-color: var(--panel-3); }
