@@ -245,7 +245,6 @@ async function bootstrap() {
   if (history.state?.playing) history.replaceState({ croon: savedRoute }, '');
   if (savedRoute) await restoreRoute(savedRoute);
   else await loadHome();
-  loadStats();
 }
 
 $('#login-form').addEventListener('submit', async (e) => {
@@ -321,7 +320,7 @@ async function restoreRoute(route) {
         await openSeries(route.series);
       } else if (state.contentType === 'music') {
         state.musicQuery = route.q || '';
-        await loadMusicLibrary(route.tab || 'songs', route.artist || '');
+        await loadMusicLibrary(route.tab || 'songs', route.artist ?? null);
         if (route.musicPlaylist) await openMusicPlaylist(route.musicPlaylist);
       } else if (route.q) await searchBooks(route.q);
       else await loadShelf();
@@ -366,7 +365,12 @@ window.addEventListener('popstate', event => {
 });
 
 $$('#nav button').forEach(btn => {
-  btn.addEventListener('click', () => viewLoaders[btn.dataset.view]().catch(ex => toast(ex.message)));
+  btn.addEventListener('click', () => {
+    clearTimeout(searchTimer);
+    ++recentRequest;
+    ++musicLibraryRequest;
+    viewLoaders[btn.dataset.view]().catch(ex => toast(ex.message));
+  });
 });
 
 /* ---------- 主页 ---------- */
@@ -383,23 +387,24 @@ async function listAll(path, key, params = {}) {
 }
 
 function modeSwitch(includePodcasts = false, podcastSelected = false) {
+  const types = [['audiobook', "有声书"], ['music', "音乐"]];
+  if (includePodcasts) types.push(['podcasts', "播客"]);
+  const selected = podcastSelected ? 'podcasts' : state.contentType;
   return `<div class="mode-switch" role="group" aria-label="${htmlText("内容类型")}">
-    <button data-mode="audiobook" class="${!podcastSelected && state.contentType === 'audiobook' ? 'active' : ''}">${htmlText("有声书")}</button>
-    <button data-mode="music" class="${!podcastSelected && state.contentType === 'music' ? 'active' : ''}">${htmlText("音乐")}</button>
-    ${includePodcasts ? `<button data-mode="podcasts" class="${podcastSelected ? 'active' : ''}">${htmlText("播客")}</button>` : ''}
+    ${types.map(([type, label]) => `<button type="button" data-mode="${type}" class="${type === selected ? 'active' : ''}" aria-pressed="${type === selected}">${htmlText(label)}</button>`).join('')}
   </div>`;
 }
 
-function bindMode(root) {
+function bindMode(root, load) {
   $$('[data-mode]', root).forEach((button) => button.addEventListener('click', () => {
+    if (button.getAttribute('aria-pressed') === 'true') return;
     if (button.dataset.mode === 'podcasts') {
       loadPodcasts().catch(ex => toast(ex.message));
       return;
     }
     state.contentType = button.dataset.mode;
     localStorage.setItem('croon.contentType', state.contentType);
-    if (state.view === 'home') loadHome().catch((ex) => toast(ex.message));
-    else loadShelf().catch((ex) => toast(ex.message));
+    (load || (state.view === 'home' ? loadHome : loadShelf))().catch(ex => toast(ex.message));
   }));
 }
 
@@ -466,38 +471,80 @@ async function loadShelf() {
   showView('shelf', { source: state.shelfSource });
 }
 
-async function loadMusicLibrary(tab = state.musicTab || 'songs', artist = '') {
+let musicLibraryRequest = 0;
+
+async function loadMusicLibrary(tab = state.musicTab || 'songs', artist = null) {
   state.musicTab = tab;
+  const request = ++musicLibraryRequest;
   const root = $('#view-shelf');
   const q = state.musicQuery || '';
   let data;
-  if (tab === 'songs') data = await listAll('/music/songs', 'songs', { q, ...(artist ? { artist } : {}) });
-  else if (tab === 'albums') data = groupMusicAlbums(await listAll('/music/songs', 'songs', { q }));
-  else if (tab === 'artists') data = await listAll('/music/artists', 'artists', { q });
-  else data = (await api('/playlists?content_type=music')).playlists || [];
-  if (state.contentType !== 'music' || state.musicTab !== tab) return;
-  const names = { songs: tr("歌曲"), albums: tr("专辑"), artists: tr("歌手"), playlists: tr("歌单") };
+  if (tab === 'songs') {
+    data = await listAll('/music/songs', 'songs', { q, ...(artist ? { artist } : {}) });
+    if (artist === '') data = data.filter(song => !song.artist);
+  } else if (tab === 'albums') {
+    data = groupMusicAlbums(await listAll('/music/songs', 'songs', { q }));
+  } else if (tab === 'artists') {
+    data = await listAll('/music/artists', 'artists', { q });
+  } else {
+    const { playlists } = await api('/playlists?content_type=music');
+    data = playlists.filter(list => list.title.toLocaleLowerCase().includes(q.toLocaleLowerCase()));
+  }
+  if (state.contentType !== 'music' || request !== musicLibraryRequest) return;
+
+  const names = { songs: "歌曲", albums: "专辑", artists: "歌手", playlists: "歌单" };
   const headings = { songs: "全部歌曲", albums: "全部专辑", artists: "全部歌手", playlists: "全部歌单" };
   const counts = { songs: "{0} 首歌曲", albums: "{0} 张专辑", artists: "{0} 位歌手", playlists: "{0} 个歌单" };
-  root.innerHTML = `<div class="page-heading"><div><h1>${htmlText("音乐库")}</h1><p class="muted">${htmlText("所有你喜欢的声音，都在这里。")}</p></div>${modeSwitch(true)}</div>
-    <div class="music-tabs">${Object.entries(names).map(([key, label]) => `<button data-tab="${key}" class="${tab === key ? 'active' : ''}">${label}</button>`).join('')}</div>
-    <div class="library-tools"><input id="music-search" value="${esc(q)}" placeholder="${htmlText("搜索歌曲、专辑或歌手")}"><span class="muted">${artist ? tr("歌手：{0}", (esc(artist))) : ''}</span>${tab === 'songs' && data.length ? "<button id=\"play-all\" class=\"primary\">" + htmlText("▶　播放全部") + "</button>" : ''}${state.member.admin ? "<button id=\"music-scrape-all\">" + htmlText("一键刮削音乐") + "</button>" : ''}</div>
-    ${state.member.admin ? scrapeProgressHTML('music') : ''}
-    <div class="section-heading"><h2>${artist ? esc(artist) : htmlText(headings[tab])}</h2><span class="muted">${htmlText(counts[tab], data.length)}</span></div>
-    <div id="music-content">${tab === 'songs' ? songsHTML(data) : tab === 'albums' ? `<div class="grid">${data.map(album => albumCardHTML(album)).join('')}</div>` : tab === 'artists' ? `<div class="music-list">${data.map((a, i) => `<button class="artist-row" data-artist="${i}"><strong>${esc(a.name || tr("未知歌手"))}</strong><span class="muted">${htmlText("{0} 张专辑 · {1} 首歌曲", (a.album_count), (a.track_count))}</span><span>→</span></button>`).join('')}</div>` : `<div class="music-list">${data.map((pl) => `<button class="artist-row" data-list="${pl.id}"><strong>${esc(pl.title)}</strong><span class="muted">${htmlText("{0} 首歌曲", (pl.item_count))}</span><span>→</span></button>`).join('')}</div>`}${data.length ? '' : "<p class=\"empty compact-empty\">" + htmlText("暂无内容") + "</p>"}</div>`;
-  bindMode(root);
-  $$('[data-tab]', root).forEach((el) => el.addEventListener('click', () => loadMusicLibrary(el.dataset.tab).catch((ex) => toast(ex.message))));
+  const activeTab = artist === null ? tab : 'artists';
+  const heading = artist === null ? tr(headings[tab]) : artist || tr("未知歌手");
+  const searchHint = tab === 'playlists' ? tr("歌单名称") : tr("搜索歌曲、专辑或歌手");
+  const content = {
+    songs: () => songsHTML(data),
+    albums: () => `<div class="album-grid">${data.map(albumCardHTML).join('')}</div>`,
+    artists: () => `<div class="artist-grid">${data.map(artistCardHTML).join('')}</div>`,
+    playlists: () => `<div class="music-list">${data.map(pl => `<button class="music-playlist-row" data-list="${pl.id}"><strong>${esc(pl.title)}</strong><span class="muted">${htmlText("{0} 首歌曲", pl.item_count)}</span><span aria-hidden="true">›</span></button>`).join('')}</div>`,
+  };
+  root.innerHTML = `<div class="page-heading"><h1>${htmlText("音乐库")}</h1>${modeSwitch(true)}</div>
+    <div class="music-tabs" role="group" aria-label="${htmlText("音乐库")}">${Object.entries(names).map(([key, label]) =>
+      `<button data-tab="${key}" class="${activeTab === key ? 'active' : ''}" aria-pressed="${activeTab === key}">${htmlText(label)}</button>`).join('')}</div>
+    <div class="library-tools"><input type="search" id="music-search" value="${esc(q)}" placeholder="${esc(searchHint)}" aria-label="${esc(searchHint)}">
+      ${tab === 'songs' && data.length ? `<button id="play-all" class="primary">${htmlText("▶　播放全部")}</button>` : ''}
+      ${tab === 'playlists' ? `<button id="create-music-playlist" class="primary">${htmlText("新建歌单")}</button>` : ''}
+    </div>
+    <div class="section-heading"><h2>${esc(heading)}</h2><span class="muted">${htmlText(counts[tab], data.length)}</span></div>
+    <div id="music-content">${data.length ? content[tab]() : `<p class="empty compact-empty">${htmlText("暂无内容")}</p>`}</div>`;
+  bindMode(root, loadShelf);
   let timer;
-  $('#music-search', root).addEventListener('input', (e) => { clearTimeout(timer); const value = e.target.value; timer = setTimeout(() => { state.musicQuery = value.trim(); loadMusicLibrary(tab).then(() => { const input = $('#music-search'); if (input) { input.focus(); input.setSelectionRange(input.value.length, input.value.length); } }).catch((ex) => toast(ex.message)); }, 350); });
+  $$('[data-tab]', root).forEach(el => el.addEventListener('click', () => {
+    clearTimeout(timer);
+    loadMusicLibrary(el.dataset.tab).catch(ex => toast(ex.message));
+  }));
+  $('#music-search', root).addEventListener('input', e => {
+    clearTimeout(timer);
+    const search = e.currentTarget;
+    timer = setTimeout(async () => {
+      if (!search.isConnected || root.hidden) return;
+      state.musicQuery = search.value.trim();
+      try {
+        await loadMusicLibrary(tab, artist);
+        const input = $('#music-search', root);
+        if (!root.hidden && input && input !== search && state.musicTab === tab) input.focus();
+      } catch (ex) { toast(ex.message); }
+    }, 350);
+  });
   $('#play-all', root)?.addEventListener('click', () => playSong(data[0], data));
-  $('#music-scrape-all', root)?.addEventListener('click', () => openMusicScrape());
-  renderScrapeProgress();
-  bindSongs(root, data);
-  bindCards(root);
+  $('#create-music-playlist', root)?.addEventListener('click', () => openPlaylistEditor('music', {
+    afterCreate: () => loadMusicLibrary('playlists'),
+  }).catch(ex => toast(ex.message)));
+  if (tab === 'songs') bindSongs(root, data);
   $$('[data-music-album]', root).forEach(el => el.addEventListener('click', () => {
     openMusicAlbum(data[Number(el.dataset.musicAlbum)].songs[0]).catch(ex => toast(ex.message));
   }));
-  $$('[data-artist]', root).forEach((el) => el.addEventListener('click', () => loadMusicLibrary('songs', data[Number(el.dataset.artist)].name).catch((ex) => toast(ex.message))));
+  $$('[data-artist]', root).forEach(el => el.addEventListener('click', () => {
+    clearTimeout(timer);
+    state.musicQuery = '';
+    loadMusicLibrary('songs', data[Number(el.dataset.artist)].name).catch(ex => toast(ex.message));
+  }));
   $$('[data-list]', root).forEach(el => el.addEventListener('click', () => {
     openMusicPlaylist(Number(el.dataset.list)).catch(ex => toast(ex.message));
   }));
@@ -508,7 +555,10 @@ async function openMusicPlaylist(id) {
   const list = await api('/playlists/' + id);
   const songs = list.songs || [];
   const root = $('#music-content');
-  root.innerHTML = '<div class="section-heading"><h2>' + esc(list.playlist.title) + '</h2></div>' + songsHTML(songs);
+  root.innerHTML = `<div class="section-heading"><h2>${esc(list.playlist.title)}</h2><button id="back-playlists">${htmlText("返回歌单")}</button></div>
+    ${songs.length ? songsHTML(songs) : `<p class="empty">${htmlText("这个歌单还是空的。")} <button id="browse-playlist-songs">${htmlText("浏览歌曲")}</button></p>`}`;
+  $('#back-playlists', root).onclick = () => loadMusicLibrary('playlists').catch(ex => toast(ex.message));
+  $('#browse-playlist-songs', root)?.addEventListener('click', browsePlaylistSongs);
   bindSongs(root, songs);
   showView('shelf', { tab: 'playlists', musicPlaylist: id });
 }
@@ -517,10 +567,20 @@ async function openMusicAlbum(song) {
   const album = { album_key: song.album_key || '', work_id: song.work_id, album_title: song.album_title };
   const songs = await listAll('/music/songs', 'songs', album.album_key ? {album_key: album.album_key} : {album_id: album.work_id});
   const visible = album.album_key ? songs : songs.filter(row => !row.album_key);
+  const first = visible[0];
+  const cover = visible.find(row => row.cover_path) || first;
   const root = $('#view-shelf');
-  root.innerHTML = '<div class="section-heading"><h2>' + esc(album.album_title) + "</h2><button id=\"back-albums\">" + htmlText("返回专辑") + "</button><button id=\"open-album-source\">" + htmlText("打开来源目录") + "</button></div>" + songsHTML(visible);
+  root.innerHTML = `<div class="album-navigation"><button id="back-albums">${htmlText("返回专辑")}</button><button id="open-album-source" class="ghost">${htmlText("打开来源目录")}</button></div>
+    <div class="album-detail">${cover ? songCoverHTML(cover, 'cover album-detail-art') : ''}
+      <div><h1>${esc(album.album_title || tr("未知专辑"))}</h1>
+        <p class="muted">${esc(first?.album_artist || first?.artist || tr("未知歌手"))} · ${htmlText("{0} 首歌曲", visible.length)}</p>
+        ${visible.length ? `<button id="play-album" class="primary">${htmlText("▶　播放全部")}</button>` : ''}
+      </div>
+    </div>
+    ${visible.length ? songsHTML(visible, { showAlbum: false }) : `<p class="empty">${htmlText("暂无内容")}</p>`}`;
   $('#back-albums', root).onclick = () => loadMusicLibrary('albums').catch(ex => toast(ex.message));
   $('#open-album-source', root).onclick = () => openWork(album.work_id);
+  $('#play-album', root)?.addEventListener('click', () => playSong(first, visible));
   bindSongs(root, visible);
   showView('shelf', { album });
 }
@@ -542,29 +602,51 @@ function songCoverHTML(song, className, tag = 'div') {
 
 function albumCardHTML(album) {
   const cover = album.songs.find(song => song.cover_path) || album.songs[0];
-  return `<button class="card" data-music-album="${album.index}">
-    ${songCoverHTML(cover, 'cover')}
-    <span class="card-body"><strong class="card-title">${esc(album.title)}</strong>
-      <span class="card-meta">${htmlText("{0} · {1} 首", (esc(album.artist || tr("未知歌手"))), (album.songs.length))}</span>
+  return `<button type="button" class="album-card" data-music-album="${album.index}">
+    ${songCoverHTML(cover, 'cover album-art', 'span')}
+    <span class="album-card-info"><strong>${esc(album.title || tr("未知专辑"))}</strong>
+      <small>${esc(album.artist || tr("未知歌手"))} · ${htmlText("{0} 首歌曲", album.songs.length)}</small>
     </span>
   </button>`;
 }
 
-function songsHTML(songs) {
+function artistCardHTML(artist, index) {
+  const name = artist.name || tr("未知歌手");
+  return `<button type="button" class="artist-card" data-artist="${index}">
+    <span class="artist-initial" aria-hidden="true">${esc([...name][0])}</span>
+    <span class="artist-card-info"><strong>${esc(name)}</strong>
+      <small>${htmlText("{0} 张专辑 · {1} 首歌曲", artist.album_count, artist.track_count)}</small></span>
+    <span aria-hidden="true">›</span>
+  </button>`;
+}
+
+function songsHTML(songs, { showAlbum = true } = {}) {
   if (!songs.length) return '';
-  return `<div class="music-list"><div class="song-row song-head"><span>${htmlText("歌曲")}</span><span>${htmlText("歌手")}</span><span>${htmlText("专辑")}</span><span>${htmlText("时长")}</span></div>${songs.map((s, i) => `<button class="song-row" data-song="${i}"><span class="song-name">${songCoverHTML(s, 'cover song-cover')}<span class="song-index">${String(i + 1).padStart(2, '0')}</span><strong>${esc(s.title)}</strong></span><span>${esc(s.artist || tr("未知歌手"))}</span><span class="song-album-link" role="link" tabindex="0" data-album-song="${i}" title="${htmlText("打开专辑")}">${esc(s.album_title)}</span><span>${fmtDur(s.duration_ms)}</span></button>`).join('')}</div>`;
+  return `<div class="music-list song-list${showAlbum ? '' : ' album-songs'}"><div class="song-row song-head">
+    <span>${htmlText("歌曲")}</span><span class="song-artist">${htmlText("歌手")}</span>
+    ${showAlbum ? `<span class="song-album">${htmlText("专辑")}</span>` : ''}
+    <span class="song-duration">${htmlText("时长")}</span><span></span>
+  </div>${songs.map((song, i) => `<div class="song-row">
+    <button type="button" class="song-name" data-song="${i}">
+      ${songCoverHTML(song, 'cover song-cover', 'span')}
+      <span class="song-description"><strong title="${esc(song.title)}">${esc(song.title)}</strong>
+        <small>${esc(song.artist || tr("未知歌手"))}</small></span>
+    </button>
+    <span class="song-artist" title="${esc(song.artist || '')}">${esc(song.artist || tr("未知歌手"))}</span>
+    ${showAlbum ? `<button type="button" class="song-album song-album-link" data-album-song="${i}" title="${esc(song.album_title || tr("未知专辑"))}">${esc(song.album_title || tr("未知专辑"))}</button>` : ''}
+    <span class="song-duration">${fmtDur(song.duration_ms)}</span>
+    <button type="button" class="song-add" data-add-song="${i}" title="${htmlText("添加到歌单")}" aria-label="${htmlText("添加到歌单")} · ${esc(song.title)}"><span aria-hidden="true">＋</span></button>
+  </div>`).join('')}</div>`;
 }
 
 function bindSongs(root, songs) {
-  $$('[data-song]', root).forEach((el) => el.addEventListener('click', () => playSong(songs[Number(el.dataset.song)], songs)));
-  $$('[data-album-song]', root).forEach(el => {
-    const open = e => {
-      e.stopPropagation();
-      e.preventDefault();
-      openMusicAlbum(songs[Number(el.dataset.albumSong)]).catch(ex => toast(ex.message));
-    };
-    el.addEventListener('click', open); el.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') open(e); });
-  });
+  $$('[data-song]', root).forEach(el => el.addEventListener('click', () => playSong(songs[Number(el.dataset.song)], songs)));
+  $$('[data-album-song]', root).forEach(el => el.addEventListener('click', () => {
+    openMusicAlbum(songs[Number(el.dataset.albumSong)]).catch(ex => toast(ex.message));
+  }));
+  $$('[data-add-song]', root).forEach(el => el.addEventListener('click', () => {
+    openPlaylistEditor('music', { song: songs[Number(el.dataset.addSong)] }).catch(ex => toast(ex.message));
+  }));
 }
 
 async function playSong(song, queue, alreadySaved = false) {
@@ -766,14 +848,9 @@ function seriesCardHTML(group) {
 }
 
 function shelfBarHTML() {
-  if (!state.member.admin) return '';
-
-  if (!state.editMode) {
-    return `<div class="shelf-bar"><button id="toggle-edit" class="ghost">${htmlText("编辑")}</button></div>`;
-  }
+  if (!state.member.admin || !state.editMode) return '';
 
   return `<div class="shelf-bar">
-    <button id="toggle-edit" class="ghost">${htmlText("完成")}</button>
     <span class="muted" id="sel-count">${htmlText("已选 0 部")}</span>
     <input id="series-name" placeholder="${htmlText("系列名称")}" style="width:150px">
     <button id="assign-series" class="primary">${htmlText("归入系列")}</button>
@@ -795,7 +872,7 @@ function renderShelf() {
 
   root.innerHTML = `
     <div class="page-heading"><div><h1>${htmlText("有声书库")}</h1><p class="muted">${htmlText("收藏的故事，都在这里。")}</p></div>${modeSwitch(true)}</div>
-    <div class="section-heading"><h2>${htmlText("我的书架")}</h2><div class="shelf-filter"><label for="shelf-source">${htmlText("来源")}</label><select id="shelf-source"><option value="">${htmlText("全部书库")}</option>${state.shelfSources.map(src => `<option value="${src.id}"${String(src.id) === state.shelfSource ? ' selected' : ''}>${esc(src.title)}</option>`).join('')}</select><span class="muted">${htmlText("{0} 部作品", (visibleWorks.length))}</span></div></div>
+    <div class="section-heading shelf-heading"><h2>${htmlText("我的书架")}</h2><div class="shelf-filter"><label for="shelf-source">${htmlText("来源")}</label><select id="shelf-source"><option value="">${htmlText("全部书库")}</option>${state.shelfSources.map(src => `<option value="${src.id}"${String(src.id) === state.shelfSource ? ' selected' : ''}>${esc(src.title)}</option>`).join('')}</select><span class="muted">${htmlText("{0} 部作品", visibleWorks.length)}</span></div>${state.member.admin ? `<button id="toggle-edit" class="primary">${htmlText(state.editMode ? "完成" : "编辑")}</button>` : ''}</div>
     ${shelfBarHTML()}
     ${cards.length
       ? `<div class="grid">${cards.join('')}</div>`
@@ -926,77 +1003,151 @@ async function loadFavorites() {
   showView('favorites');
 }
 
+let recentRequest = 0;
+
 async function loadRecent() {
+  const type = state.contentType;
+  const request = ++recentRequest;
+  const music = type === 'music';
   const [data, summary] = await Promise.all([
-    (state.contentType === 'music' ? Promise.resolve(null)
+    (music ? Promise.resolve(null)
       : api('/history/activity?limit=100&group_by=work&content_type=audiobook').catch(() => null))
-      .then((grouped) => grouped && grouped.items.length ? grouped : api('/recent?limit=100&content_type=' + state.contentType)),
-    api('/history/summary?content_type=' + state.contentType).catch(() => ({ books: 0, chapters: 0 })),
+      .then(grouped => grouped?.items.length ? grouped : api('/recent?limit=100&content_type=' + type)),
+    music ? null : api('/history/summary?content_type=' + type).catch(() => null),
   ]);
+  if (request !== recentRequest || type !== state.contentType) return;
 
   const root = $('#view-recent');
   root.innerHTML = `
-    <div class="stat-row">
+    <div class="page-heading"><h1>${htmlText("最近收听")}</h1>${modeSwitch()}</div>
+    ${summary ? `<div class="stat-row">
       <div class="stat"><strong>${summary.books}</strong><span>${htmlText("听过的作品")}</span></div>
       <div class="stat"><strong>${summary.chapters}</strong><span>${htmlText("已读章节")}</span></div>
-    </div>
+    </div>` : ''}
     ${data.items.length
       ? `<div class="list">${data.items.map(recentRowHTML).join('')}</div>`
-      : "<p class=\"empty\">" + htmlText("还没有收听记录。") + "</p>"}
+      : `<p class="empty">${htmlText("还没有收听记录。")}</p>`}
   `;
 
+  bindMode(root, loadRecent);
   bindRecentRows(root, data.items);
   showView('recent');
 }
 
+function browsePlaylistSongs() {
+  state.contentType = 'music';
+  state.musicQuery = '';
+  localStorage.setItem('croon.contentType', 'music');
+  loadMusicLibrary('songs').catch(ex => toast(ex.message));
+}
+
+async function openPlaylistEditor(type, { song, afterCreate } = {}) {
+  if ($('.playlist-editor')) return;
+  const music = type === 'music';
+  const playlists = song ? (await api('/playlists?content_type=music')).playlists : [];
+  if ($('.playlist-editor')) return;
+  const dialog = document.createElement('dialog');
+  dialog.className = 'modal playlist-editor';
+  dialog.setAttribute('aria-labelledby', 'playlist-editor-title');
+  const nameLabel = music ? "歌单名称" : "书单名称";
+  const createLabel = music ? "新建歌单" : "新建书单";
+  dialog.innerHTML = `<form>
+    <h2 id="playlist-editor-title">${htmlText(song ? "添加到歌单" : createLabel)}</h2>
+    ${song ? `<p class="muted playlist-song-title">${esc(song.title)}</p>` : ''}
+    ${song ? `<label>${htmlText("歌单")}<select name="playlist">${playlists.map(list => `<option value="${list.id}">${esc(list.title)}</option>`).join('')}<option value="">${htmlText(createLabel)}</option></select></label>` : ''}
+    <label class="playlist-name">${htmlText(nameLabel)}<input name="title" maxlength="80"></label>
+    <p class="playlist-error" role="alert" hidden></p>
+    <div class="scrape-footer"><button type="button" data-cancel>${htmlText("取消")}</button><button type="submit" class="primary">${htmlText(song ? "添加" : "新建")}</button></div>
+  </form>`;
+  const form = $('form', dialog);
+  const choice = $('select', form);
+  const title = $('input', form);
+  const submit = $('button[type="submit"]', form);
+  const cancel = $('[data-cancel]', form);
+  const error = $('.playlist-error', form);
+  const syncName = () => {
+    title.required = !choice?.value;
+    title.closest('label').hidden = !title.required;
+  };
+  choice?.addEventListener('change', () => {
+    syncName();
+    if (title.required) title.focus();
+  });
+  syncName();
+  cancel.addEventListener('click', () => dialog.close());
+  dialog.addEventListener('cancel', e => { if (submit.disabled) e.preventDefault(); });
+  dialog.addEventListener('close', () => dialog.remove(), { once: true });
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    if (submit.disabled) return;
+    let id = choice?.value;
+    const name = title.value.trim();
+    if (!id && !name) return title.focus();
+    submit.disabled = cancel.disabled = true;
+    error.hidden = true;
+    try {
+      if (!id) {
+        const list = await api('/playlists', { method: 'POST', body: { title: name, content_type: type } });
+        id = list.id;
+        if (choice) {
+          choice.add(new Option(list.title, id), choice.options.length - 1);
+          choice.value = id;
+          syncName();
+        }
+      }
+      if (song) await api('/playlists/' + id + '/tracks/' + song.id, { method: 'PUT' });
+    } catch (ex) {
+      error.textContent = ex.message;
+      error.hidden = false;
+      submit.disabled = cancel.disabled = false;
+      return;
+    }
+    dialog.close();
+    toast(tr(song ? "已添加到歌单" : music ? "歌单已创建" : "书单已创建"));
+    if (afterCreate) await afterCreate().catch(ex => toast(ex.message));
+  });
+  document.body.append(dialog);
+  dialog.showModal();
+  (title.required ? title : choice).focus();
+}
+
 async function loadPlaylists() {
   const root = $('#view-playlists');
-  const data = await api('/playlists?content_type=' + state.contentType);
+  const type = state.contentType;
+  const music = type === 'music';
+  const data = await api('/playlists?content_type=' + type);
+  if (type !== state.contentType) return;
 
-  const rows = data.playlists.map((pl) => `
+  const rows = data.playlists.map(pl => `
     <div class="row">
-      <span class="grow"><strong>${esc(pl.title)}</strong>
-        <span class="muted"> ${htmlText(state.contentType === 'music' ? "{0} 首歌曲" : "{0} 部作品", pl.item_count)}</span></span>
+      <span class="grow playlist-name"><strong>${esc(pl.title)}</strong>
+        <span class="muted"> ${htmlText(music ? "{0} 首歌曲" : "{0} 部作品", pl.item_count)}</span></span>
       <button data-open="${pl.id}">${htmlText("打开")}</button>
       <button data-drop="${pl.id}" class="ghost">${htmlText("删除")}</button>
     </div>`).join('');
 
   root.innerHTML = `
+    <div class="page-heading"><h1>${htmlText(music ? "我的歌单" : "我的书单")}</h1>${modeSwitch()}</div>
     <div class="panel">
-      <h2>${htmlText(state.contentType === 'music' ? "我的歌单" : "我的书单")}</h2>
-      ${rows || "<p class=\"empty\">" + htmlText("还没有书单，先建一个") + "</p>"}
-      <div class="row" style="margin-top:12px">
-        <input id="new-playlist" placeholder="${htmlText("书单名称")}" class="grow">
-        <button id="add-playlist" class="primary">${htmlText("新建")}</button>
-      </div>
+      <div class="section-heading playlist-heading"><h2>${htmlText(music ? "歌单" : "书单")}</h2><button id="add-playlist" class="primary">${htmlText(music ? "新建歌单" : "新建书单")}</button></div>
+      ${rows || `<p class="empty">${htmlText(music ? "还没有歌单，先建一个" : "还没有书单，先建一个")}</p>`}
     </div>
     <div id="playlist-content"></div>
   `;
 
-  $('#add-playlist').addEventListener('click', async () => {
-    const title = $('#new-playlist').value.trim();
-    if (!title) return;
+  bindMode(root, loadPlaylists);
+  $('#add-playlist', root).addEventListener('click', () =>
+    openPlaylistEditor(type, { afterCreate: loadPlaylists }).catch(ex => toast(ex.message)));
+
+  $$('[data-drop]', root).forEach(btn => btn.addEventListener('click', async () => {
+    if (!confirm(tr(music ? "删除这个歌单？" : "删除这个书单？"))) return;
     try {
-      await api('/playlists', { method: 'POST', body: { title, content_type: state.contentType } });
-      toast(tr("书单已创建"));
+      await api('/playlists/' + btn.dataset.drop, { method: 'DELETE' });
       await loadPlaylists();
     } catch (ex) { toast(ex.message); }
-  });
+  }));
 
-  $$('[data-drop]', root).forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      if (!confirm(tr("删除这个书单？"))) return;
-      try {
-        await api('/playlists/' + btn.dataset.drop, { method: 'DELETE' });
-        await loadPlaylists();
-      } catch (ex) { toast(ex.message); }
-    });
-  });
-
-  $$('[data-open]', root).forEach((btn) => {
-    btn.addEventListener('click', () => openPlaylist(Number(btn.dataset.open)));
-  });
-
+  $$('[data-open]', root).forEach(btn => btn.addEventListener('click', () => openPlaylist(Number(btn.dataset.open))));
   showView('playlists');
 }
 
@@ -1006,7 +1157,9 @@ async function openPlaylist(id) {
     const box = $('#playlist-content');
     if (data.playlist.content_type === 'music') {
       const songs = data.songs || [];
-      box.innerHTML = songs.length ? songsHTML(songs) : "<p class=\"empty\">" + htmlText("这个歌单还是空的。") + "</p>";
+      box.innerHTML = `<div class="section-heading"><h2>${esc(data.playlist.title)}</h2></div>
+        ${songs.length ? songsHTML(songs) : `<p class="empty">${htmlText("这个歌单还是空的。")} <button id="browse-playlist-songs">${htmlText("浏览歌曲")}</button></p>`}`;
+      $('#browse-playlist-songs', box)?.addEventListener('click', browsePlaylistSongs);
       bindSongs(box, songs);
     } else {
       box.innerHTML = data.works.length ? `<div class="grid">${data.works.map((w) => cardHTML(w)).join('')}</div>` : "<p class=\"empty\">" + htmlText("这个书单还是空的。") + "</p>";
@@ -1938,21 +2091,6 @@ async function searchBooks(q) {
   showView('shelf', { q });
 }
 
-/* ---------- 统计 ---------- */
-
-async function loadStats() {
-  try {
-    const {works, tracks, total_bytes} = await api('/stats');
-    const number = new Intl.NumberFormat(croonLanguage);
-    const value = count => `<strong>${esc(number.format(count))}</strong>`;
-    $('#stats-line').innerHTML = [
-      htmlText("作品 {0} 部", value(works)),
-      htmlText("音轨 {0} 条", value(tracks)),
-      htmlText("磁盘 {0} MB", value(Math.round(total_bytes / 1048576))),
-    ].map(item => `<span>${item}</span>`).join('');
-  } catch (_) { /* 非管理员也能读，失败就算了 */ }
-}
-
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /* ---------- 管理 ---------- */
@@ -2684,7 +2822,6 @@ function renderAdmin({ admin, sources, members, stats, about }) {
       renderPlayerDetails(state.playback);
       if (nowPlaying.open) renderNowPlaying();
     }
-    loadStats();
     renderAdmin({ admin, sources, members, stats, about });
     $('#interface-language', root).focus();
   });
