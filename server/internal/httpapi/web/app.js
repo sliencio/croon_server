@@ -2785,7 +2785,7 @@ async function loadPlugins() {
 /* ---------- 设置与管理 ---------- */
 
 async function loadAdmin() {
-  const root = $('#view-admin');
+  const root = $('#settings-content');
   root.innerHTML = "<p class=\"empty\">" + htmlText("加载中…") + "</p>";
 
   const admin = state.member.admin;
@@ -2801,7 +2801,7 @@ async function loadAdmin() {
 }
 
 function renderAdmin({ admin, sources, members, stats, about }) {
-  const root = $('#view-admin');
+  const root = $('#settings-content');
   const sourceName = (id) => {
     const hit = sources.sources.find((s) => s.id === id);
     return hit ? hit.title : `#${id}`;
