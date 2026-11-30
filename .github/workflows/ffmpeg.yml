@@ -38,7 +38,7 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential pkg-config nasm yasm xz-utils
+            build-essential pkg-config nasm yasm xz-utils libssl-dev
 
       - name: Build minimal ffmpeg
         env:
@@ -52,21 +52,24 @@ jobs:
 
           # 服务端只用两种输出：/transcode 的整段 mp4，和 /hls 的 mpegts 分片。
           # 输入覆盖 scanner.go 的 audioExts：mp3/m4a/m4b/mp4/wav/flac/ogg/
-          # opus/aac/wma/ape/aiff。
-          # 关掉视频、网络、设备；滤镜只留格式转换要用的那几个。
+          # opus/aac/wma/ape/aiff，外加 .strm 指向的 http(s) 远程音源。
+          # 关掉视频、设备；滤镜只留格式转换要用的那几个。
+          #
+          # -march=x86-64 -mtune=generic 必须保留：静态链接时 glibc/OpenSSL
+          # 会把构建机的 ISA 级别写进 ELF 属性，老 CPU 上直接 SIGILL。
           ./configure \
             --disable-everything \
             --disable-doc \
             --disable-ffplay \
             --disable-ffprobe \
-            --disable-network \
             --disable-autodetect \
             --disable-avdevice \
             --disable-swscale \
             --disable-indevs \
             --disable-outdevs \
             --disable-protocols \
-            --enable-protocol=file,pipe \
+            --enable-protocol=file,pipe,http,https \
+            --enable-openssl \
             --disable-filters \
             --enable-filter=aresample,aformat,anull \
             --disable-demuxers \
