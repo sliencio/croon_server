@@ -622,11 +622,18 @@ function artistCardHTML(artist, index) {
 
 function songsHTML(songs, { showAlbum = true } = {}) {
   if (!songs.length) return '';
-  return `<div class="music-list song-list${showAlbum ? '' : ' album-songs'}"><div class="song-row song-head">
+  return `<div class="song-selection">
+    <button type="button" data-song-select aria-pressed="false">${htmlText("选择")}</button>
+    <div data-selection-controls hidden>
+      <button type="button" data-song-select-all>${htmlText("全选")}</button>
+      <button type="button" class="primary" data-add-selected disabled>${htmlText("添加到歌单")}</button>
+    </div>
+  </div><div class="music-list song-list${showAlbum ? '' : ' album-songs'}"><div class="song-row song-head">
     <span>${htmlText("歌曲")}</span><span class="song-artist">${htmlText("歌手")}</span>
     ${showAlbum ? `<span class="song-album">${htmlText("专辑")}</span>` : ''}
     <span class="song-duration">${htmlText("时长")}</span><span></span>
   </div>${songs.map((song, i) => `<div class="song-row">
+    <label class="song-pick" hidden><input type="checkbox" data-pick-song="${i}" aria-label="${esc(song.title)}"></label>
     <button type="button" class="song-name" data-song="${i}">
       ${songCoverHTML(song, 'cover song-cover', 'span')}
       <span class="song-description"><strong title="${esc(song.title)}">${esc(song.title)}</strong>
@@ -640,12 +647,56 @@ function songsHTML(songs, { showAlbum = true } = {}) {
 }
 
 function bindSongs(root, songs) {
-  $$('[data-song]', root).forEach(el => el.addEventListener('click', () => playSong(songs[Number(el.dataset.song)], songs)));
+  if (!songs.length) return;
+  const toggle = $('[data-song-select]', root);
+  const controls = $('[data-selection-controls]', root);
+  const checkboxes = $$('[data-pick-song]', root);
+  const addSelected = $('[data-add-selected]', root);
+  const all = $('[data-song-select-all]', root);
+  const list = $('.song-list', root);
+  let selecting = false;
+  const update = () => {
+    const count = checkboxes.filter(box => box.checked).length;
+    addSelected.disabled = count === 0;
+    addSelected.textContent = count ? tr("添加到歌单") + ` (${count})` : tr("添加到歌单");
+    all.textContent = tr(count === songs.length ? "取消全选" : "全选");
+  };
+  toggle.addEventListener('click', () => {
+    selecting = !selecting;
+    toggle.textContent = tr(selecting ? "完成" : "选择");
+    toggle.setAttribute('aria-pressed', String(selecting));
+    controls.hidden = !selecting;
+    list.classList.toggle('is-selecting', selecting);
+    for (const box of checkboxes) {
+      box.closest('label').hidden = !selecting;
+      box.checked = false;
+    }
+    update();
+  });
+  for (const box of checkboxes) box.addEventListener('change', update);
+  all.addEventListener('click', () => {
+    const check = checkboxes.some(box => !box.checked);
+    for (const box of checkboxes) box.checked = check;
+    update();
+  });
+  addSelected.addEventListener('click', () => {
+    const selected = checkboxes.filter(box => box.checked).map(box => songs[Number(box.dataset.pickSong)]);
+    if (selected.length) openPlaylistEditor('music', {
+      songs: selected,
+      afterCreate: () => { if (selecting && toggle.isConnected) toggle.click(); },
+    }).catch(ex => toast(ex.message));
+  });
+  $$('[data-song]', root).forEach(el => el.addEventListener('click', () => {
+    const index = Number(el.dataset.song);
+    if (selecting) checkboxes[index].click();
+    else playSong(songs[index], songs);
+  }));
   $$('[data-album-song]', root).forEach(el => el.addEventListener('click', () => {
-    openMusicAlbum(songs[Number(el.dataset.albumSong)]).catch(ex => toast(ex.message));
+    if (selecting) checkboxes[Number(el.dataset.albumSong)].click();
+    else openMusicAlbum(songs[Number(el.dataset.albumSong)]).catch(ex => toast(ex.message));
   }));
   $$('[data-add-song]', root).forEach(el => el.addEventListener('click', () => {
-    openPlaylistEditor('music', { song: songs[Number(el.dataset.addSong)] }).catch(ex => toast(ex.message));
+    openPlaylistEditor('music', { songs: [songs[Number(el.dataset.addSong)]] }).catch(ex => toast(ex.message));
   }));
 }
 
@@ -978,18 +1029,53 @@ async function openSeries(id) {
 
   const root = $('#view-shelf');
   root.innerHTML = `
-    <div class="row" style="border:0;padding:0 0 14px">
+    <div class="section-heading series-heading">
       <button id="back-shelf" class="ghost">${htmlText("← 书架")}</button>
       <strong style="font-size:16px">${esc(collection ? collection.title : '')}</strong>
       <span class="muted">${htmlText("{0} 部", (state.shelfSource ? data.works.length : data.total))}</span>
+      ${state.member.admin && collection ? `<button id="edit-series" class="primary">${htmlText("编辑")}</button>` : ''}
     </div>
     ${data.works.length
       ? `<div class="grid">${data.works.map((w) => cardHTML(w)).join('')}</div>`
       : "<p class=\"empty\">" + htmlText("这个系列下还没有作品") + "</p>"}`;
 
-  $('#back-shelf').addEventListener('click', loadShelf);
+  $('#back-shelf').addEventListener('click', () => loadShelf().catch(ex => toast(ex.message)));
+  $('#edit-series', root)?.addEventListener('click', () => renameSeries(collection, root));
   bindCards(root);
   showView('shelf', { series: id, source: state.shelfSource });
+}
+
+function renameSeries(collection, root) {
+  showModal(`<form>
+    <h2>${htmlText("编辑")}</h2>
+    <label>${htmlText("系列名称")}<input name="title" value="${esc(collection.title)}" required></label>
+    <div class="scrape-footer"><button type="button" data-cancel>${htmlText("取消")}</button>
+      <button type="submit" class="primary">${htmlText("保存")}</button></div>
+  </form>`, back => {
+    const form = $('form', back);
+    const input = $('input', form);
+    const submit = $('button[type=submit]', form);
+    $('[data-cancel]', form).onclick = () => back.remove();
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      const title = input.value.trim();
+      if (submit.disabled || !title) return;
+      submit.disabled = true;
+      try {
+        await api('/collections/' + collection.id, { method: 'PATCH', body: { title } });
+        collection.title = title;
+        back.remove();
+        if (!root.hidden && currentRoute?.series === collection.id) {
+          $('.series-heading strong', root).textContent = title;
+        }
+      } catch (ex) {
+        toast(ex.message);
+        submit.disabled = false;
+      }
+    });
+    input.focus();
+    input.select();
+  });
 }
 
 async function loadFavorites() {
@@ -1041,10 +1127,11 @@ function browsePlaylistSongs() {
   loadMusicLibrary('songs').catch(ex => toast(ex.message));
 }
 
-async function openPlaylistEditor(type, { song, afterCreate } = {}) {
+async function openPlaylistEditor(type, { songs = [], afterCreate } = {}) {
   if ($('.playlist-editor')) return;
   const music = type === 'music';
-  const playlists = song ? (await api('/playlists?content_type=music')).playlists : [];
+  const adding = songs.length > 0;
+  const playlists = adding ? (await api('/playlists?content_type=music')).playlists : [];
   if ($('.playlist-editor')) return;
   const dialog = document.createElement('dialog');
   dialog.className = 'modal playlist-editor';
@@ -1052,12 +1139,12 @@ async function openPlaylistEditor(type, { song, afterCreate } = {}) {
   const nameLabel = music ? "歌单名称" : "书单名称";
   const createLabel = music ? "新建歌单" : "新建书单";
   dialog.innerHTML = `<form>
-    <h2 id="playlist-editor-title">${htmlText(song ? "添加到歌单" : createLabel)}</h2>
-    ${song ? `<p class="muted playlist-song-title">${esc(song.title)}</p>` : ''}
-    ${song ? `<label>${htmlText("歌单")}<select name="playlist">${playlists.map(list => `<option value="${list.id}">${esc(list.title)}</option>`).join('')}<option value="">${htmlText(createLabel)}</option></select></label>` : ''}
+    <h2 id="playlist-editor-title">${htmlText(adding ? "添加到歌单" : createLabel)}</h2>
+    ${adding ? `<p class="muted playlist-song-title">${songs.length === 1 ? esc(songs[0].title) : htmlText("{0} 首歌曲", songs.length)}</p>` : ''}
+    ${adding ? `<label>${htmlText("歌单")}<select name="playlist">${playlists.map(list => `<option value="${list.id}">${esc(list.title)}</option>`).join('')}<option value="">${htmlText(createLabel)}</option></select></label>` : ''}
     <label class="playlist-name">${htmlText(nameLabel)}<input name="title" maxlength="80"></label>
     <p class="playlist-error" role="alert" hidden></p>
-    <div class="scrape-footer"><button type="button" data-cancel>${htmlText("取消")}</button><button type="submit" class="primary">${htmlText(song ? "添加" : "新建")}</button></div>
+    <div class="scrape-footer"><button type="button" data-cancel>${htmlText("取消")}</button><button type="submit" class="primary">${htmlText(adding ? "添加" : "新建")}</button></div>
   </form>`;
   const form = $('form', dialog);
   const choice = $('select', form);
@@ -1095,7 +1182,9 @@ async function openPlaylistEditor(type, { song, afterCreate } = {}) {
           syncName();
         }
       }
-      if (song) await api('/playlists/' + id + '/tracks/' + song.id, { method: 'PUT' });
+      for (const trackId of new Set(songs.map(song => song.id))) {
+        await api('/playlists/' + id + '/tracks/' + trackId, { method: 'PUT' });
+      }
     } catch (ex) {
       error.textContent = ex.message;
       error.hidden = false;
@@ -1103,8 +1192,8 @@ async function openPlaylistEditor(type, { song, afterCreate } = {}) {
       return;
     }
     dialog.close();
-    toast(tr(song ? "已添加到歌单" : music ? "歌单已创建" : "书单已创建"));
-    if (afterCreate) await afterCreate().catch(ex => toast(ex.message));
+    toast(tr(adding ? "已添加到歌单" : music ? "歌单已创建" : "书单已创建"));
+    if (afterCreate) await Promise.resolve().then(afterCreate).catch(ex => toast(ex.message));
   });
   document.body.append(dialog);
   dialog.showModal();

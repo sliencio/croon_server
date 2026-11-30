@@ -1460,3 +1460,12 @@ main { padding: 0 40px calc(var(--player-h) + 38px); }
 .podcast-episode p { margin: .25rem 0 0; }
 .podcast-player { max-width: 90vw; }
 .podcast-player audio { display: block; max-width: 100%; margin-block: .75rem; }
+
+.song-selection, .song-selection > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.song-selection { margin-bottom: 8px; }
+.song-list.is-selecting .song-row { position: relative; padding-inline-start: 28px; }
+.song-pick { position: absolute; inset-inline-start: 2px; }
+.song-pick input { width: 16px; height: 16px; margin: 0; }
+.song-list.is-selecting .song-add { visibility: hidden; }
+.series-heading { flex-wrap: wrap; }
+.series-heading #edit-series { margin-inline-start: auto; }

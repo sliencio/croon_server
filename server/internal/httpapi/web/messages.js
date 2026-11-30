@@ -1,6 +1,8 @@
 // Text catalogs keyed by the Simplified Chinese source message.
 const croonMessages = {
   "en": {
+    "选择": "Select",
+    "取消全选": "Deselect all",
     "未知专辑": "Unknown album",
     "歌单名称": "Playlist name",
     "新建歌单": "New playlist",
@@ -461,6 +463,8 @@ const croonMessages = {
     "{0} 分钟": "{0} min",
   },
   "es": {
+    "选择": "Seleccionar",
+    "取消全选": "Deseleccionar todo",
     "未知专辑": "Álbum desconocido",
     "歌单名称": "Nombre de la lista",
     "新建歌单": "Nueva lista de reproducción",
@@ -879,6 +883,8 @@ const croonMessages = {
     "{0} 分钟": "{0} min",
   },
   "hi": {
+    "选择": "चुनें",
+    "取消全选": "सभी का चयन हटाएँ",
     "未知专辑": "अज्ञात एल्बम",
     "歌单名称": "प्लेलिस्ट का नाम",
     "新建歌单": "नई प्लेलिस्ट",
@@ -1297,6 +1303,8 @@ const croonMessages = {
     "{0} 分钟": "{0} मिनट",
   },
   "ar": {
+    "选择": "تحديد",
+    "取消全选": "إلغاء تحديد الكل",
     "未知专辑": "ألبوم غير معروف",
     "歌单名称": "اسم قائمة التشغيل",
     "新建歌单": "قائمة تشغيل جديدة",
@@ -1715,6 +1723,8 @@ const croonMessages = {
     "{0} 分钟": "{0} دقيقة",
   },
   "fr": {
+    "选择": "Sélectionner",
+    "取消全选": "Tout désélectionner",
     "未知专辑": "Album inconnu",
     "歌单名称": "Nom de la playlist",
     "新建歌单": "Nouvelle playlist",
@@ -2133,6 +2143,8 @@ const croonMessages = {
     "{0} 分钟": "{0} min",
   },
   "pt": {
+    "选择": "Selecionar",
+    "取消全选": "Desmarcar tudo",
     "未知专辑": "Álbum desconhecido",
     "歌单名称": "Nome da playlist",
     "新建歌单": "Nova playlist",
@@ -2551,6 +2563,8 @@ const croonMessages = {
     "{0} 分钟": "{0} min",
   },
   "ru": {
+    "选择": "Выбрать",
+    "取消全选": "Снять выделение со всех",
     "未知专辑": "Неизвестный альбом",
     "歌单名称": "Название плейлиста",
     "新建歌单": "Новый плейлист",
@@ -2969,6 +2983,8 @@ const croonMessages = {
     "{0} 分钟": "{0} мин",
   },
   "ja": {
+    "选择": "選択",
+    "取消全选": "すべての選択を解除",
     "未知专辑": "不明なアルバム",
     "歌单名称": "プレイリスト名",
     "新建歌单": "新規プレイリスト",
@@ -3387,6 +3403,8 @@ const croonMessages = {
     "{0} 分钟": "{0}分",
   },
   "de": {
+    "选择": "Auswählen",
+    "取消全选": "Auswahl aufheben",
     "未知专辑": "Unbekanntes Album",
     "歌单名称": "Name der Playlist",
     "新建歌单": "Neue Playlist",
@@ -3805,6 +3823,8 @@ const croonMessages = {
     "{0} 分钟": "{0} Min.",
   },
   "zh-Hant": {
+    "选择": "選取",
+    "取消全选": "取消全選",
     "未知专辑": "未知專輯",
     "歌单名称": "歌單名稱",
     "新建歌单": "新增歌單",
