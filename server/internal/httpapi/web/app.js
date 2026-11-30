@@ -508,7 +508,6 @@ async function loadMusicLibrary(tab = state.musicTab || 'songs', artist = null) 
     <div class="music-tabs" role="group" aria-label="${htmlText("音乐库")}">${Object.entries(names).map(([key, label]) =>
       `<button data-tab="${key}" class="${activeTab === key ? 'active' : ''}" aria-pressed="${activeTab === key}">${htmlText(label)}</button>`).join('')}</div>
     <div class="library-tools"><input type="search" id="music-search" value="${esc(q)}" placeholder="${esc(searchHint)}" aria-label="${esc(searchHint)}">
-      ${tab === 'songs' && data.length ? `<button id="play-all" class="primary">${htmlText("▶　播放全部")}</button>` : ''}
       ${tab === 'playlists' ? `<button id="create-music-playlist" class="primary">${htmlText("新建歌单")}</button>` : ''}
     </div>
     <div class="section-heading"><h2>${esc(heading)}</h2><span class="muted">${htmlText(counts[tab], data.length)}</span></div>
@@ -532,7 +531,6 @@ async function loadMusicLibrary(tab = state.musicTab || 'songs', artist = null) 
       } catch (ex) { toast(ex.message); }
     }, 350);
   });
-  $('#play-all', root)?.addEventListener('click', () => playSong(data[0], data));
   $('#create-music-playlist', root)?.addEventListener('click', () => openPlaylistEditor('music', {
     afterCreate: () => loadMusicLibrary('playlists'),
   }).catch(ex => toast(ex.message)));
@@ -574,13 +572,11 @@ async function openMusicAlbum(song) {
     <div class="album-detail">${cover ? songCoverHTML(cover, 'cover album-detail-art') : ''}
       <div><h1>${esc(album.album_title || tr("未知专辑"))}</h1>
         <p class="muted">${esc(first?.album_artist || first?.artist || tr("未知歌手"))} · ${htmlText("{0} 首歌曲", visible.length)}</p>
-        ${visible.length ? `<button id="play-album" class="primary">${htmlText("▶　播放全部")}</button>` : ''}
       </div>
     </div>
     ${visible.length ? songsHTML(visible, { showAlbum: false }) : `<p class="empty">${htmlText("暂无内容")}</p>`}`;
   $('#back-albums', root).onclick = () => loadMusicLibrary('albums').catch(ex => toast(ex.message));
   $('#open-album-source', root).onclick = () => openWork(album.work_id);
-  $('#play-album', root)?.addEventListener('click', () => playSong(first, visible));
   bindSongs(root, visible);
   showView('shelf', { album });
 }
@@ -623,6 +619,7 @@ function artistCardHTML(artist, index) {
 function songsHTML(songs, { showAlbum = true } = {}) {
   if (!songs.length) return '';
   return `<div class="song-selection">
+    <button type="button" class="primary" data-play-all>${htmlText("▶　播放全部")}</button>
     <button type="button" data-song-select aria-pressed="false">${htmlText("选择")}</button>
     <div data-selection-controls hidden>
       <button type="button" data-song-select-all>${htmlText("全选")}</button>
@@ -648,6 +645,7 @@ function songsHTML(songs, { showAlbum = true } = {}) {
 
 function bindSongs(root, songs) {
   if (!songs.length) return;
+  $('[data-play-all]', root).addEventListener('click', () => playSong(songs[0], songs));
   const toggle = $('[data-song-select]', root);
   const controls = $('[data-selection-controls]', root);
   const checkboxes = $$('[data-pick-song]', root);
@@ -2837,6 +2835,13 @@ function renderAdmin({ admin, sources, members, stats, about }) {
             `<option value="${code}"${languagePreference === code ? ' selected' : ''}>${esc(name)}</option>`).join('')}
         </select>
       </div>
+      <div class="row">
+        <label for="interface-appearance" class="grow">${htmlText("外观")}</label>
+        <select id="interface-appearance">
+          ${[['system', "跟随系统"], ['light', "浅色"], ['dark', "深色"]].map(([value, label]) =>
+            `<option value="${value}"${appearancePreference === value ? ' selected' : ''}>${htmlText(label)}</option>`).join('')}
+        </select>
+      </div>
     </div>
 
     ${admin ? `
@@ -2905,6 +2910,9 @@ function renderAdmin({ admin, sources, members, stats, about }) {
     </div>
   `;
 
+  $('#interface-appearance', root).addEventListener('change', event => {
+    setAppearancePreference(event.currentTarget.value);
+  });
   $('#interface-language', root).addEventListener('change', (event) => {
     setLanguagePreference(event.currentTarget.value);
     if (state.playback) {
