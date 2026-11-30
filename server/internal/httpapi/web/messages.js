@@ -1,6 +1,9 @@
 // Text catalogs keyed by the Simplified Chinese source message.
 const croonMessages = {
   "en": {
+    "外观": "Appearance",
+    "浅色": "Light",
+    "深色": "Dark",
     "选择": "Select",
     "取消全选": "Deselect all",
     "未知专辑": "Unknown album",
@@ -463,6 +466,9 @@ const croonMessages = {
     "{0} 分钟": "{0} min",
   },
   "es": {
+    "外观": "Apariencia",
+    "浅色": "Claro",
+    "深色": "Oscuro",
     "选择": "Seleccionar",
     "取消全选": "Deseleccionar todo",
     "未知专辑": "Álbum desconocido",
@@ -883,6 +889,9 @@ const croonMessages = {
     "{0} 分钟": "{0} min",
   },
   "hi": {
+    "外观": "दिखावट",
+    "浅色": "हल्का",
+    "深色": "गहरा",
     "选择": "चुनें",
     "取消全选": "सभी का चयन हटाएँ",
     "未知专辑": "अज्ञात एल्बम",
@@ -1303,6 +1312,9 @@ const croonMessages = {
     "{0} 分钟": "{0} मिनट",
   },
   "ar": {
+    "外观": "المظهر",
+    "浅色": "فاتح",
+    "深色": "داكن",
     "选择": "تحديد",
     "取消全选": "إلغاء تحديد الكل",
     "未知专辑": "ألبوم غير معروف",
@@ -1723,6 +1735,9 @@ const croonMessages = {
     "{0} 分钟": "{0} دقيقة",
   },
   "fr": {
+    "外观": "Apparence",
+    "浅色": "Clair",
+    "深色": "Sombre",
     "选择": "Sélectionner",
     "取消全选": "Tout désélectionner",
     "未知专辑": "Album inconnu",
@@ -2143,6 +2158,9 @@ const croonMessages = {
     "{0} 分钟": "{0} min",
   },
   "pt": {
+    "外观": "Aparência",
+    "浅色": "Claro",
+    "深色": "Escuro",
     "选择": "Selecionar",
     "取消全选": "Desmarcar tudo",
     "未知专辑": "Álbum desconhecido",
@@ -2563,6 +2581,9 @@ const croonMessages = {
     "{0} 分钟": "{0} min",
   },
   "ru": {
+    "外观": "Оформление",
+    "浅色": "Светлая",
+    "深色": "Тёмная",
     "选择": "Выбрать",
     "取消全选": "Снять выделение со всех",
     "未知专辑": "Неизвестный альбом",
@@ -2983,6 +3004,9 @@ const croonMessages = {
     "{0} 分钟": "{0} мин",
   },
   "ja": {
+    "外观": "外観",
+    "浅色": "ライト",
+    "深色": "ダーク",
     "选择": "選択",
     "取消全选": "すべての選択を解除",
     "未知专辑": "不明なアルバム",
@@ -3403,6 +3427,9 @@ const croonMessages = {
     "{0} 分钟": "{0}分",
   },
   "de": {
+    "外观": "Darstellung",
+    "浅色": "Hell",
+    "深色": "Dunkel",
     "选择": "Auswählen",
     "取消全选": "Auswahl aufheben",
     "未知专辑": "Unbekanntes Album",
@@ -3823,6 +3850,9 @@ const croonMessages = {
     "{0} 分钟": "{0} Min.",
   },
   "zh-Hant": {
+    "外观": "外觀",
+    "浅色": "淺色",
+    "深色": "深色",
     "选择": "選取",
     "取消全选": "取消全選",
     "未知专辑": "未知專輯",
