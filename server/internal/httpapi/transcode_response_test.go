@@ -213,4 +213,79 @@ func TestTranscodeEndpointResponse(t *testing.T) {
 	if badRes.StatusCode != http.StatusBadRequest {
 		t.Fatalf("format=flac status = %d, want 400", badRes.StatusCode)
 	}
+
+	streamCase(t, srv, admin, tl.Tracks[0].ID, dir)
+}
+
+// streamCase 验证边转边发：不等到整段转完就先给数据，末端还能落成缓存。
+func streamCase(t *testing.T, srv *httptest.Server, token string, trackID int64, dataDir string) {
+	t.Helper()
+	// 上面的整段用例已经把缓存写进磁盘了，这里要从"没有缓存"开始才是流式。
+	if err := os.RemoveAll(filepath.Join(dataDir, "transcode")); err != nil {
+		t.Fatalf("clear cache: %v", err)
+	}
+	fetch := func(query string) (*http.Response, []byte) {
+		req, err := http.NewRequest(http.MethodGet,
+			srv.URL+"/tracks/"+itoa(trackID)+"/transcode"+query, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		// 播放器一定会带这个头，服务端在流式模式下要忽略它。
+		req.Header.Set("Range", "bytes=0-")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("stream %s: %v", query, err)
+		}
+		body, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		return res, body
+	}
+
+	res, body := fetch("?format=mp3&stream=1")
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("stream status = %d, want 200", res.StatusCode)
+	}
+	if ct := res.Header.Get("Content-Type"); ct != "audio/mpeg" {
+		t.Fatalf("stream Content-Type = %q", ct)
+	}
+	if res.Header.Get("Content-Length") != "" {
+		t.Fatalf("stream should be chunked, got Content-Length %q", res.Header.Get("Content-Length"))
+	}
+	if len(body) < 128 {
+		t.Fatalf("stream body too short: %d", len(body))
+	}
+	if !bytes.HasPrefix(body, []byte("ID3")) && body[0] != 0xFF {
+		t.Fatalf("stream body does not look like mp3: % x", body[:8])
+	}
+
+	// 起点参数要真的生效：从 0.5 秒开始的流比整段短。
+	full := len(body)
+	_, tail := fetch("?format=mp3&stream=1&start=0.5")
+	if len(tail) == 0 {
+		t.Fatal("start stream returned nothing")
+	}
+	if len(tail) >= full {
+		t.Fatalf("start=0.5 stream len %d, want shorter than full %d", len(tail), full)
+	}
+
+	// 从头转的那次应该已经落盘成缓存，下一次请求走完整文件、可拖动。
+	res2, body2 := fetch("?format=mp3&stream=1")
+	if res2.Header.Get("Accept-Ranges") != "bytes" {
+		t.Fatalf("second stream should hit cache, Accept-Ranges = %q", res2.Header.Get("Accept-Ranges"))
+	}
+	if res2.Header.Get("Content-Length") == "" {
+		t.Fatal("cached response should carry Content-Length")
+	}
+	if !bytes.Equal(body, body2) {
+		t.Fatal("cached response differs from the streamed one")
+	}
+
+	// 非法起点要拒绝。
+	if res3, _ := fetch("?format=mp3&stream=1&start=abc"); res3.StatusCode != http.StatusBadRequest {
+		t.Fatalf("start=abc status = %d, want 400", res3.StatusCode)
+	}
+	if res4, _ := fetch("?format=mp3&stream=1&start=-5"); res4.StatusCode != http.StatusBadRequest {
+		t.Fatalf("start=-5 status = %d, want 400", res4.StatusCode)
+	}
 }
