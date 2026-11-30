@@ -26,7 +26,7 @@ func TestListeningHistoryGroupsBooksAndPagesTheirChapters(t *testing.T) {
 			"work_id": entry.work, "track_id": entry.track,
 			"started_at": entry.at, "touched_at": entry.at.Add(time.Second),
 			"offset_ms": 1000, "listened_ms": 1000,
-			"platform": "iPhone", "device_name": "iPhone 16",
+			"platform": "iPhone", "device_name": "iPhone 16", "client_type": "croon",
 		}, token)
 		if resp.StatusCode != http.StatusNoContent {
 			t.Fatalf("write activity for work %d track %d status = %d", entry.work, entry.track, resp.StatusCode)
@@ -41,6 +41,8 @@ func TestListeningHistoryGroupsBooksAndPagesTheirChapters(t *testing.T) {
 			ChapterOrdinal int `json:"chapter_ordinal"`
 			Position       struct {
 				DeviceName string `json:"device_name"`
+				ClientType string `json:"client_type"`
+				Platform   string `json:"platform"`
 			}
 		}
 	}
@@ -53,7 +55,8 @@ func TestListeningHistoryGroupsBooksAndPagesTheirChapters(t *testing.T) {
 	details := decode[page](t, h.doJSON(t, http.MethodGet, "/history/activity?work_id=1&limit=1&offset=1", nil, token))
 	if details.Grouped || details.Total != 2 || len(details.Items) != 1 ||
 		details.Items[0].Work.ID != 1 || details.Items[0].ChapterOrdinal != 1 ||
-		details.Items[0].Position.DeviceName != "iPhone 16" {
+		details.Items[0].Position.DeviceName != "iPhone 16" ||
+		details.Items[0].Position.ClientType != "croon" || details.Items[0].Position.Platform != "iPhone" {
 		t.Fatalf("unexpected chapter history: %+v", details)
 	}
 
@@ -69,5 +72,39 @@ func TestListeningHistoryGroupsBooksAndPagesTheirChapters(t *testing.T) {
 		len(monthly.Days) != len(weekly.Days)+1 ||
 		monthly.Days[0].Date != now.AddDate(0, 0, -9).Format("2006-01-02") {
 		t.Fatalf("unexpected trend windows: weekly=%+v monthly=%+v", weekly, monthly)
+	}
+}
+
+func TestListeningHistoryPreservesLegacyVSCodeSourceBesideActivity(t *testing.T) {
+	h := newHarness(t)
+	token := h.tokenFor(t, h.seedAdmin(t, "admin", "pw"))
+	seedLibrary(t, h, token)
+	now := time.Now().UTC()
+	activity := h.doJSON(t, http.MethodPut, "/history/activity/20000000000000000000000000000001", map[string]any{
+		"work_id": 1, "track_id": 1, "started_at": now.Add(-time.Minute), "touched_at": now.Add(-time.Second),
+		"listened_ms": 1000, "platform": "Mac", "client_type": "croon",
+	}, token)
+	if activity.StatusCode != http.StatusNoContent {
+		t.Fatalf("write activity: %d", activity.StatusCode)
+	}
+	position := h.doJSON(t, http.MethodPut, "/works/1/position", map[string]any{
+		"track_id": 1, "platform": "Mac", "device_name": "VS Code",
+	}, token)
+	if position.StatusCode != http.StatusOK {
+		t.Fatalf("write old plugin position: %d", position.StatusCode)
+	}
+	history := decode[struct {
+		Items []struct {
+			Position struct {
+				Platform   string `json:"platform"`
+				ClientType string `json:"client_type"`
+				DeviceName string `json:"device_name"`
+			} `json:"position"`
+		} `json:"items"`
+	}](t, h.doJSON(t, http.MethodGet, "/history/activity?work_id=1", nil, token))
+	if len(history.Items) != 2 || history.Items[0].Position.ClientType != "vscode" ||
+		history.Items[0].Position.Platform != "Mac" || history.Items[0].Position.DeviceName != "" ||
+		history.Items[1].Position.ClientType != "croon" {
+		t.Fatalf("history sources: %+v", history.Items)
 	}
 }

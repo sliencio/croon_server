@@ -21,8 +21,9 @@ type Position struct {
 }
 
 type PlaybackDevice struct {
-	Platform string
-	Name     string
+	Platform   string
+	Name       string
+	ClientType string
 }
 
 func (r *Repo) GetPosition(ctx context.Context, memberID, workID int64) (Position, bool, error) {
@@ -31,10 +32,10 @@ func (r *Repo) GetPosition(ctx context.Context, memberID, workID int64) (Positio
 	var finished int
 
 	err := r.db.QueryRowContext(ctx,
-		`SELECT track_id, offset_ms, revision, finished, touched_at, platform, device_name
+		`SELECT track_id, offset_ms, revision, finished, touched_at, platform, device_name, client_type
 		 FROM listening WHERE member_id = ? AND work_id = ?`,
 		memberID, workID,
-	).Scan(&track, &p.OffsetMS, &p.Revision, &finished, &p.TouchedAt, &p.Device.Platform, &p.Device.Name)
+	).Scan(&track, &p.OffsetMS, &p.Revision, &finished, &p.TouchedAt, &p.Device.Platform, &p.Device.Name, &p.Device.ClientType)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Position{}, false, nil
 	}
@@ -81,9 +82,9 @@ func (r *Repo) SavePositionWithDevice(
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO listening (member_id, work_id, track_id, offset_ms, revision, finished, touched_at, platform, device_name)
-			 VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?)`,
-			memberID, workID, trackID, offsetMS, flagInt(finished), now, device.Platform, device.Name,
+			`INSERT INTO listening (member_id, work_id, track_id, offset_ms, revision, finished, touched_at, platform, device_name, client_type)
+			 VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?)`,
+			memberID, workID, trackID, offsetMS, flagInt(finished), now, device.Platform, device.Name, device.ClientType,
 		); err != nil {
 			return Position{}, err
 		}
@@ -97,9 +98,9 @@ func (r *Repo) SavePositionWithDevice(
 		}
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE listening
-			 SET track_id = ?, offset_ms = ?, revision = ?, finished = ?, touched_at = ?, platform = ?, device_name = ?
+			 SET track_id = ?, offset_ms = ?, revision = ?, finished = ?, touched_at = ?, platform = ?, device_name = ?, client_type = ?
 			 WHERE member_id = ? AND work_id = ?`,
-			trackID, offsetMS, current+1, flagInt(finished), now, device.Platform, device.Name, memberID, workID,
+			trackID, offsetMS, current+1, flagInt(finished), now, device.Platform, device.Name, device.ClientType, memberID, workID,
 		); err != nil {
 			return Position{}, err
 		}
@@ -107,12 +108,12 @@ func (r *Repo) SavePositionWithDevice(
 
 	if trackID != nil {
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO music_history (member_id, track_id, offset_ms, touched_at, platform, device_name)
-			SELECT ?, t.id, ?, ?, ?, ? FROM tracks t JOIN works w ON w.id = t.work_id
+			INSERT INTO music_history (member_id, track_id, offset_ms, touched_at, platform, device_name, client_type)
+			SELECT ?, t.id, ?, ?, ?, ?, ? FROM tracks t JOIN works w ON w.id = t.work_id
 			WHERE t.id = ? AND w.id = ? AND w.content_type = 'music'
 			ON CONFLICT(member_id, track_id) DO UPDATE SET offset_ms = excluded.offset_ms, touched_at = excluded.touched_at,
-				platform = excluded.platform, device_name = excluded.device_name`,
-			memberID, offsetMS, timestamp.Format("2006-01-02T15:04:05.000000000Z"), device.Platform, device.Name, *trackID, workID); err != nil {
+				platform = excluded.platform, device_name = excluded.device_name, client_type = excluded.client_type`,
+			memberID, offsetMS, timestamp.Format("2006-01-02T15:04:05.000000000Z"), device.Platform, device.Name, device.ClientType, *trackID, workID); err != nil {
 			return Position{}, err
 		}
 	}

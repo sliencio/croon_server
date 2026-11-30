@@ -58,14 +58,23 @@ function chapterText(no, total) {
   return tr("第 {0} 集", total >= no ? no + '/' + total : no);
 }
 function bookLine(work) { return [work.title, work.narrator].filter((v) => v && v.trim()).join(' - '); }
-function deviceIcon(pos) {
-  const p = ((pos && pos.platform) || '').toLowerCase();
-  const paths = p.includes('iphone') || p.includes('ipad') || p === 'ios' || p.includes('android')
-    ? '<rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M11 18h2"/>'
-    : p.includes('mac') || p.includes('win') || p.includes('linux')
-      ? '<rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M9 20h6M12 16v4"/>'
-      : '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.5 2.5 14.5 0 17M12 3.5c-2.5 2.5-2.5 14.5 0 17"/>';
-  return p ? `<svg class="device-icon" viewBox="0 0 24 24" aria-hidden="true">${paths}</svg>` : '';
+function playbackIcons(pos) {
+  const platform = pos?.platform || '';
+  const paths = {
+    windows: '<path d="M3 5l8-1v7H3zm10-1 8-1v8h-8zM3 13h8v7l-8-1zm10 0h8v8l-8-1z" fill="currentColor" stroke="none"/>',
+    mac: '<rect x="5" y="5" width="14" height="11" rx="1.5"/><path d="M3 19h18"/>',
+    android: '<path d="m8 7-2-3m10 3 2-3M4 18v-3a8 8 0 0 1 16 0v3zm4-4h.01m8 0h.01"/>',
+    linux: '<rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M9 20h6M12 16v4"/>',
+    web: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.5 2.5 14.5 0 17M12 3.5c-2.5 2.5-2.5 14.5 0 17"/>',
+  };
+  const device = platform ? `<svg class="device-icon" viewBox="0 0 24 24" role="img" aria-label="${esc(platform)}"><title>${esc(platform)}</title>${paths[platform.toLowerCase()] || '<rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M11 18h2"/>'}</svg>` : '';
+  const clients = {
+    croon: ['Croon', 'icon.png'],
+    vscode: ['VS Code', 'vscode.svg'],
+    jetbrains: ['JetBrains', 'jetbrains.svg'],
+  };
+  const client = clients[pos?.client_type];
+  return device + (client ? `<img class="playback-client-icon" src="${client[1]}" alt="${client[0]}" title="${client[0]}">` : '');
 }
 function durText(ms) {
   const min = Math.round((ms || 0) / 60000);
@@ -408,7 +417,7 @@ async function loadHome() {
     <div class="section-heading"><h2>${htmlText("收听统计")}</h2></div>
     <div class="home-trend">${trendHTML(stats)}</div>
     <div class="section-heading"><h2>${htmlText(music ? "最近播放" : "最近收听")}</h2><button class="text-button" id="home-recent">${htmlText("查看全部 →")}</button></div>
-    ${(recent.items || []).length ? `<div class="home-recent">${recent.items.slice(0, 3).map((row) => `<button class="recent-card" data-work="${row.work.id}">${coverHTML(row.work, 'cover recent-cover')}<span><strong>${esc(row.work.title)}</strong><small>${esc(music ? (row.work.author || tr("未知歌手")) : ([row.work.narrator, chapterOf(row)].filter(Boolean).join(' · ') || row.work.author || tr("未知作者")))}</small><small>${deviceIcon(row.position)}${fmtDur(row.position?.offset_ms)}</small></span></button>`).join('')}</div>` : "<p class=\"empty compact-empty\">" + htmlText("开始播放后，最近内容会显示在这里。") + "</p>"}
+    ${(recent.items || []).length ? `<div class="home-recent">${recent.items.slice(0, 3).map((row) => `<button class="recent-card" data-work="${row.work.id}">${coverHTML(row.work, 'cover recent-cover')}<span><strong>${esc(row.work.title)}</strong><small>${esc(music ? (row.work.author || tr("未知歌手")) : ([row.work.narrator, chapterOf(row)].filter(Boolean).join(' · ') || row.work.author || tr("未知作者")))}</small><small>${playbackIcons(row.position)}${fmtDur(row.position?.offset_ms)}</small></span></button>`).join('')}</div>` : "<p class=\"empty compact-empty\">" + htmlText("开始播放后，最近内容会显示在这里。") + "</p>"}
     <div class="section-heading"><h2>${htmlText("继续探索")}</h2></div><div class="explore-grid"><button data-explore="audiobook"><strong>${htmlText("▦　我的有声书")}</strong><span>${htmlText("浏览作品与系列")}</span></button><button data-explore="music"><strong>${htmlText("♫　我的音乐")}</strong><span>${htmlText("浏览歌曲、专辑和歌手")}</span></button></div>`;
   bindMode(root);
   $('#home-recent', root).addEventListener('click', () => loadRecent().catch((ex) => toast(ex.message)));
@@ -584,6 +593,7 @@ function recentRowHTML(item) {
   const w = item.work;
   const pos = item.position || {};
   const device = [pos.platform, pos.device_name].filter(Boolean).join(' · ');
+  const icons = playbackIcons(pos);
   const pct = w.total_ms > 0
     ? Math.min(100, Math.round((pos.offset_ms / w.total_ms) * 100))
     : 0;
@@ -594,7 +604,7 @@ function recentRowHTML(item) {
       <span class="grow recent-list-body">
         <strong>${esc(w.title)}</strong>
         <span class="muted"> ${esc([w.narrator || w.author, chapterText(item.chapter_ordinal)].filter(Boolean).join(' · '))}</span>
-        ${device ? `<span class="muted">${deviceIcon(pos)}${esc(device)}</span>` : ''}
+        ${device || icons ? `<span class="muted">${icons}${esc(device)}</span>` : ''}
         <div class="progress-track" style="max-width:280px;margin-top:6px">
           <div class="progress-fill" style="width:${pct}%"></div>
         </div>
@@ -1559,7 +1569,7 @@ async function savePosition(finished = false) {
     const res = await fetch(`works/${playback.work.id}/position`, {
       method: 'PUT',
       headers: { Authorization: 'Bearer ' + state.token, 'Content-Type': 'application/json', 'Accept-Language': croonLanguage },
-      body: JSON.stringify({ track_id: track.id, offset_ms: offset, revision: playback.position ? playback.position.revision : 0, finished, ...(isIPad ? { platform: 'iPad' } : {}) }),
+      body: JSON.stringify({ track_id: track.id, offset_ms: offset, revision: playback.position ? playback.position.revision : 0, finished, client_type: 'croon', ...(isIPad ? { platform: 'iPad' } : {}) }),
     });
     if (res.status === 409) {
       const data = await res.json();
