@@ -36,6 +36,18 @@ cd server && make linux-amd64        # 或 linux-arm64
 sudo ../deploy/install.sh bin/croon-server-linux-amd64
 ```
 
+### 在 Windows 上打飞牛 x86_64 安装包
+
+在服务器仓库根目录双击 `scripts\build_fnos_x86.bat`，或在命令行指定版本：
+
+```bat
+scripts\build_fnos_x86.bat 0.1.20
+```
+
+省略版本时，脚本取当前提交可达的最新正式标签，将补丁版本加一。产物为 `dist/croon-server_<版本>_x86_64.fpk`，可在飞牛应用中心手动安装。
+
+脚本使用 Windows 原生工具交叉编译 Linux x86_64 服务端，无需 WSL 或 Docker。首次运行会缓存官方 fnpack 和 Release 中的 Linux ffprobe。Go 版本过旧时会下载符合 `server/go.mod` 要求的 Windows SDK，也可用 `CROON_GO` 指定自己的 `go.exe`。下载私有 Release 资产时使用 GitHub 登录凭据，也可通过环境变量 `GH_TOKEN` 提供拥有该仓库读取权限的令牌。
+
 ## 环境变量
 
 | 变量 | 默认值 | 说明 |
