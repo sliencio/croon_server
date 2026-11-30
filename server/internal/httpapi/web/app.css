@@ -405,14 +405,10 @@ main {
 }
 
 .topbar {
-  position: sticky;
-  top: 0;
-  z-index: 5;
   display: flex;
   align-items: center;
   gap: 14px;
   padding: 18px 0 16px;
-  background: linear-gradient(var(--bg) 62%, transparent);
 }
 
 .topbar input { flex: 1; min-width: 0; max-width: 440px; border-radius: var(--r-pill); padding: 0 16px; }

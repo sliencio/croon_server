@@ -31,6 +31,12 @@ func (s *Server) diagnostics(w http.ResponseWriter, r *http.Request) {
 	db := checked("", s.db.PingContext(ctx))
 	data := checked("", checkDataDirectory(s.dataDir))
 	ffmpeg := checked(s.hls.FFmpegVersion(ctx))
+	if !ffmpeg.OK && s.hls != nil {
+		// 把「找过哪些地方」告诉排查的人，别只回一句 unavailable。
+		if hint := s.hls.FFmpegHint(); hint != "" {
+			ffmpeg.Detail = hint
+		}
+	}
 	ffprobe := diagnosticResult{Detail: "ffprobe not found"}
 	if path, ok := toolbin.Resolve("CROON_FFPROBE", "ffprobe"); ok {
 		ffprobe = checked(toolbin.Version(ctx, path))
@@ -69,7 +75,7 @@ func (s *Server) testTranscode(w http.ResponseWriter, r *http.Request) {
 		s.logger.WarnContext(ctx, "transcode test failed", "elapsed_ms", elapsed, "err", err)
 		switch {
 		case errors.Is(err, hls.ErrFFmpegUnavailable):
-			writeError(w, http.StatusNotImplemented, "transcode_unavailable", "transcoding is not enabled on this server")
+			writeError(w, http.StatusNotImplemented, "transcode_unavailable", ffmpegUnavailable)
 		case errors.Is(ctx.Err(), context.DeadlineExceeded):
 			writeError(w, http.StatusGatewayTimeout, "transcode_timeout", "transcode test timed out")
 		default:

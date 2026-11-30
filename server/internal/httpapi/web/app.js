@@ -260,6 +260,12 @@ function showView(name, params = {}) {
   }
   if (name !== 'logs') stopLogFollow();
 
+  // 搜索只对内容页有意义：设置、管理、日志、诊断这些页面不该常驻一个搜索框。
+  const search = $('#search');
+  const searchable = !['podcasts', 'library', 'plugins', 'admin', 'logs', 'diagnostics'].includes(name);
+  search.hidden = !searchable;
+  if (!searchable && document.activeElement === search) search.blur();
+
   $$('#nav button').forEach(b => b.classList.toggle('active', b.dataset.view === name));
   state.view = name;
   const route = { view: name, type: state.contentType, ...params };

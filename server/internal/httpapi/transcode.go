@@ -10,11 +10,15 @@ import (
 	"croon/server/internal/hls"
 )
 
+// ffmpegUnavailable 在找不到 ffmpeg 时回给客户端，附带修复方向。
+// 客户端（VS Code 插件）按 error.code 分流，改这句话不影响它的分支判断。
+const ffmpegUnavailable = "ffmpeg is not available on this server; install ffmpeg or set CROON_FFMPEG"
+
 // transcodeTrack 把音轨整段转成 AAC 后用 Range 提供。
 // 这是给浏览器原生播不了的格式准备的兜底路径。
 func (s *Server) transcodeTrack(w http.ResponseWriter, r *http.Request) {
 	if s.hls == nil {
-		writeError(w, http.StatusNotImplemented, "transcode_unavailable", "transcoding is not enabled on this server")
+		writeError(w, http.StatusNotImplemented, "transcode_unavailable", "transcoding is disabled on this server")
 		return
 	}
 
@@ -47,7 +51,7 @@ func (s *Server) transcodeTrack(w http.ResponseWriter, r *http.Request) {
 
 	path, err := s.hls.EnsureFile(r.Context(), trackID, input)
 	if errors.Is(err, hls.ErrFFmpegUnavailable) {
-		writeError(w, http.StatusNotImplemented, "transcode_unavailable", "transcoding is not enabled on this server")
+		writeError(w, http.StatusNotImplemented, "transcode_unavailable", ffmpegUnavailable)
 		return
 	}
 	if err != nil {

@@ -78,8 +78,7 @@ jobs:
           FFPROBE_TAG: ffprobe-min-7.1
         run: |
           set -euo pipefail
-          # 精简版 ffprobe 只有约 2MB，替代了原来 80MB 的完整静态包；
-          # 转码用的 ffmpeg 不随包分发，由系统提供（可用 CROON_FFMPEG 指定）。
+          # 精简版 ffprobe 只有约 2MB，替代了原来 80MB 的完整静态包。
           mkdir -p /tmp/ffprobe
           gh release download "$FFPROBE_TAG" \
             --pattern "ffprobe-min-*-${SUFFIX}" \
@@ -92,6 +91,31 @@ jobs:
           cp ffprobe-min-*-"${SUFFIX}" "$GITHUB_WORKSPACE/packaging/fpk/app/server/bin/ffprobe"
           chmod +x "$GITHUB_WORKSPACE"/packaging/fpk/app/server/bin/*
           "$GITHUB_WORKSPACE"/packaging/fpk/app/server/bin/ffprobe -version | head -1
+          du -sh "$GITHUB_WORKSPACE"/packaging/fpk/app/server/bin
+
+      - name: Fetch bundled ffmpeg
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SUFFIX: ${{ matrix.suffix }}
+          # 由 ffmpeg.yml 只编译一次并发布成 Release 资产，这里直接复用。
+          # 发布这个 tag 之前，本工作流会失败。
+          FFMPEG_TAG: ffmpeg-min-8.1
+        run: |
+          set -euo pipefail
+          # 只含音频解码器 + AAC 编码器 + mp4/mpegts/hls 复用器，几 MB。
+          # 放在可执行文件旁的 bin/ 里，toolbin 会优先命中，无需配置。
+          mkdir -p /tmp/ffmpeg
+          gh release download "$FFMPEG_TAG" \
+            --pattern "ffmpeg-min-*-${SUFFIX}" \
+            --pattern "ffmpeg-min-*-${SUFFIX}.sha256" \
+            --dir /tmp/ffmpeg
+          cd /tmp/ffmpeg
+          sha256sum -c ./*.sha256
+
+          cp ffmpeg-min-*-"${SUFFIX}" "$GITHUB_WORKSPACE/packaging/fpk/app/server/bin/ffmpeg"
+          chmod +x "$GITHUB_WORKSPACE"/packaging/fpk/app/server/bin/*
+          "$GITHUB_WORKSPACE"/packaging/fpk/app/server/bin/ffmpeg -version | head -1
           du -sh "$GITHUB_WORKSPACE"/packaging/fpk/app/server/bin
 
       - name: Assemble package

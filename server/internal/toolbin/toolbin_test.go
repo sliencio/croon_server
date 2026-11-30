@@ -20,11 +20,27 @@ func writeTool(t *testing.T, path string, mode os.FileMode) {
 func TestResolveEnvOverrideWins(t *testing.T) {
 	dir := t.TempDir()
 	writeTool(t, filepath.Join(dir, "bin", "ffprobe"), 0o755)
+	custom := filepath.Join(dir, "custom-ffprobe")
+	writeTool(t, custom, 0o755)
 
-	t.Setenv("CROON_TEST_FFPROBE", "/custom/ffprobe")
+	t.Setenv("CROON_TEST_FFPROBE", custom)
 	got, ok := resolve(dir, "CROON_TEST_FFPROBE", "ffprobe")
-	if !ok || got != "/custom/ffprobe" {
-		t.Fatalf("got %q ok=%v, want env override", got, ok)
+	if !ok || got != custom {
+		t.Fatalf("got %q ok=%v, want env override %q", got, ok, custom)
+	}
+}
+
+func TestResolveIgnoresMissingEnvPath(t *testing.T) {
+	dir := t.TempDir()
+	bundled := filepath.Join(dir, "bin", "ffprobe")
+	writeTool(t, bundled, 0o755)
+
+	// 覆盖值指向不存在的文件时，必须继续按 bin/ → PATH 查找，
+	// 而不是把 ffmpegOK 误判成可用。
+	t.Setenv("CROON_TEST_FFPROBE", filepath.Join(dir, "missing", "ffprobe"))
+	got, ok := resolve(dir, "CROON_TEST_FFPROBE", "ffprobe")
+	if !ok || got != bundled {
+		t.Fatalf("got %q ok=%v, want bundled %q", got, ok, bundled)
 	}
 }
 
