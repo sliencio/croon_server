@@ -1,4 +1,8 @@
-﻿param([Parameter(Position = 0)][string]$Version)
+﻿param(
+    [Parameter(Position = 0)][string]$Version,
+    # 本地已有的 Linux x86_64 静态 ffmpeg。给了就直接用它，不去 Release 下载。
+    [string]$Ffmpeg
+)
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -10,7 +14,7 @@ $repoApi = 'https://api.github.com/repos/sliencio/croon_server'
 $ffprobeName = 'ffprobe-min-7.1-x86_64'
 $ffprobeHash = '5c59a6f6ce2512997e2f1abcef6b3e955da4a9779ab22f90e1caaf6e07a0507c'
 # 精简版 ffmpeg：由 .github/workflows/ffmpeg.yml 发布，哈希随 .sha256 资产一起校验。
-$ffmpegName = 'ffmpeg-min-8.1-x86_64'
+$ffmpegName = 'ffmpeg-min-9.1-x86_64'
 $fnpackHash = 'd7af4bd716b009c58f5bcd931615f39db121e7d4b75dc759e575c4fb2879b6ee'
 
 function New-BuildDirectory([string]$Parent) {
@@ -152,10 +156,25 @@ function Get-GitHubHeaders {
     if (-not $token) {
         $env:GIT_TERMINAL_PROMPT = '0'
         $env:GCM_INTERACTIVE = 'Never'
-        $credential = "protocol=https`nhost=github.com`npath=sliencio/croon_server.git`n`n" | git credential fill
-        if ($LASTEXITCODE -eq 0) {
-            $password = $credential | Where-Object { $_.StartsWith('password=') } | Select-Object -First 1
-            if ($password) { $token = $password.Substring(9) }
+        # PowerShell 管道输出给原生程序时会补 CRLF，git 会把 \r 当成字段值的一部分，
+        # 报 "credential missing protocol field"。这里显式用 LF 写标准输入。
+        $psi = New-Object Diagnostics.ProcessStartInfo
+        $psi.FileName = 'git'
+        $psi.Arguments = 'credential fill'
+        $psi.RedirectStandardInput = $true
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $proc = [Diagnostics.Process]::Start($psi)
+        $proc.StandardInput.Write("protocol=https`nhost=github.com`npath=sliencio/croon_server.git`n`n")
+        $proc.StandardInput.Close()
+        $out = $proc.StandardOutput.ReadToEnd()
+        $null = $proc.StandardError.ReadToEnd()
+        $proc.WaitForExit()
+        if ($proc.ExitCode -eq 0) {
+            $line = ($out -split "`n") | Where-Object { $_.StartsWith('password=') } | Select-Object -First 1
+            if ($line) { $token = $line.Substring(9).Trim() }
         }
     }
     if (-not $token) { throw '无法读取私有 Release。请先通过 Git 登录 GitHub，或设置 GH_TOKEN。' }
@@ -231,10 +250,17 @@ try {
     [void][IO.Directory]::CreateDirectory((Join-Path $bin 'bin'))
     [IO.File]::Copy($ffprobe, (Join-Path $bin 'bin/ffprobe'))
 
-    $ffmpeg = Join-Path $cache $ffmpegName
-    if (-not [IO.File]::Exists($ffmpeg)) {
-        Write-Host '下载并校验 Linux x86_64 版 ffmpeg。'
-        Get-ReleaseTool 'ffmpeg-min-8.1' $ffmpegName $ffmpeg
+    $ffmpeg = if ($Ffmpeg) {
+        $local = (Get-Item -LiteralPath $Ffmpeg -ErrorAction Stop).FullName
+        Write-Host "使用本地 ffmpeg：$local"
+        $local
+    } else {
+        $cached = Join-Path $cache $ffmpegName
+        if (-not [IO.File]::Exists($cached)) {
+            Write-Host '下载并校验 Linux x86_64 版 ffmpeg。'
+            Get-ReleaseTool 'ffmpeg-min-9.1' $ffmpegName $cached
+        }
+        $cached
     }
     [IO.File]::Copy($ffmpeg, (Join-Path $bin 'bin/ffmpeg'))
 

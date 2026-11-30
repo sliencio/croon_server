@@ -100,7 +100,7 @@ jobs:
           SUFFIX: ${{ matrix.suffix }}
           # 由 ffmpeg.yml 只编译一次并发布成 Release 资产，这里直接复用。
           # 发布这个 tag 之前，本工作流会失败。
-          FFMPEG_TAG: ffmpeg-min-8.1
+          FFMPEG_TAG: ffmpeg-min-9.1
         run: |
           set -euo pipefail
           # 只含音频解码器 + AAC 编码器 + mp4/mpegts/hls 复用器，几 MB。
