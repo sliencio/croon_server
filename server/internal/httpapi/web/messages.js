@@ -1,6 +1,8 @@
 // Text catalogs keyed by the Simplified Chinese source message.
 const croonMessages = {
   "en": {
+    "未知设备": "Unknown device",
+    "未知播放应用": "Unknown playback app",
     "清空日志": "Clear logs",
     "清空{0}的全部级别记录？": "Clear every level of {0}?",
     "开发者测试": "Developer tests",
@@ -448,6 +450,8 @@ const croonMessages = {
     "{0} 分钟": "{0} min",
   },
   "es": {
+    "未知设备": "Dispositivo desconocido",
+    "未知播放应用": "Aplicación de reproducción desconocida",
     "最新节目": "Últimos episodios",
     "更多": "Más",
     "添加媒体源": "Añadir fuente multimedia",
@@ -853,6 +857,8 @@ const croonMessages = {
     "{0} 分钟": "{0} min",
   },
   "hi": {
+    "未知设备": "अज्ञात डिवाइस",
+    "未知播放应用": "अज्ञात प्लेबैक ऐप",
     "最新节目": "नवीनतम एपिसोड",
     "更多": "और विकल्प",
     "添加媒体源": "मीडिया स्रोत जोड़ें",
@@ -1258,6 +1264,8 @@ const croonMessages = {
     "{0} 分钟": "{0} मिनट",
   },
   "ar": {
+    "未知设备": "جهاز غير معروف",
+    "未知播放应用": "تطبيق تشغيل غير معروف",
     "最新节目": "أحدث الحلقات",
     "更多": "المزيد",
     "添加媒体源": "إضافة مصدر وسائط",
@@ -1663,6 +1671,8 @@ const croonMessages = {
     "{0} 分钟": "{0} دقيقة",
   },
   "fr": {
+    "未知设备": "Appareil inconnu",
+    "未知播放应用": "Application de lecture inconnue",
     "最新节目": "Derniers épisodes",
     "更多": "Plus",
     "添加媒体源": "Ajouter une source multimédia",
@@ -2068,6 +2078,8 @@ const croonMessages = {
     "{0} 分钟": "{0} min",
   },
   "pt": {
+    "未知设备": "Dispositivo desconhecido",
+    "未知播放应用": "Aplicativo de reprodução desconhecido",
     "最新节目": "Episódios recentes",
     "更多": "Mais",
     "添加媒体源": "Adicionar fonte de mídia",
@@ -2473,6 +2485,8 @@ const croonMessages = {
     "{0} 分钟": "{0} min",
   },
   "ru": {
+    "未知设备": "Неизвестное устройство",
+    "未知播放应用": "Неизвестное приложение воспроизведения",
     "最新节目": "Последние выпуски",
     "更多": "Ещё",
     "添加媒体源": "Добавить источник медиа",
@@ -2878,6 +2892,8 @@ const croonMessages = {
     "{0} 分钟": "{0} мин",
   },
   "ja": {
+    "未知设备": "不明なデバイス",
+    "未知播放应用": "不明な再生アプリ",
     "最新节目": "最新のエピソード",
     "更多": "その他",
     "添加媒体源": "メディアソースを追加",
@@ -3283,6 +3299,8 @@ const croonMessages = {
     "{0} 分钟": "{0}分",
   },
   "de": {
+    "未知设备": "Unbekanntes Gerät",
+    "未知播放应用": "Unbekannte Wiedergabe-App",
     "最新节目": "Neueste Episoden",
     "更多": "Mehr",
     "添加媒体源": "Medienquelle hinzufügen",
@@ -3688,6 +3706,8 @@ const croonMessages = {
     "{0} 分钟": "{0} Min.",
   },
   "zh-Hant": {
+    "未知设备": "未知裝置",
+    "未知播放应用": "未知播放應用程式",
     "清空日志": "清空紀錄",
     "清空{0}的全部级别记录？": "清空{0}的所有級別紀錄？",
     "开发者测试": "開發者測試",

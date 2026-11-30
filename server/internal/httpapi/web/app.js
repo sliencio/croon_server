@@ -58,8 +58,16 @@ function chapterText(no, total) {
   return tr("第 {0} 集", total >= no ? no + '/' + total : no);
 }
 function bookLine(work) { return [work.title, work.narrator].filter((v) => v && v.trim()).join(' - '); }
-function playbackIcons(pos) {
-  const platform = pos?.platform || '';
+function playbackSource(pos) {
+  const platform = pos?.platform?.trim() || '';
+  const name = pos?.device_name?.trim() || '';
+  const legacyVSCode = name.toLowerCase() === 'vs code';
+  const type = pos?.client_type?.trim().toLowerCase() || (legacyVSCode ? 'vscode' : '');
+  const device = [platform, legacyVSCode && type === 'vscode' ? '' : name].filter(Boolean).join(' · ');
+  return { platform, type, device };
+}
+
+function playbackIcons({ platform, type, device }) {
   const paths = {
     windows: '<path d="M3 5l8-1v7H3zm10-1 8-1v8h-8zM3 13h8v7l-8-1zm10 0h8v8l-8-1z" fill="currentColor" stroke="none"/>',
     mac: '<rect x="5" y="5" width="14" height="11" rx="1.5"/><path d="M3 19h18"/>',
@@ -67,15 +75,24 @@ function playbackIcons(pos) {
     linux: '<rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M9 20h6M12 16v4"/>',
     web: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.5 2.5 14.5 0 17M12 3.5c-2.5 2.5-2.5 14.5 0 17"/>',
   };
-  const device = platform ? `<svg class="device-icon" viewBox="0 0 24 24" role="img" aria-label="${esc(platform)}"><title>${esc(platform)}</title>${paths[platform.toLowerCase()] || '<rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M11 18h2"/>'}</svg>` : '';
+  const key = platform.toLowerCase();
+  const drawing = /^(iphone|ipad|ios|harmonyos)$/.test(key)
+    ? '<rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M11 18h2"/>'
+    : Object.hasOwn(paths, key) ? paths[key] : paths.linux;
+  function glyph(label, drawing) {
+    return `<svg class="device-icon" viewBox="0 0 24 24" role="img" aria-label="${esc(label)}"><title>${esc(label)}</title>${drawing}</svg>`;
+  }
   const clients = {
     croon: ['Croon', 'icon.png'],
     vscode: ['VS Code', 'vscode.svg'],
     jetbrains: ['JetBrains', 'jetbrains.svg'],
   };
-  const client = clients[pos?.client_type];
-  return device + (client ? `<img class="playback-client-icon" src="${client[1]}" alt="${client[0]}" title="${client[0]}">` : '');
+  const app = Object.hasOwn(clients, type) ? clients[type] : null;
+  return glyph(device || tr("未知设备"), drawing) + (app
+    ? `<img class="playback-client-icon" src="${app[1]}" alt="${app[0]}" title="${app[0]}">`
+    : glyph(tr("未知播放应用"), '<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/>'));
 }
+
 function durText(ms) {
   const min = Math.round((ms || 0) / 60000);
   return min >= 60 ? tr("{0} 小时 {1} 分钟", Math.floor(min / 60), min % 60) : tr("{0} 分钟", min);
@@ -409,7 +426,7 @@ async function loadHome() {
   root.innerHTML = `<div class="page-heading"><div><h1>${htmlText("{0}，欢迎回来", (greeting))}</h1><p class="muted">${htmlText("让喜欢的声音，陪伴每一天。")}</p></div>${modeSwitch()}</div>
     <div class="section-heading"><h2>${music ? tr("最近播放") : tr("继续收听")}</h2>${item ? "<button class=\"text-button\" id=\"home-open\">" + htmlText("打开作品 →") + "</button>" : ''}</div>
     <div class="home-feature">
-      ${item ? `<div class="home-continue">${coverHTML(item.work, 'cover home-cover')}<div class="home-continue-body"><span class="home-kicker">${htmlText("{0} · 继续播放", (music ? tr("音乐") : tr("有声书")))}</span><h2>${esc(music ? item.work.title : bookLine(item.work))}</h2><p>${esc(music ? (item.work.author || tr("未知歌手")) : (chapterOf(item) || item.work.author || tr("未知作者")))}</p><span>${htmlText("上次播放至 {0}", (fmtDur(item.position?.offset_ms)))}</span></div><button id="resume-btn" class="home-play" aria-label="${htmlText("继续播放")}">▶</button></div>` : `<div class="home-empty"><strong>${htmlText("从喜欢的声音开始")}</strong><p>${htmlText("还没有播放记录，去媒体库看看吧。")}</p><button id="home-library" class="primary">${htmlText("浏览媒体库")}</button></div>`}
+      ${item ? `<div class="home-continue">${recentCover(item, 'cover home-cover')}<div class="home-continue-body"><span class="home-kicker">${htmlText("{0} · 继续播放", (music ? tr("音乐") : tr("有声书")))}</span><h2>${esc(music ? item.song?.title || item.work.title : bookLine(item.work))}</h2><p>${esc(music ? (item.song?.artist || item.work.author || tr("未知歌手")) : (chapterOf(item) || item.work.author || tr("未知作者")))}</p><span>${htmlText("上次播放至 {0}", (fmtDur(item.position?.offset_ms)))}</span></div><button id="resume-btn" class="home-play" aria-label="${htmlText("继续播放")}">▶</button></div>` : `<div class="home-empty"><strong>${htmlText("从喜欢的声音开始")}</strong><p>${htmlText("还没有播放记录，去媒体库看看吧。")}</p><button id="home-library" class="primary">${htmlText("浏览媒体库")}</button></div>`}
       <div class="home-summary"><h3>${htmlText("你的{0}", (music ? tr("音乐") : tr("有声书")))}</h3><strong>${music ? songs.total : works.total}</strong><span>${music ? tr("首歌曲") : tr("部作品")}</span><p>${music ? tr("{0} 张专辑", (works.total)) : tr("在媒体库中继续发现")}</p></div>
     </div>
     ${nextSeries?.works?.length ? `<div class="section-heading"><h2>${htmlText("系列下一部")}</h2></div>
@@ -417,7 +434,7 @@ async function loadHome() {
     <div class="section-heading"><h2>${htmlText("收听统计")}</h2></div>
     <div class="home-trend">${trendHTML(stats)}</div>
     <div class="section-heading"><h2>${htmlText(music ? "最近播放" : "最近收听")}</h2><button class="text-button" id="home-recent">${htmlText("查看全部 →")}</button></div>
-    ${(recent.items || []).length ? `<div class="home-recent">${recent.items.slice(0, 3).map((row) => `<button class="recent-card" data-work="${row.work.id}">${coverHTML(row.work, 'cover recent-cover')}<span><strong>${esc(row.work.title)}</strong><small>${esc(music ? (row.work.author || tr("未知歌手")) : ([row.work.narrator, chapterOf(row)].filter(Boolean).join(' · ') || row.work.author || tr("未知作者")))}</small><small>${playbackIcons(row.position)}${fmtDur(row.position?.offset_ms)}</small></span></button>`).join('')}</div>` : "<p class=\"empty compact-empty\">" + htmlText("开始播放后，最近内容会显示在这里。") + "</p>"}
+    ${recent.items.length ? `<div class="home-recent">${recent.items.slice(0, 3).map((row, index) => `<button class="recent-card" data-recent="${index}">${recentCover(row, 'cover recent-cover', 'span')}<span><strong>${esc(row.song?.title || row.work.title)}</strong><small>${esc(row.song ? recentCaption(row) : ([row.work.narrator, chapterOf(row)].filter(Boolean).join(' · ') || row.work.author || tr("未知作者")))}</small><small>${playbackIcons(playbackSource(row.position))}${fmtDur(row.position?.offset_ms)}</small></span></button>`).join('')}</div>` : "<p class=\"empty compact-empty\">" + htmlText("开始播放后，最近内容会显示在这里。") + "</p>"}
     <div class="section-heading"><h2>${htmlText("继续探索")}</h2></div><div class="explore-grid"><button data-explore="audiobook"><strong>${htmlText("▦　我的有声书")}</strong><span>${htmlText("浏览作品与系列")}</span></button><button data-explore="music"><strong>${htmlText("♫　我的音乐")}</strong><span>${htmlText("浏览歌曲、专辑和歌手")}</span></button></div>`;
   bindMode(root);
   $('#home-recent', root).addEventListener('click', () => loadRecent().catch((ex) => toast(ex.message)));
@@ -425,6 +442,7 @@ async function loadHome() {
   $('#home-open', root)?.addEventListener('click', () => openWork(item.work.id));
   $('#resume-btn', root)?.addEventListener('click', () => resumeItem(item));
   $$('[data-work]', root).forEach((el) => el.addEventListener('click', () => openWork(Number(el.dataset.work))));
+  bindRecentRows(root, recent.items);
   $$('[data-explore]', root).forEach((el) => el.addEventListener('click', () => { state.contentType = el.dataset.explore; localStorage.setItem('croon.contentType', state.contentType); loadShelf().catch((ex) => toast(ex.message)); }));
   showView('home');
 }
@@ -589,37 +607,51 @@ function continueHTML(item) {
     </div>`;
 }
 
-function recentRowHTML(item) {
-  const w = item.work;
-  const pos = item.position || {};
-  const device = [pos.platform, pos.device_name].filter(Boolean).join(' · ');
-  const icons = playbackIcons(pos);
-  const pct = w.total_ms > 0
-    ? Math.min(100, Math.round((pos.offset_ms / w.total_ms) * 100))
-    : 0;
-
-  return `
-    <div class="list-row recent-list-row" data-id="${w.id}">
-      ${coverHTML(w, 'cover recent-list-cover')}
-      <span class="grow recent-list-body">
-        <strong>${esc(w.title)}</strong>
-        <span class="muted"> ${esc([w.narrator || w.author, chapterText(item.chapter_ordinal)].filter(Boolean).join(' · '))}</span>
-        ${device || icons ? `<span class="muted">${icons}${esc(device)}</span>` : ''}
-        <div class="progress-track" style="max-width:280px;margin-top:6px">
-          <div class="progress-fill" style="width:${pct}%"></div>
-        </div>
-      </span>
-      <span class="muted">${fmtDur(pos.offset_ms)}</span>
-    </div>`;
+function recentCover(item, className, tag) {
+  return item.song?.track_cover ? songCoverHTML(item.song, className, tag) : coverHTML(item.work, className, tag);
 }
 
-function bindListRows(root) {
-  $$('.list-row', root).forEach((row) => {
-    row.addEventListener('click', () => openWork(Number(row.dataset.id)));
+function recentCaption(item) {
+  return (item.song
+    ? [item.song.artist || item.work.author, item.song.album_title || item.work.title]
+    : [item.work.narrator || item.work.author, chapterText(item.chapter_ordinal)]
+  ).filter(Boolean).join(' · ');
+}
+
+function recentRowHTML(item, index) {
+  const pos = item.position || {};
+  const source = playbackSource(pos);
+  const total = item.song?.duration_ms ?? item.work.total_ms;
+  const pct = total > 0 ? Math.min(100, Math.round(((pos.offset_ms || 0) / total) * 100)) : 0;
+
+  return `
+    <button type="button" class="list-row recent-list-row" data-recent="${index}">
+      ${recentCover(item, 'cover recent-list-cover' + (item.song ? ' recent-song-cover' : ''), 'span')}
+      <span class="grow recent-list-body">
+        <strong>${esc(item.song?.title || item.work.title)}</strong>
+        <span class="muted">${esc(recentCaption(item))}</span>
+        <span class="muted">${playbackIcons(source)}${esc(source.device)}</span>
+        <span class="progress-track" style="max-width:280px;margin-top:6px">
+          <span class="progress-fill" style="width:${pct}%"></span>
+        </span>
+      </span>
+      <span class="muted">${fmtDur(pos.offset_ms)}</span>
+    </button>`;
+}
+
+function bindRecentRows(root, items) {
+  const songs = items.map((item) => item.song).filter(Boolean);
+  $$('[data-recent]', root).forEach((row) => {
+    row.addEventListener('click', () => {
+      const item = items[Number(row.dataset.recent)];
+      if (item.song) void playSong(item.song, songs);
+      else void openWork(item.work.id);
+    });
   });
 }
 
 async function resumeItem(item) {
+  if (item.song) return playSong(item.song, [item.song]);
   await openWork(item.work.id);
 
   const pos = item.position || {};
@@ -913,7 +945,7 @@ async function loadRecent() {
       : "<p class=\"empty\">" + htmlText("还没有收听记录。") + "</p>"}
   `;
 
-  bindListRows(root);
+  bindRecentRows(root, data.items);
   showView('recent');
 }
 
