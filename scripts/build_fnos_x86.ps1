@@ -9,6 +9,8 @@ $utf8 = New-Object System.Text.UTF8Encoding($false)
 $repoApi = 'https://api.github.com/repos/sliencio/croon_server'
 $ffprobeName = 'ffprobe-min-7.1-x86_64'
 $ffprobeHash = '5c59a6f6ce2512997e2f1abcef6b3e955da4a9779ab22f90e1caaf6e07a0507c'
+# 精简版 ffmpeg：由 .github/workflows/ffmpeg.yml 发布，哈希随 .sha256 资产一起校验。
+$ffmpegName = 'ffmpeg-min-8.1-x86_64'
 $fnpackHash = 'd7af4bd716b009c58f5bcd931615f39db121e7d4b75dc759e575c4fb2879b6ee'
 
 function New-BuildDirectory([string]$Parent) {
@@ -64,6 +66,28 @@ function Receive-VerifiedFile([string]$Uri, [string]$Destination, [string]$Hash,
     }
     Publish-File $download $Destination
     [IO.File]::Delete($download)
+}
+
+function Get-ReleaseTool([string]$Tag, [string]$Name, [string]$Destination) {
+    # 二进制和它发布出来的 .sha256 一起下载，用后者校验前者。
+    $headers = Get-GitHubHeaders
+    $release = Invoke-RestMethod -Uri "$repoApi/releases/tags/$Tag" -Headers $headers -TimeoutSec 30
+    $asset = $release.assets | Where-Object name -EQ $Name | Select-Object -First 1
+    $sumAsset = $release.assets | Where-Object name -EQ ($Name + '.sha256') | Select-Object -First 1
+    if (-not $asset) { throw "Release $Tag 中未找到 $Name。" }
+    if (-not $sumAsset) { throw "Release $Tag 中缺少 $Name.sha256，无法校验。" }
+
+    $sumFile = Join-Path $stage ([guid]::NewGuid().ToString('N') + '.sha256')
+    try {
+        $headers.Accept = 'application/octet-stream'
+        Invoke-WebRequest -UseBasicParsing -Uri "$repoApi/releases/assets/$($sumAsset.id)" `
+            -Headers $headers -OutFile $sumFile -TimeoutSec 60
+        $hash = ([IO.File]::ReadAllText($sumFile) -split '\s+')[0].Trim().ToLowerInvariant()
+        if ($hash -notmatch '^[0-9a-f]{64}$') { throw "$Name.sha256 格式不正确。" }
+        Receive-VerifiedFile "$repoApi/releases/assets/$($asset.id)" $Destination $hash $headers
+    } finally {
+        if ([IO.File]::Exists($sumFile)) { [IO.File]::Delete($sumFile) }
+    }
 }
 
 function Get-GoVersion([string]$Path) {
@@ -206,6 +230,13 @@ try {
     $bin = Join-Path $package 'app/server'
     [void][IO.Directory]::CreateDirectory((Join-Path $bin 'bin'))
     [IO.File]::Copy($ffprobe, (Join-Path $bin 'bin/ffprobe'))
+
+    $ffmpeg = Join-Path $cache $ffmpegName
+    if (-not [IO.File]::Exists($ffmpeg)) {
+        Write-Host '下载并校验 Linux x86_64 版 ffmpeg。'
+        Get-ReleaseTool 'ffmpeg-min-8.1' $ffmpegName $ffmpeg
+    }
+    [IO.File]::Copy($ffmpeg, (Join-Path $bin 'bin/ffmpeg'))
 
     Write-Host "构建 Croon $Version，目标为飞牛 x86_64。"
     Push-Location (Join-Path $root 'server')
