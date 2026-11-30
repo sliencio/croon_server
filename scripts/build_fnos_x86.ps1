@@ -13,8 +13,9 @@ $cache = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Croon
 $tempRoot = [IO.Path]::GetTempPath().TrimEnd('\', '/')
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 $repoApi = 'https://api.github.com/repos/sliencio/croon_server'
-$ffprobeName = 'ffprobe-min-7.1-x86_64'
-$ffprobeHash = '5c59a6f6ce2512997e2f1abcef6b3e955da4a9779ab22f90e1caaf6e07a0507c'
+$ffprobeName = 'ffprobe-min-9.1-x86_64'
+# 9.1 基线 ISA 版，替换原先要求 x86-64-v3、在老 CPU 上 SIGILL 的 7.1 构建。
+$ffprobeHash = 'd5fe7a372f13bf69bf7ef773e5617af9f100ff5b6198d172453b5ccb05e6c0bb'
 # 精简版 ffmpeg：由 .github/workflows/ffmpeg.yml 发布，哈希随 .sha256 资产一起校验。
 $ffmpegName = 'ffmpeg-min-9.1-x86_64'
 $fnpackHash = 'd7af4bd716b009c58f5bcd931615f39db121e7d4b75dc759e575c4fb2879b6ee'
@@ -244,7 +245,7 @@ try {
         if (-not (Test-FileHash $cached $ffprobeHash)) {
             Write-Host '下载并校验 Linux x86_64 版 ffprobe。'
             $headers = Get-GitHubHeaders
-            $release = Invoke-RestMethod -Uri "$repoApi/releases/tags/ffprobe-min-7.1" -Headers $headers -TimeoutSec 30
+            $release = Invoke-RestMethod -Uri "$repoApi/releases/tags/ffprobe-min-9.1" -Headers $headers -TimeoutSec 30
             $asset = $release.assets | Where-Object name -EQ $ffprobeName | Select-Object -First 1
             if (-not $asset) { throw "Release 中未找到 $ffprobeName。" }
             $headers.Accept = 'application/octet-stream'
@@ -252,7 +253,6 @@ try {
         }
         $cached
     }
-    [IO.File]::Copy($ffprobe, (Join-Path $bin 'bin/ffprobe'))
 
     $package = Join-Path $stage 'package'
     Copy-Template $package $Version
