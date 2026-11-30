@@ -47,8 +47,9 @@ jobs:
           sudo mkdir -p /opt/alpine
           sudo tar -xzf /tmp/alpine.tar.gz -C /opt/alpine
           sudo cp /etc/resolv.conf /opt/alpine/etc/resolv.conf
+          # lame-dev 里有 libmp3lame.a：服务端要给解码器不全的客户端（VS Code）转 MP3。
           sudo chroot /opt/alpine /bin/sh -c \
-            'apk add --no-cache build-base openssl-dev openssl-libs-static nasm yasm'
+            'apk add --no-cache build-base pkgconf openssl-dev openssl-libs-static lame-dev nasm yasm'
           sudo chroot /opt/alpine /bin/sh -c 'gcc --version | head -1'
 
       - name: Prepare source
