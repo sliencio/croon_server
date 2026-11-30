@@ -1,7 +1,9 @@
 ﻿param(
     [Parameter(Position = 0)][string]$Version,
     # 本地已有的 Linux x86_64 静态 ffmpeg。给了就直接用它，不去 Release 下载。
-    [string]$Ffmpeg
+    [string]$Ffmpeg,
+    # 同理，用于 ffprobe；不给则优先用缓存，缓存缺失或哈希不符时才下载。
+    [string]$Ffprobe
 )
 
 $ErrorActionPreference = 'Stop'
@@ -233,16 +235,24 @@ try {
         Receive-VerifiedFile 'https://static2.fnnas.com/fnpack/fnpack-1.2.3-windows-amd64' $fnpack $fnpackHash
     }
 
-    $ffprobe = Join-Path $cache $ffprobeName
-    if (-not (Test-FileHash $ffprobe $ffprobeHash)) {
-        Write-Host '下载并校验 Linux x86_64 版 ffprobe。'
-        $headers = Get-GitHubHeaders
-        $release = Invoke-RestMethod -Uri "$repoApi/releases/tags/ffprobe-min-7.1" -Headers $headers -TimeoutSec 30
-        $asset = $release.assets | Where-Object name -EQ $ffprobeName | Select-Object -First 1
-        if (-not $asset) { throw "Release 中未找到 $ffprobeName。" }
-        $headers.Accept = 'application/octet-stream'
-        Receive-VerifiedFile "$repoApi/releases/assets/$($asset.id)" $ffprobe $ffprobeHash $headers
+    $ffprobe = if ($Ffprobe) {
+        $local = (Get-Item -LiteralPath $Ffprobe -ErrorAction Stop).FullName
+        Write-Host "使用本地 ffprobe：$local"
+        $local
+    } else {
+        $cached = Join-Path $cache $ffprobeName
+        if (-not (Test-FileHash $cached $ffprobeHash)) {
+            Write-Host '下载并校验 Linux x86_64 版 ffprobe。'
+            $headers = Get-GitHubHeaders
+            $release = Invoke-RestMethod -Uri "$repoApi/releases/tags/ffprobe-min-7.1" -Headers $headers -TimeoutSec 30
+            $asset = $release.assets | Where-Object name -EQ $ffprobeName | Select-Object -First 1
+            if (-not $asset) { throw "Release 中未找到 $ffprobeName。" }
+            $headers.Accept = 'application/octet-stream'
+            Receive-VerifiedFile "$repoApi/releases/assets/$($asset.id)" $cached $ffprobeHash $headers
+        }
+        $cached
     }
+    [IO.File]::Copy($ffprobe, (Join-Path $bin 'bin/ffprobe'))
 
     $package = Join-Path $stage 'package'
     Copy-Template $package $Version
