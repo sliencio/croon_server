@@ -65,8 +65,10 @@ func rewriteTar(src io.Reader, dst io.Writer, app bool) error {
 			header.Mode = 0755
 		case tar.TypeReg, tar.TypeRegA:
 			header.Mode = 0644
+			// bin/ 里的都是外部工具（ffprobe、ffmpeg 等），一律需要执行位，
+			// 按目录授权，避免以后新增工具时漏掉。
 			if (!app && strings.HasPrefix(name, "cmd/")) ||
-				(app && (name == "server/croon-server" || name == "server/bin/ffprobe")) {
+				(app && (name == "server/croon-server" || strings.HasPrefix(name, "server/bin/"))) {
 				header.Mode = 0755
 			}
 			if !app && name == "app.tgz" {
