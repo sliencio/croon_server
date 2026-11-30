@@ -127,12 +127,13 @@ func (m *Manager) CacheWriter(trackID int64, format Format) (*CacheWriter, error
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return nil, err
 	}
-	tmp := target + ".part"
-	f, err := os.Create(tmp)
+	// 临时文件必须唯一：同一集被两个客户端同时播时，共用一个 .part
+	// 会互相截断，最后拼出一份坏缓存。
+	f, err := os.CreateTemp(filepath.Dir(target), filepath.Base(target)+".*.part")
 	if err != nil {
 		return nil, err
 	}
-	return &CacheWriter{file: f, tmp: tmp, target: target}, nil
+	return &CacheWriter{file: f, tmp: f.Name(), target: target}, nil
 }
 
 func (w *CacheWriter) Write(p []byte) (int, error) {

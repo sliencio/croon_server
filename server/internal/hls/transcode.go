@@ -105,7 +105,14 @@ func (m *Manager) EnsureFile(ctx context.Context, trackID int64, input string, f
 		fileSessions.Delete(key)
 	}()
 
-	tmp := target + ".part"
+	// 临时文件取唯一名，和流式转码的缓存写入互不干扰。
+	tmpFile, err := os.CreateTemp(filepath.Dir(target), filepath.Base(target)+".*.part")
+	if err != nil {
+		return "", err
+	}
+	tmp := tmpFile.Name()
+	_ = tmpFile.Close()
+
 	m.logger.Info("transcode started", "track_id", trackID, "format", string(format))
 	cmd := exec.Command(m.ffmpeg, encodeArgs(format, input, tmp)...)
 	output, err := cmd.CombinedOutput()
