@@ -49,7 +49,7 @@ jobs:
           sudo cp /etc/resolv.conf /opt/alpine/etc/resolv.conf
           # lame-dev 里有 libmp3lame.a：服务端要给解码器不全的客户端（VS Code）转 MP3。
           sudo chroot /opt/alpine /bin/sh -c \
-            'apk add --no-cache build-base pkgconf openssl-dev openssl-libs-static lame-dev nasm yasm'
+            'apk add --no-cache build-base pkgconf openssl-dev openssl-libs-static lame-dev nasm yasm file'
           sudo chroot /opt/alpine /bin/sh -c 'gcc --version | head -1'
 
       - name: Prepare source
@@ -67,9 +67,7 @@ jobs:
         run: |
           set -euo pipefail
           # 构建参数放在仓库里，本地与 CI 共用同一份，避免两边漂移。
-          sudo cp scripts/build-ffmpeg-musl.sh /opt/alpine/build/build.sh
-          sudo sed -i 's/\r$//' /opt/alpine/build/build.sh
-          chmod +x /opt/alpine/build/build.sh
+          sudo install -m 0755 scripts/build-ffmpeg-musl.sh /opt/alpine/build/build.sh
 
       - name: Build minimal ffmpeg
         env:
@@ -141,7 +139,7 @@ jobs:
             gh release upload "$TAG" dist/* --clobber
           else
             gh release create "$TAG" dist/* \
-              --title "$TAG" \
+              --title "$TAG" --latest=false \
               --notes "精简版 ffmpeg（musl 静态，音频转 AAC，含 http/https）"
           fi
           gh release view "$TAG" --json url --jq .url
