@@ -47,7 +47,7 @@ jobs:
           sudo tar -xzf /tmp/alpine.tar.gz -C /opt/alpine
           sudo cp /etc/resolv.conf /opt/alpine/etc/resolv.conf
           sudo chroot /opt/alpine /bin/sh -c \
-            'apk add --no-cache build-base nasm yasm'
+            'apk add --no-cache build-base nasm yasm file'
           sudo chroot /opt/alpine /bin/sh -c 'gcc --version | head -1'
 
       - name: Prepare source
@@ -64,9 +64,7 @@ jobs:
         run: |
           set -euo pipefail
           # 构建参数放在仓库里，本地与 CI 共用同一份，避免两边漂移。
-          sudo cp scripts/build-ffprobe-musl.sh /opt/alpine/build/build-probe.sh
-          sudo sed -i 's/\r$//' /opt/alpine/build/build-probe.sh
-          chmod +x /opt/alpine/build/build-probe.sh
+          sudo install -m 0755 scripts/build-ffprobe-musl.sh /opt/alpine/build/build-probe.sh
 
       - name: Build minimal ffprobe
         env:
@@ -136,7 +134,7 @@ jobs:
             gh release upload "$TAG" dist/* --clobber
           else
             gh release create "$TAG" dist/* \
-              --title "$TAG" \
+              --title "$TAG" --latest=false \
               --notes "精简版 ffprobe（musl 静态，仅音频 demuxer），供 .fpk 打包复用"
           fi
           gh release view "$TAG" --json url --jq .url
