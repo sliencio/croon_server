@@ -1,12 +1,12 @@
 [common]
-displayName="耳畔"
+displayName="拾音"
 maintainer="sliencio"
 distributor="Croon"
 distributorUrl="https://github.com/sliencio/croon_server"
-desc="<b>耳畔（Croon）</b> 是一款自托管有声书服务端。把自己的音频文件或 WebDAV 目录挂进来，在多端同步进度收听。<br/>支持本地目录、WebDAV 与 .strm 指针文件。"
+desc="<b>拾音（Croon）</b> 是一款自托管有声书服务端。把自己的音频文件或 WebDAV 目录挂进来，在多端同步进度收听。<br/>支持本地目录、WebDAV 与 .strm 指针文件。"
 
 [entry]
-title="耳畔"
+title="拾音"
 
 [install]
 stepTitle="应用配置"
