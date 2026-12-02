@@ -41,6 +41,10 @@ type Options struct {
 }
 
 type Server struct {
+	background    context.Context
+	workers       *sync.WaitGroup
+	scrapeMu      sync.Mutex
+	scrapeBatches map[string]*scrapeBatch
 	podcastFiles  sync.Mutex
 	db            *store.DB
 	members       *account.Repo
@@ -73,6 +77,9 @@ func (s *Server) emit(ctx context.Context, event string, payload any) {
 
 func New(opts Options) http.Handler {
 	s := &Server{
+		background:    opts.Background,
+		workers:       opts.Workers,
+		scrapeBatches: make(map[string]*scrapeBatch),
 		db:            opts.DB,
 		members:       account.NewRepo(opts.DB),
 		catalog:       catalog.NewRepo(opts.DB),
@@ -90,6 +97,9 @@ func New(opts Options) http.Handler {
 		version:       opts.Version,
 		gatewayPrefix: opts.GatewayPrefix,
 		shutdown:      opts.Shutdown,
+	}
+	if s.background == nil {
+		s.background = context.Background()
 	}
 	if s.logger == nil {
 		s.logger = slog.Default()
@@ -251,6 +261,9 @@ func New(opts Options) http.Handler {
 	mux.HandleFunc("POST /admin/diagnostics/transcode", s.requireAuth(requireAdmin(s.testTranscode)))
 
 	// --- 插件与刮削 ---
+	mux.HandleFunc("GET /scrape/failures", s.requireAuth(requireAdmin(s.listScrapeFailures)))
+	mux.HandleFunc("GET /scrape/batch", s.requireAuth(requireAdmin(s.scrapeBatchStatus)))
+	mux.HandleFunc("POST /scrape/batch", s.requireAuth(requireAdmin(s.startScrapeBatch)))
 	mux.HandleFunc("GET /plugins", s.requireAuth(requireAdmin(s.listPlugins)))
 	mux.HandleFunc("POST /plugins", s.requireAuth(requireAdmin(s.createPlugin)))
 	mux.HandleFunc("POST /plugins/wasm", s.requireAuth(requireAdmin(s.createWasmPlugin)))

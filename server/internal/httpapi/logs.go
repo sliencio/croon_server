@@ -1,12 +1,15 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"strings"
 	"time"
 
+	"croon/server/internal/catalog"
 	"croon/server/internal/logbuf"
 )
 
@@ -80,7 +83,17 @@ func (s *Server) downloadLogs(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 
 	for _, e := range entries {
-		fmt.Fprintf(w, "%s %-5s %s %v\n", e.Time, e.Level, e.Message, e.Attrs)
+		attrs := e.Attrs
+		failures, isScrapeSummary := attrs["failed_items"].([]catalog.ScrapeFailure)
+		if isScrapeSummary {
+			attrs = maps.Clone(attrs)
+			delete(attrs, "failed_items")
+		}
+		fmt.Fprintf(w, "%s %-5s %s %v\n", e.Time, e.Level, e.Message, attrs)
+		for _, failure := range failures {
+			row, _ := json.Marshal(failure)
+			fmt.Fprintf(w, "  %s\n", row)
+		}
 	}
 }
 

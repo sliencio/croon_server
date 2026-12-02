@@ -1,11 +1,11 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -247,62 +247,75 @@ func (s *Server) scrapeWork(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var request struct {
-		PluginID *int64 `json:"plugin_id"`
-		Fallback bool   `json:"fallback"`
+	var request scrapeOptions
+	if r.ContentLength != 0 && !decodeJSON(w, r, &request) {
+		return
 	}
-	if r.ContentLength != 0 {
-		if !decodeJSON(w, r, &request) {
+	ctx := r.Context()
+	providers := workScrapePlugins(plugins, work.ContentType, request)
+	candidates, failures := s.scrapeWorkCandidates(ctx, work, providers, request)
+	if work.ContentType == catalog.ContentAudiobook && len(providers) > 0 && len(candidates) == 0 && ctx.Err() == nil {
+		reason := scrapeFailureReason("没有匹配的有声书", failures, nil)
+		if err := s.recordScrapeResult(ctx, catalog.ScrapeTarget{WorkID: work.ID}, reason); err != nil {
+			writeError(w, 500, "internal_error", "could not save scrape result")
 			return
 		}
 	}
-	slog.Info("开始刮削", "category", "plugin", "work_id", work.ID, "title", work.Title)
-	failures := []string{}
-	sources := make([]plugin.Source, 0, len(plugins))
+	writeJSON(w, http.StatusOK, map[string]any{"candidates": candidates, "failures": failures})
+}
+
+type scrapeOptions struct {
+	PluginID int64 `json:"plugin_id"`
+	Fallback bool  `json:"fallback"`
+}
+
+func workScrapePlugins(plugins []catalog.Plugin, contentType string, request scrapeOptions) []catalog.Plugin {
+	var sources []catalog.Plugin
 	for _, p := range plugins {
-		if p.ContentType != work.ContentType || (request.PluginID != nil && !request.Fallback && p.ID != *request.PluginID) {
+		if p.ContentType != contentType || (request.PluginID != 0 && !request.Fallback && p.ID != request.PluginID) {
 			continue
 		}
-		src := plugin.Source{Plugin: p}
-		if p.Kind == catalog.PluginKindWasm {
-			bin, err := s.catalog.PluginWasm(r.Context(), p.ID)
-			if err != nil {
-				// 记录在库里但没有二进制：跳过它，别影响其它插件。
-				failures = append(failures, p.Name+": wasm binary is missing")
-				continue
-			}
-			src.Wasm = bin
-		}
-		sources = append(sources, src)
+		sources = append(sources, p)
 	}
-
-	if len(sources) == 0 {
-		slog.Warn("刮削失败：没有适用的已启用插件", "category", "plugin", "work_id", work.ID, "title", work.Title)
-		writeJSON(w, http.StatusOK, map[string]any{
-			"candidates": []any{},
-			"failures":   append(failures, "no scrape plugins are enabled"),
-		})
-		return
-	}
-
-	// 先用选中的插件；失败或没有匹配时才尝试其他适用插件。
-	if request.PluginID != nil && request.Fallback {
-		for i := range sources {
-			if sources[i].Plugin.ID == *request.PluginID {
+	if request.PluginID != 0 && request.Fallback {
+		for i, p := range sources {
+			if p.ID == request.PluginID {
 				sources[0], sources[i] = sources[i], sources[0]
 				break
 			}
 		}
 	}
+	return sources
+}
+
+func (s *Server) scrapeWorkCandidates(ctx context.Context, work catalog.Work, sources []catalog.Plugin, request scrapeOptions) ([]plugin.Candidate, []string) {
+	s.logger.Info("开始刮削", "category", "plugin", "work_id", work.ID, "title", work.Title)
+	failures := []string{}
+	if len(sources) == 0 {
+		failures = append(failures, "no scrape plugins are enabled")
+		s.logger.Warn("刮削失败：没有适用的已启用插件", "category", "plugin", "work_id", work.ID, "title", work.Title)
+	}
 	candidates := []plugin.Candidate{}
-	for _, src := range sources {
+	for _, p := range sources {
+		if ctx.Err() != nil {
+			break
+		}
+		src := plugin.Source{Plugin: p}
+		if p.Kind == catalog.PluginKindWasm {
+			bin, err := s.catalog.PluginWasm(ctx, p.ID)
+			if err != nil {
+				failures = append(failures, p.Name+": wasm binary is missing")
+				continue
+			}
+			src.Wasm = bin
+		}
 		queries := []string{work.Title}
 		if key := scrapeTitleKey(work.Title); key != "" && !strings.EqualFold(key, strings.TrimSpace(work.Title)) {
 			queries = append(queries, key)
 		}
 		var matched []plugin.Candidate
 		for _, title := range queries {
-			items, err := s.plugins.ScrapeSource(r.Context(), src, plugin.Query{Title: title, Author: work.Author})
+			items, err := s.plugins.ScrapeSource(ctx, src, plugin.Query{Title: title, Author: work.Author})
 			if err != nil {
 				failures = append(failures, src.Plugin.Name+": "+err.Error())
 				break
@@ -316,28 +329,33 @@ func (s *Server) scrapeWork(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 		}
-		s.catalog.TouchPlugin(r.Context(), src.Plugin.ID)
+		s.catalog.TouchPlugin(ctx, src.Plugin.ID)
 		if len(matched) == 0 {
-			slog.Info("插件未找到匹配结果", "category", "plugin", "work_id", work.ID, "title", work.Title, "plugin", src.Plugin.Name)
+			s.logger.Info("插件未找到匹配结果", "category", "plugin", "work_id", work.ID, "title", work.Title, "plugin", src.Plugin.Name)
 		}
 		candidates = append(candidates, matched...)
-		if request.PluginID != nil && request.Fallback && len(matched) > 0 {
+		if request.PluginID != 0 && request.Fallback && len(matched) > 0 {
 			break
 		}
 	}
 	for _, failure := range failures {
-		slog.Warn("插件刮削失败", "category", "plugin", "work_id", work.ID, "title", work.Title, "error", failure)
+		s.logger.Warn("插件刮削失败", "category", "plugin", "work_id", work.ID, "title", work.Title, "error", failure)
 	}
 	if len(candidates) == 0 {
-		slog.Info("刮削完成：没有同名结果", "category", "plugin", "work_id", work.ID, "title", work.Title)
+		s.logger.Info("刮削完成：没有同名结果", "category", "plugin", "work_id", work.ID, "title", work.Title)
 	} else {
-		slog.Info("刮削完成：找到候选", "category", "plugin", "work_id", work.ID, "title", work.Title, "candidates", len(candidates))
+		s.logger.Info("刮削完成：找到候选", "category", "plugin", "work_id", work.ID, "title", work.Title, "candidates", len(candidates))
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{
-		"candidates": candidates,
-		"failures":   failures,
-	})
+	return candidates, failures
+}
+
+type scrapeWorkUpdate struct {
+	Title    string `json:"title"`
+	Author   string `json:"author"`
+	Narrator string `json:"narrator"`
+	Summary  string `json:"summary"`
+	CoverURL string `json:"cover_url"`
 }
 
 func (s *Server) applyScrape(w http.ResponseWriter, r *http.Request) {
@@ -345,13 +363,7 @@ func (s *Server) applyScrape(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var body struct {
-		Title    string `json:"title"`
-		Author   string `json:"author"`
-		Narrator string `json:"narrator"`
-		Summary  string `json:"summary"`
-		CoverURL string `json:"cover_url"`
-	}
+	var body scrapeWorkUpdate
 	if !decodeJSON(w, r, &body) {
 		return
 	}
@@ -368,6 +380,31 @@ func (s *Server) applyScrape(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "title_mismatch", "candidate title does not match work")
 		return
 	}
+	ctx := r.Context()
+	updated, err := s.applyWorkScrape(ctx, work, body)
+	if work.ContentType == catalog.ContentAudiobook && ctx.Err() == nil {
+		if saveErr := s.recordScrapeResult(ctx, catalog.ScrapeTarget{WorkID: id}, scrapeFailureReason("", nil, err)); saveErr != nil && err == nil {
+			writeError(w, 500, "internal_error", "could not save scrape result")
+			return
+		}
+	}
+	if err != nil {
+		var coverError *scrapeCoverError
+		if errors.As(err, &coverError) {
+			writeError(w, 400, "cover_error", err.Error())
+		} else {
+			writeError(w, 500, "internal_error", "could not apply metadata")
+		}
+		return
+	}
+	writeJSON(w, 200, viewWork(updated))
+}
+
+type scrapeCoverError struct{ cause error }
+
+func (e *scrapeCoverError) Error() string { return "could not download cover: " + e.cause.Error() }
+
+func (s *Server) applyWorkScrape(ctx context.Context, work catalog.Work, body scrapeWorkUpdate) (catalog.Work, error) {
 	patch := catalog.WorkPatch{}
 	if strings.TrimSpace(work.Author) == "" && strings.TrimSpace(body.Author) != "" {
 		patch.Author = &body.Author
@@ -379,34 +416,28 @@ func (s *Server) applyScrape(w http.ResponseWriter, r *http.Request) {
 		patch.Summary = &body.Summary
 	}
 	if body.CoverURL != "" {
-		path, err := s.downloadScrapeCover(r, id, body.CoverURL)
+		path, err := s.storeScrapeCover(ctx, fmt.Sprint(work.ID), body.CoverURL)
 		if err != nil {
-			slog.Warn("应用封面失败", "category", "plugin", "work_id", id, "title", work.Title, "error", err.Error())
-			writeError(w, 400, "cover_error", "could not download cover: "+err.Error())
-			return
+			s.logger.Warn("应用封面失败", "category", "plugin", "work_id", work.ID, "title", work.Title, "error", err.Error())
+			return catalog.Work{}, &scrapeCoverError{err}
 		}
 		patch.CoverPath = &path
 	}
-	work, err = s.catalog.UpdateWork(r.Context(), id, patch)
+	updated, err := s.catalog.UpdateWork(ctx, work.ID, patch)
 	if err != nil {
-		writeError(w, 500, "internal_error", "could not apply metadata")
-		return
+		return catalog.Work{}, fmt.Errorf("could not apply metadata: %w", err)
 	}
-	slog.Info("刮削结果已应用", "category", "plugin", "work_id", id, "title", work.Title, "cover", body.CoverURL != "")
-	writeJSON(w, 200, viewWork(work))
-	s.emit(r.Context(), "work.updated", map[string]any{"work_id": id})
+	s.logger.Info("刮削结果已应用", "category", "plugin", "work_id", work.ID, "title", work.Title, "cover", body.CoverURL != "")
+	s.emit(ctx, "work.updated", map[string]any{"work_id": work.ID})
+	return updated, nil
 }
 
-func (s *Server) downloadScrapeCover(r *http.Request, id int64, raw string) (string, error) {
-	return s.storeScrapeCover(r, fmt.Sprint(id), raw)
-}
-
-func (s *Server) storeScrapeCover(r *http.Request, key, raw string) (string, error) {
+func (s *Server) storeScrapeCover(ctx context.Context, key, raw string) (string, error) {
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return "", fmt.Errorf("invalid URL")
 	}
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, u.String(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return "", err
 	}
