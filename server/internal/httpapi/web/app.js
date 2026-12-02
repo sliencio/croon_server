@@ -846,9 +846,9 @@ function cardHTML(work, progress, selectable = false) {
 
 function shelfProgressHTML(work, progress = work.shelf_progress) {
   if (!progress) return '';
-  const offset = (progress.completed_ms || 0) + (progress.offset_ms || 0);
   const pct = progress.finished ? 100
-    : work.total_ms > 0 ? Math.min(100, Math.round(offset / work.total_ms * 100)) : null;
+    : progress.chapter_ordinal > 0 && work.track_count > 0
+      ? Math.min(100, progress.chapter_ordinal / work.track_count * 100) : null;
   const label = progress.finished ? htmlText("已听完")
     : [progress.chapter_ordinal > 0 ? htmlText("第 {0} 集", progress.chapter_ordinal) : '',
       fmtDur(progress.offset_ms)].filter(Boolean).join(' · ');
