@@ -83,7 +83,7 @@ function playbackIcons({ platform, type, device }) {
     return `<svg class="device-icon" viewBox="0 0 24 24" role="img" aria-label="${esc(label)}"><title>${esc(label)}</title>${drawing}</svg>`;
   }
   const clients = {
-    croon: ['Croon', 'icon.png'],
+    croon: ['拾音', 'icon.png'],
     vscode: ['VS Code', 'vscode.svg'],
     jetbrains: ['JetBrains', 'jetbrains.svg'],
   };
@@ -2942,7 +2942,7 @@ function renderAdmin({ admin, sources, members, stats, about }) {
           <div><strong>${esc(about.go || '')}</strong><span>Go</span></div>
           <div><strong>${esc((about.os || '') + '/' + (about.arch || ''))}</strong><span>${htmlText("平台")}</span></div>
         </div>
-        <p class="muted" style="margin-top:12px">${htmlText("Croon · 自托管有声书与音乐服务")}</p>
+        <p class="muted" style="margin-top:12px">${htmlText("拾音 · 自托管有声书与音乐服务")}</p>
       </div>
     </section>
   `;
