@@ -388,8 +388,37 @@ func localizedMusicCredit(credit string) string {
 	return strings.Join(parts, " & ")
 }
 
+// 首字母缩写用下划线表示句点（A_I_N_Y_ → A.I.N.Y.），
+// 末位下划线属于标题本身，不能当文件名噪声裁掉。
+func trimMusicTrailingNoise(title string) string {
+	_, song, found := strings.Cut(title, " - ")
+	if !found {
+		song = title
+	}
+	if encodedMusicInitials.MatchString(song) && strings.HasSuffix(song, "_") {
+		return strings.TrimRight(title, " ")
+	}
+	return strings.TrimRight(title, "_ ")
+}
+
+var musicTrailingBracket = regexp.MustCompile(`\s*[\(（\[【][^()（）\[\]【】]*[\)）\]】]\s*$`)
+var musicTrailingPunctuation = regexp.MustCompile(`[!！?？。.、，,:：;；\s]+$`)
+
+// stripMusicTitleDecorations 去掉标题末尾的版本说明与标点，
+// 例如 "Song (Live)"、"再见亦是泪!"，供只做严格匹配的插件兜底。
+func stripMusicTitleDecorations(title string) string {
+	out := strings.TrimSpace(title)
+	for {
+		next := musicTrailingPunctuation.ReplaceAllString(musicTrailingBracket.ReplaceAllString(out, ""), "")
+		if next == out {
+			return strings.TrimSpace(out)
+		}
+		out = next
+	}
+}
+
 func musicQueries(title string, previous catalog.MusicMetadata, track catalog.Track, tags scanner.MusicTags) (plugin.Query, []plugin.Query) {
-	title = strings.TrimRight(cleanMusicName(title), "_ ")
+	title = trimMusicTrailingNoise(cleanMusicName(title))
 	original := firstMusicValue(musicQualitySuffix.ReplaceAllString(title, ""), title)
 	name := firstMusicValue(musicTrackNumber.ReplaceAllString(original, ""), original)
 	artist, song, found := strings.Cut(name, " - ")
@@ -438,6 +467,18 @@ func musicQueries(title string, previous catalog.MusicMetadata, track catalog.Tr
 		fallback := query
 		fallback.Author = ""
 		alternatives = append(alternatives, fallback)
+	}
+	// 只做严格匹配的插件还要求标题完全一致；去掉 "(Live)"、结尾感叹号等装饰再试一次。
+	if stripped := stripMusicTitleDecorations(firstMusicValue(tags.Title, songTitle)); stripped != "" &&
+		musicKey(stripped) != musicKey(query.Title) {
+		fallback := query
+		fallback.Title = stripped
+		alternatives = append(alternatives, fallback)
+		if strings.TrimSpace(fallback.Author) != "" {
+			onlyTitle := fallback
+			onlyTitle.Author = ""
+			alternatives = append(alternatives, onlyTitle)
+		}
 	}
 	// An embedded album name may identify an edition the source does not list.
 	// Require a known credit and duration before relaxing that album hint.

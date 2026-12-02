@@ -17,7 +17,7 @@ func TestMusicQueriesCleansStrmNames(t *testing.T) {
 		{"Adele - Hello.(ogg)", "Hello", "Adele"},
 		{"F_I_R_飞儿乐团 - Fly Away.(ogg)", "Fly Away", "F.I.R.飞儿乐团"},
 		{"Charlie Puth _ Selena Gomez - We Don&#39;t Talk Anymore.(ogg)", "We Don't Talk Anymore", "Charlie Puth & Selena Gomez"},
-		{"G_E_M_ 邓紫棋 - A_I_N_Y_.(ogg)", "A.I.N.Y", "G.E.M. 邓紫棋"},
+		{"G_E_M_ 邓紫棋 - A_I_N_Y_.(ogg)", "A.I.N.Y.", "G.E.M. 邓紫棋"},
 		{"S_H_E - 不想长大.(ogg)", "不想长大", "S.H.E"},
 		{"田馥甄 - 小幸运 (Live)_L.(ogg)", "小幸运 (Live)", "田馥甄"},
 		{"Coldplay - Viva la Vida.(flac)", "Viva la Vida", "Coldplay"},
@@ -87,5 +87,29 @@ func TestMusicQueriesAddsLocalizedCreditAndCopyAlternatives(t *testing.T) {
 	}
 	if !artistAlias || !copyTitle {
 		t.Fatalf("missing restore queries for STRM filename: %+v", aliases)
+	}
+}
+
+func TestMusicQueriesAddsDecorationAlternatives(t *testing.T) {
+	tests := []struct {
+		title string
+		want  []string
+	}{
+		{"谭咏麟 - 再见亦是泪!_.(ogg)", []string{"再见亦是泪"}},
+		{"神木与瞳 - 为你而活 (Single Version)_L.(ogg)", []string{"为你而活"}},
+		{"Queen - We Will Rock You (Remastered 2011)_H", []string{"We Will Rock You"}},
+		{"林俊杰 _ G_E_M_ 邓紫棋 - 手心的蔷薇.(ogg)", []string{"手心的蔷薇"}},
+	}
+	for _, tc := range tests {
+		_, alternatives := musicQueries(tc.title, catalog.MusicMetadata{}, catalog.Track{}, scanner.MusicTags{})
+		got := map[string]bool{}
+		for _, alternative := range alternatives {
+			got[alternative.Title] = true
+		}
+		for _, want := range tc.want {
+			if !got[want] {
+				t.Errorf("musicQueries(%q) alternatives missing %q: %+v", tc.title, want, alternatives)
+			}
+		}
 	}
 }
