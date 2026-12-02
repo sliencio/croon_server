@@ -130,7 +130,7 @@ func (s *Server) startScrapeBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	contentType, valid := catalog.ParseContentType(req.ContentType)
-	if !valid || req.WorkID < 0 || req.Parallel < 0 || req.Parallel > 8 || req.PluginID < 0 {
+	if !valid || req.WorkID < 0 || req.Parallel < 0 || req.Parallel > 32 || req.PluginID < 0 {
 		writeError(w, 400, "bad_request", "invalid scrape batch options")
 		return
 	}

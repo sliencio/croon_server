@@ -1182,7 +1182,7 @@ main {
 #nav button[data-view="playlists"] { margin-top: 40px; }
 #nav button[data-view="admin"] { margin-top: 8px; }
 main { padding: 0 40px calc(var(--player-h) + 38px); }
-.topbar { min-height: 72px; padding: 16px 0; }
+.topbar { position: sticky; top: 0; z-index: 14; background: var(--bg); min-height: 72px; padding: 16px 0; }
 .topbar:has(input[hidden]) { display: none; }
 .topbar input { border-radius: 12px; height: 42px; }
 .view { max-width: 1200px; }
