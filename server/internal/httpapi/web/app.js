@@ -207,6 +207,7 @@ function logout() {
   closePodcastPlayback();
   $('#now-playing')?.close();
   stopLogFollow();
+  clearScrapeProgress();
   history.replaceState(null, '');
   state.token = '';
   state.member = null;
@@ -1339,6 +1340,7 @@ async function openWork(id) {
 
     renderDetail(detail, collections);
     showView('detail', { id });
+    if (state.member.admin && detail.work.content_type === 'music') void refreshScrapeBatches();
   } catch (ex) {
     if (restoringRoute) throw ex;
     toast(ex.message);
@@ -1458,7 +1460,7 @@ function renderDetail(detail, collections = state.detailCollections || []) {
   const scrapeBtn = $('#scrape-work');
   if (scrapeBtn) {
     scrapeBtn.addEventListener('click', async () => {
-      if (music) { openMusicScrape(w.id); return; }
+      if (music) { openBatchScrape('music', w.id); return; }
       scrapeBtn.disabled = true;
       scrapeBtn.textContent = tr("刮削中…");
       try {
@@ -2539,138 +2541,162 @@ async function loadLibrary({ silent = false } = {}) {
 
 /* ---------- 刮削插件 ---------- */
 
-let scrapeProgress;
+const scrapeBatches = new Map();
+let scrapePollTimer;
+let scrapeRefreshID = 0;
 
 function scrapeProgressHTML(type, workID = '') {
   return '<div class="scrape-progress" data-scrape-progress="' + type + '" data-scrape-work="' + workID + '" hidden>'
-    + "<progress aria-label=\"" + htmlText("刮削进度") + "\"></progress><span role=\"status\"></span></div>";
+    + '<progress aria-label="' + htmlText("刮削进度") + '"></progress><span role="status"></span></div>';
 }
 
 function renderScrapeProgress() {
   $$('[data-scrape-progress]').forEach(row => {
     const {scrapeProgress: type, scrapeWork: workID} = row.dataset;
-    row.hidden = !(scrapeProgress?.type === type && (!workID || workID === String(scrapeProgress.workID)));
+    const job = scrapeBatches.get(type);
+    row.hidden = !job || (workID && workID !== String(job.work_id));
     if (row.hidden) return;
     const bar = $('progress', row);
-    if (scrapeProgress.total === null) bar.removeAttribute('value');
-    else {
-      bar.max = Math.max(1, scrapeProgress.total, scrapeProgress.done);
-      bar.value = scrapeProgress.done;
+    const label = $('span', row);
+    bar.max = Math.max(1, job.total);
+    bar.value = job.done;
+    const summary = tr("成功 {0} · 未匹配 {1} · 失败 {2}", job.matched, job.missed, job.failed);
+    let message;
+    if (job.running) {
+      if (!job.current) {
+        message = tr("{0}/{1} · 正在汇总…", job.done, job.total);
+      } else if (type === 'music') {
+        message = tr("{0}/{1} · 同时处理 {2} 首 · 《{3}》", job.done, job.total, job.active, job.current);
+      } else {
+        message = tr("{0}/{1} · 正在刮削《{2}》", job.done, job.total, job.current);
+      }
+    } else if (job.error) {
+      message = summary + ' · ' + tr(job.error);
+    } else if (!job.total) {
+      message = tr(job.failed_only ? "暂无失败项可重试" : type === 'music' ? "暂无待刮削歌曲" : "暂无待刮削书籍");
+    } else {
+      message = tr("完成 · {0}", summary);
     }
-    const label = $('[role="status"]', row);
-    if (label.textContent !== scrapeProgress.message) {
-      label.textContent = scrapeProgress.message;
-      label.title = scrapeProgress.message;
+    if (job.skipped) message += ' · ' + tr("已跳过 {0} 项", job.skipped);
+    if (label.textContent !== message) {
+      label.textContent = message;
+      label.title = message;
     }
   });
 }
 
-function updateScrapeProgress(patch) {
-  Object.assign(scrapeProgress, patch);
-  renderScrapeProgress();
+function clearScrapeProgress() {
+  clearTimeout(scrapePollTimer);
+  ++scrapeRefreshID;
+  scrapeBatches.clear();
 }
 
-function startScrapeProgress(type, workID) {
-  if (scrapeProgress?.running) {
-    toast(tr("已有刮削正在进行"));
-    return false;
+async function refreshScrapeBatches() {
+  clearTimeout(scrapePollTimer);
+  if (!state.member?.admin) return;
+  const refreshID = ++scrapeRefreshID;
+  try {
+    const {batches} = await api('/scrape/batch');
+    if (refreshID !== scrapeRefreshID) return;
+    const musicWasRunning = scrapeBatches.get('music')?.running;
+    scrapeBatches.clear();
+    for (const batch of batches) scrapeBatches.set(batch.content_type, batch);
+    renderScrapeProgress();
+    if (batches.some(batch => batch.running)) {
+      scrapePollTimer = setTimeout(refreshScrapeBatches, 1000);
+    }
+    if (musicWasRunning && !scrapeBatches.get('music')?.running &&
+        currentRoute?.view === 'shelf' && currentRoute.type === 'music' &&
+        currentRoute.tab && !currentRoute.musicPlaylist) {
+      await loadMusicLibrary(currentRoute.tab, currentRoute.artist).catch(ex => toast(ex.message));
+    }
+  } catch (ex) {
+    if (refreshID !== scrapeRefreshID) return;
+    if ([...scrapeBatches.values()].some(batch => batch.running)) {
+      scrapePollTimer = setTimeout(refreshScrapeBatches, 3000);
+    } else {
+      toast(ex.message);
+    }
   }
-  scrapeProgress = {type, workID, running: true, done: 0, total: null, message: tr("正在读取待刮削列表…")};
-  renderScrapeProgress();
-  return true;
 }
 
-function openMusicScrape(workID) {
-  if (scrapeProgress?.running) { toast(tr("已有刮削正在进行")); return; }
-  showModal(`<h3>${workID ? tr("刮削目录中的歌曲") : tr("一键刮削音乐")}</h3>
-    <label>${htmlText("刮削插件")} <select id="music-scrape-plugin"></select></label>
-    <label>${htmlText("同时刮削")} <input id="music-scrape-concurrency" type="number" min="1" max="8" step="1" value="4"> ${htmlText("首")}</label>
-    <label class="check-item"><input id="music-scrape-fallback" type="checkbox" checked> ${htmlText("用其他音乐插件补齐封面和歌词")}</label>
-    <p id="music-scrape-status" class="muted" role="status">${htmlText("正在读取插件…")}</p>
-    <div class="scrape-footer"><button id="music-scrape-close">${htmlText("关闭")}</button><button id="music-scrape-start" class="primary" disabled>${htmlText("开始刮削")}</button></div>`, async back => {
-    const start = $('#music-scrape-start', back);
-    const status = $('#music-scrape-status', back);
-    const select = $('#music-scrape-plugin', back);
-    $('#music-scrape-close', back).onclick = () => back.remove();
+async function downloadScrapeFailures(type, workID) {
+  const query = new URLSearchParams({content_type: type});
+  if (workID) query.set('work_id', workID);
+  const data = await api('/scrape/failures?' + query);
+  const file = new Blob([JSON.stringify(data, null, 2) + '\n'], {type: 'application/json'});
+  const url = URL.createObjectURL(file);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `scrape-failures-${type}${workID ? '-' + workID : ''}.json`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function openBatchScrape(type, workID) {
+  const music = type === 'music';
+  const title = music ? (workID ? "刮削目录中的歌曲" : "一键刮削音乐") : "刮削所有书籍";
+  showModal(`<h3>${htmlText(title)}</h3>
+    <label>${htmlText("刮削插件")} <select id="batch-scrape-plugin"></select></label>
+    ${music ? `<label>${htmlText("同时刮削")} <input id="batch-scrape-concurrency" type="number" min="1" max="8" step="1" value="4"> ${htmlText("首")}</label>` : ''}
+    <label class="check-item"><input id="batch-scrape-fallback" type="checkbox" checked> ${htmlText(music ? "用其他音乐插件补齐封面和歌词" : "无匹配时尝试其他适用插件")}</label>
+    <label class="check-item"><input id="batch-scrape-failed" type="checkbox"> ${htmlText("只重试失败和未匹配的项目")}</label>
+    <p id="batch-scrape-status" class="muted" role="status">${htmlText("正在读取插件…")}</p>
+    <div class="scrape-footer"><button id="batch-scrape-export">${htmlText("导出失败列表")}</button><button id="batch-scrape-close">${htmlText("关闭")}</button><button id="batch-scrape-start" class="primary" disabled>${htmlText("开始刮削")}</button></div>`, async modal => {
+    const start = $('#batch-scrape-start', modal);
+    const status = $('#batch-scrape-status', modal);
+    const select = $('#batch-scrape-plugin', modal);
+    $('#batch-scrape-close', modal).onclick = () => modal.remove();
+    const exportButton = $('#batch-scrape-export', modal);
+    exportButton.onclick = async () => {
+      exportButton.disabled = true;
+      try { await downloadScrapeFailures(type, workID); }
+      catch (ex) { status.textContent = ex.message; }
+      finally { exportButton.disabled = false; }
+    };
     try {
       const {plugins} = await api('/plugins');
-      const available = plugins.filter(p => p.enabled && p.content_type === 'music');
+      const available = plugins.filter(p => p.enabled && p.content_type === type);
       if (!available.length) {
-        status.textContent = tr("请在「刮削插件」页启用至少一个适用于音乐的插件。");
+        status.textContent = tr("没有适用于此类型的已启用插件");
         return;
       }
       select.innerHTML = available.map(p => `<option value="${p.id}" ${p.scrape_default ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
-      status.textContent = tr("逐首匹配歌曲，并按匹配到的专辑汇总。");
+      status.textContent = '';
       start.disabled = false;
     } catch (ex) {
       status.textContent = ex.message;
       return;
     }
     start.onclick = async () => {
-      const parallelInput = $('#music-scrape-concurrency', back);
-      const parallel = parallelInput.valueAsNumber;
+      const parallelInput = $('#batch-scrape-concurrency', modal);
+      const parallel = parallelInput?.valueAsNumber ?? 1;
       if (!Number.isInteger(parallel) || parallel < 1 || parallel > 8) {
         status.textContent = tr("请输入 1 到 8 之间的同时刮削数量。");
         parallelInput.focus();
         return;
       }
-      if (!startScrapeProgress('music', workID)) return;
-      const body = {plugin_id: Number(select.value), fallback: $('#music-scrape-fallback', back).checked};
-      back.remove();
-      await runMusicScrape(workID, body, parallel);
+      start.disabled = true;
+      try {
+        const batch = await api('/scrape/batch', {method: 'POST', body: {
+          content_type: type,
+          ...(workID ? {work_id: workID} : {}),
+          plugin_id: Number(select.value),
+          fallback: $('#batch-scrape-fallback', modal).checked,
+          failed_only: $('#batch-scrape-failed', modal).checked,
+          parallel,
+        }});
+        scrapeBatches.set(type, batch);
+        renderScrapeProgress();
+        modal.remove();
+        void refreshScrapeBatches();
+      } catch (ex) {
+        status.textContent = ex.message;
+        start.disabled = false;
+        void refreshScrapeBatches();
+      }
     };
   });
-}
-
-async function runMusicScrape(workID, body, parallel) {
-  const token = state.token;
-  let matched = 0, missed = 0, failed = 0, next = 0;
-  const active = new Map();
-  try {
-    const songs = await listAll('/music/songs', 'songs', workID ? {album_id: workID} : {});
-    const total = songs.length;
-    const renderProgress = () => {
-      const done = matched + missed + failed;
-      const title = active.values().next().value;
-      const message = active.size
-        ? tr("{0}/{1} · 同时处理 {2} 首 · 《{3}》", (done), (total), (active.size), (title))
-        : tr("{0}/{1} · 正在汇总…", (done), (total));
-      updateScrapeProgress({ done, total, message });
-    };
-
-    async function worker() {
-      while (next < total && state.token === token) {
-        const index = next++;
-        const song = songs[index];
-        active.set(index, song.title);
-        renderProgress();
-        try {
-          const result = await api('/tracks/' + song.id + '/scrape', {method: 'POST', body});
-          if (result.matched) matched++;
-          else if (result.failures?.length) failed++;
-          else missed++;
-        } catch (_) {
-          failed++;
-        } finally {
-          active.delete(index);
-          renderProgress();
-        }
-      }
-    }
-
-    await Promise.all(Array.from({length: Math.min(parallel, total)}, () => worker()));
-    const done = matched + missed + failed;
-    const summary = tr("成功 {0} · 未匹配 {1} · 失败 {2}", (matched), (missed), (failed));
-    let message = tr("暂无待刮削歌曲");
-    if (done < total) message = tr("中断 · 已处理 {0}/{1} · {2}", (done), (total), (summary));
-    else if (total) message = tr("完成 · {0}", (summary));
-    updateScrapeProgress({ done, total, running: false, message });
-    if (state.token === token && currentRoute?.view === 'shelf' && currentRoute.type === 'music' && currentRoute.tab && !currentRoute.musicPlaylist) {
-      await loadMusicLibrary(currentRoute.tab, currentRoute.artist).catch(ex => toast(ex.message));
-    }
-  } catch (ex) {
-    updateScrapeProgress({ running: false, message: tr("中断 · {0}", (ex.message)) });
-  }
 }
 
 async function loadPlugins() {
@@ -2739,44 +2765,11 @@ async function loadPlugins() {
   $$('[data-default-plugin]', root).forEach(el => el.addEventListener('change', async () => {
     try { await api('/plugins/' + el.dataset.defaultPlugin, {method: 'PATCH', body: {scrape_default: true}}); await loadPlugins(); } catch (ex) { toast(ex.message); }
   }));
-  $$('[data-scrape-all]', root).forEach(button => button.addEventListener('click', async () => {
-    const type = button.dataset.scrapeAll;
-    if (type === 'music') { openMusicScrape(); return; }
-    const selected = plugins.plugins.find(p => p.enabled && p.content_type === type && p.scrape_default);
-    if (!selected) { toast(tr("请先设置并启用有声书默认插件")); return; }
-    if (!startScrapeProgress(type)) return;
-    let offset = 0, done = 0, updated = 0, failed = 0, unmatched = 0, total = 0;
-    try {
-      do {
-        const page = await api('/works?content_type=' + type + '&limit=200&offset=' + offset);
-        total = page.total;
-        if (!page.works.length) break;
-        for (const work of page.works) {
-          updateScrapeProgress({ done, total, message: tr("{0}/{1} · 正在刮削《{2}》", (done + 1), (total), (work.title)) });
-          try {
-            const result = await api('/works/' + work.id + '/scrape', {method: 'POST', body: {plugin_id: selected.id, fallback: true}});
-            const best = pickBestCandidate(work, result.candidates || []);
-            if (best) {
-              await api('/works/' + work.id + '/scrape/apply', {method: 'POST', body: scrapeApplyBody(work, best)});
-              updated++;
-            } else if (result.failures?.length) failed++;
-            else unmatched++;
-          } catch (_) {
-            failed++;
-          }
-          done++;
-        }
-        offset += page.works.length;
-      } while (offset < total);
-      updateScrapeProgress({
-        done, total: done, running: false,
-        message: done ? tr("完成 · 成功 {0} · 未匹配 {1} · 失败 {2}", (updated), (unmatched), (failed)) : tr("暂无待刮削书籍"),
-      });
-    } catch (ex) {
-      updateScrapeProgress({ done, total, running: false, message: tr("中断 · {0}", (ex.message)) });
-    }
-  }));
+  $$('[data-scrape-all]', root).forEach(button => {
+    button.onclick = () => openBatchScrape(button.dataset.scrapeAll);
+  });
   renderScrapeProgress();
+  void refreshScrapeBatches();
 
   $$('[data-toggle-plugin]', root).forEach((btn) => {
     btn.addEventListener('click', async () => {
@@ -3232,12 +3225,14 @@ function stopLogFollow() {
 
 function fmtLogEntry(e) {
   const when = (e.time || '').replace('T', ' ').slice(0, 19);
-  const extra = Object.entries(e.attrs || {})
+  const {failed_items: failures, ...attrs} = e.attrs || {};
+  const extra = Object.entries(attrs)
     .filter(([k]) => k !== 'time' && k !== 'level' && k !== 'msg')
     .map(([k, v]) => `${k}=${v}`)
     .join(' ');
   const level = (e.level || '').padEnd(5, ' ');
-  return `${when}  ${level}  ${e.message}${extra ? '  ' + extra : ''}`;
+  const list = failures?.length ? '\n' + failures.map(item => '  ' + JSON.stringify(item)).join('\n') : '';
+  return `${when}  ${level}  ${e.message}${extra ? '  ' + extra : ''}${list}`;
 }
 
 function bindLogs(root, category) {
@@ -3331,41 +3326,6 @@ function showModal(html, onMount) {
 
   onMount(back);
   return back;
-}
-
-// 刮削结果的匹配与字段映射
-function normText(value) {
-  return String(value || '')
-    .toLowerCase()
-    .replace(/[\s\-_·:：,，.。!！?？'"“”‘’()（）【】\[\]\/\\|]/g, '');
-}
-
-// candidateScore 越大越像：标题完全一致 3 分、包含 2 分；作者、演播命中各 2 分。
-function candidateScore(work, c) {
-  const wantTitle = normText(work.title);
-  const wantAuthor = normText(work.author);
-  const wantNarrator = normText(work.narrator);
-  const title = normText(c.title);
-  const author = normText(c.author);
-  const narrator = normText(c.narrator);
-
-  let score = 0;
-  if (wantTitle && title) {
-    if (title === wantTitle) score += 3;
-    else if (title.includes(wantTitle) || wantTitle.includes(title)) score += 2;
-  }
-  if (wantAuthor && author && (author === wantAuthor || author.includes(wantAuthor) || wantAuthor.includes(author))) {
-    score += 2;
-  }
-  if (wantNarrator && narrator && (narrator === wantNarrator || narrator.includes(wantNarrator) || wantNarrator.includes(narrator))) {
-    score += 2;
-  }
-  return score;
-}
-
-// 服务端已筛选标题；优先选择标题、作者和演播更接近的结果。
-function pickBestCandidate(work, candidates) {
-  return [...candidates].sort((a, b) => candidateScore(work, b) - candidateScore(work, a))[0] || null;
 }
 
 function scrapeApplyBody(work, c) {

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"html"
-	"log/slog"
 	"net/http"
 	"regexp"
 	"strings"
@@ -75,10 +74,7 @@ func (s *Server) scrapeMusicTrack(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var request struct {
-		PluginID int64 `json:"plugin_id"`
-		Fallback bool  `json:"fallback"`
-	}
+	var request scrapeOptions
 	if !decodeJSON(w, r, &request) {
 		return
 	}
@@ -88,6 +84,40 @@ func (s *Server) scrapeMusicTrack(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "internal_error", "could not load plugins")
 		return
 	}
+	ordered := musicScrapePlugins(plugins, request)
+	if len(ordered) == 0 {
+		writeError(w, 400, "no_music_plugin", "没有适用的已启用音乐插件")
+		return
+	}
+	result, err := s.scrapeMusic(ctx, track, work, ordered)
+	var reason string
+	if !result.Matched {
+		reason = scrapeFailureReason(result.Reason, result.Failures, err)
+	}
+	if ctx.Err() == nil {
+		target := catalog.ScrapeTarget{WorkID: work.ID, TrackID: track.ID}
+		if saveErr := s.recordScrapeResult(ctx, target, reason); saveErr != nil && err == nil {
+			writeError(w, 500, "internal_error", "could not save scrape result")
+			return
+		}
+	}
+	if err != nil {
+		writeError(w, 500, "internal_error", "could not scrape song metadata")
+		return
+	}
+	writeJSON(w, 200, result)
+}
+
+type musicScrapeResult struct {
+	Matched  bool     `json:"matched"`
+	Plugin   string   `json:"plugin,omitempty"`
+	Sources  []string `json:"sources,omitempty"`
+	Album    string   `json:"album,omitempty"`
+	Failures []string `json:"failures"`
+	Reason   string   `json:"reason,omitempty"`
+}
+
+func musicScrapePlugins(plugins []catalog.Plugin, request scrapeOptions) []catalog.Plugin {
 	var ordered []catalog.Plugin
 	for _, p := range plugins {
 		if p.ContentType != catalog.ContentMusic {
@@ -99,29 +129,26 @@ func (s *Server) scrapeMusicTrack(w http.ResponseWriter, r *http.Request) {
 			ordered = append(ordered, p)
 		}
 	}
-	if len(ordered) == 0 {
-		writeError(w, 400, "no_music_plugin", "没有适用的已启用音乐插件")
-		return
-	}
+	return ordered
+}
 
+func (s *Server) scrapeMusic(ctx context.Context, track catalog.Track, work catalog.Work, ordered []catalog.Plugin) (musicScrapeResult, error) {
 	title := displayTrackTitle(track.FilePath, track.Title)
 	previous, err := s.catalog.TrackMusicMetadata(ctx, track.ID)
 	if err != nil {
-		writeError(w, 500, "internal_error", "could not load song metadata")
-		return
+		return musicScrapeResult{}, fmt.Errorf("could not load song metadata: %w", err)
 	}
 	tags := scanner.ReadMusicTags(ctx, track.FilePath)
 	query, alternativeQueries := musicQueries(title, previous, track, tags)
 	scrapeCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	logger := slog.With("category", "plugin", "track_id", track.ID, "title", title)
+	logger := s.logger.With("category", "plugin", "track_id", track.ID, "title", title)
 	logger.Info("开始刮削歌曲")
 	failures := []string{}
 	sources := []string{}
 	if strings.TrimSpace(tags.Title) == "" && query.Author == "" && query.Album == "" && musicBareNumber.MatchString(query.Title) {
 		logger.Info("歌曲文件只有编号，缺少匹配线索")
-		writeJSON(w, 200, map[string]any{"matched": false, "failures": failures})
-		return
+		return musicScrapeResult{Failures: failures, Reason: "歌曲文件只有编号，缺少匹配线索"}, nil
 	}
 	var m catalog.MusicMetadata
 	for _, p := range ordered {
@@ -189,7 +216,7 @@ func (s *Server) scrapeMusicTrack(w http.ResponseWriter, r *http.Request) {
 		if c.CoverURL != "" && m.CoverPath == nil && (primary || previous.CoverPath == nil) &&
 			(expectedAlbum == "" || musicKey(album) == musicKey(expectedAlbum)) {
 			coverCtx, cancelCover := context.WithTimeout(scrapeCtx, 6*time.Second)
-			path, err := s.storeScrapeCover(r.WithContext(coverCtx), fmt.Sprintf("track-%d", track.ID), c.CoverURL)
+			path, err := s.storeScrapeCover(coverCtx, fmt.Sprintf("track-%d", track.ID), c.CoverURL)
 			cancelCover()
 			if err != nil {
 				failures = append(failures, p.Name+": 无法下载歌曲封面")
@@ -213,17 +240,21 @@ func (s *Server) scrapeMusicTrack(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(sources) == 0 {
 		logger.Info("歌曲刮削未找到可用结果")
-		writeJSON(w, 200, map[string]any{"matched": false, "failures": failures})
-		return
+		if err := ctx.Err(); err != nil {
+			return musicScrapeResult{}, err
+		}
+		if err := scrapeCtx.Err(); err != nil {
+			failures = append(failures, err.Error())
+		}
+		return musicScrapeResult{Failures: failures, Reason: "歌曲刮削未找到可用结果"}, nil
 	}
 	if err := s.catalog.SaveMusicMetadata(ctx, track.ID, m); err != nil {
 		logger.Error("保存歌曲资料失败", "plugins", sources, "err", err)
-		writeError(w, 500, "internal_error", "could not save song metadata")
-		return
+		return musicScrapeResult{}, fmt.Errorf("could not save song metadata: %w", err)
 	}
 	album := firstMusicValue(m.AlbumTitle, previous.AlbumTitle)
 	logger.Info("歌曲刮削成功", "plugins", sources, "album", album)
-	writeJSON(w, 200, map[string]any{"matched": true, "plugin": sources[0], "sources": sources, "album": album, "failures": failures})
+	return musicScrapeResult{Matched: true, Plugin: sources[0], Sources: sources, Album: album, Failures: failures}, nil
 }
 
 var musicTrackNumber = regexp.MustCompile(`^\s*[0-9]{1,3}(?:[._-]\s*|\s+-\s+)\s*`)

@@ -1,6 +1,12 @@
 // Text catalogs keyed by the Simplified Chinese source message.
 const croonMessages = {
   "en": {
+    "无法保存部分刮削失败记录": "Some scrape failures could not be saved",
+    "服务端停止，批量刮削中断": "The server stopped during the batch",
+    "只重试失败和未匹配的项目": "Retry only failed and unmatched items",
+    "导出失败列表": "Export failures",
+    "暂无失败项可重试": "No failed items to retry",
+    "已跳过 {0} 项": "Skipped {0} items",
     "按集数标记已读": "Mark through an episode",
     "集数（包含该集）": "Episode number (inclusive)",
     "{0} 章更新失败": "Failed to update {0} chapters",
@@ -3858,6 +3864,12 @@ const croonMessages = {
     "{0} 分钟": "{0} Min.",
   },
   "zh-Hant": {
+    "无法保存部分刮削失败记录": "無法儲存部分刮削失敗記錄",
+    "服务端停止，批量刮削中断": "伺服器停止，批次刮削中斷",
+    "只重试失败和未匹配的项目": "只重試失敗和未配對的項目",
+    "导出失败列表": "匯出失敗清單",
+    "暂无失败项可重试": "目前沒有失敗項目可重試",
+    "已跳过 {0} 项": "已跳過 {0} 項",
     "按集数标记已读": "按集數標記已讀",
     "集数（包含该集）": "集數（包含該集）",
     "{0} 章更新失败": "{0} 章更新失敗",

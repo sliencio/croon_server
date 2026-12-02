@@ -1,0 +1,392 @@
+package httpapi
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+
+	"croon/server/internal/catalog"
+	"croon/server/internal/plugin"
+)
+
+type scrapeBatchRequest struct {
+	scrapeOptions
+	ContentType string `json:"content_type"`
+	WorkID      int64  `json:"work_id,omitempty"`
+	FailedOnly  bool   `json:"failed_only"`
+	Parallel    int    `json:"parallel"`
+}
+
+type scrapeBatchStatus struct {
+	ID          string `json:"id"`
+	ContentType string `json:"content_type"`
+	WorkID      int64  `json:"work_id,omitempty"`
+	FailedOnly  bool   `json:"failed_only"`
+	Running     bool   `json:"running"`
+	Total       int    `json:"total"`
+	Done        int    `json:"done"`
+	Matched     int    `json:"matched"`
+	Missed      int    `json:"missed"`
+	Failed      int    `json:"failed"`
+	Skipped     int    `json:"skipped"`
+	Active      int    `json:"active"`
+	Current     string `json:"current,omitempty"`
+	Error       string `json:"error,omitempty"`
+}
+
+type scrapeOutcome int
+
+const (
+	scrapeMatched scrapeOutcome = iota
+	scrapeMissed
+	scrapeFailed
+	scrapeSkipped
+)
+
+type scrapeBatch struct {
+	mu     sync.Mutex
+	status scrapeBatchStatus
+	next   int
+	active map[int]string
+}
+
+func (b *scrapeBatch) snapshot() scrapeBatchStatus {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	status := b.status
+	status.Active = len(b.active)
+	for _, title := range b.active {
+		if title != "" {
+			status.Current = title
+			break
+		}
+	}
+	return status
+}
+
+func scrapeFailureReason(reason string, failures []string, err error) string {
+	if err != nil {
+		return err.Error()
+	}
+	if len(failures) > 0 {
+		return reason + " · " + strings.Join(failures, "；")
+	}
+	return reason
+}
+
+func (s *Server) recordScrapeResult(ctx context.Context, target catalog.ScrapeTarget, reason string) error {
+	err := s.catalog.SaveScrapeResult(ctx, target, reason)
+	if err != nil {
+		s.logger.Error("更新刮削失败记录出错", "category", "plugin", "work_id", target.WorkID,
+			"track_id", target.TrackID, "err", err)
+	}
+	return err
+}
+
+func (s *Server) scrapeBatchStatus(w http.ResponseWriter, r *http.Request) {
+	s.scrapeMu.Lock()
+	defer s.scrapeMu.Unlock()
+	batches := make([]scrapeBatchStatus, 0, len(s.scrapeBatches))
+	for _, batch := range s.scrapeBatches {
+		batches = append(batches, batch.snapshot())
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{"batches": batches})
+}
+
+func (s *Server) listScrapeFailures(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	contentType, valid := catalog.ParseContentType(query.Get("content_type"))
+	var workID int64
+	if raw := query.Get("work_id"); raw != "" {
+		if id, err := strconv.ParseInt(raw, 10, 64); err == nil && id > 0 {
+			workID = id
+		} else {
+			valid = false
+		}
+	}
+	if !valid {
+		writeError(w, 400, "bad_request", "invalid scrape failure filters")
+		return
+	}
+	failures, err := s.catalog.ScrapeFailures(r.Context(), contentType, workID)
+	if err != nil {
+		writeError(w, 500, "internal_error", "could not load scrape failures")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{"content_type": contentType, "failures": failures})
+}
+
+func (s *Server) startScrapeBatch(w http.ResponseWriter, r *http.Request) {
+	var req scrapeBatchRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	contentType, valid := catalog.ParseContentType(req.ContentType)
+	if !valid || req.WorkID < 0 || req.Parallel < 0 || req.Parallel > 8 || req.PluginID < 0 {
+		writeError(w, 400, "bad_request", "invalid scrape batch options")
+		return
+	}
+	ctx := r.Context()
+	if req.WorkID > 0 {
+		work, err := s.catalog.GetWork(ctx, req.WorkID)
+		if errors.Is(err, catalog.ErrNotFound) || (err == nil && work.ContentType != contentType) {
+			writeError(w, 404, "not_found", "work does not exist")
+			return
+		}
+		if err != nil {
+			writeError(w, 500, "internal_error", "could not load work")
+			return
+		}
+	}
+	enabled, err := s.catalog.EnabledPlugins(ctx)
+	if err != nil {
+		writeError(w, 500, "internal_error", "could not load plugins")
+		return
+	}
+	var selected bool
+	for _, p := range enabled {
+		if p.ContentType == contentType && (req.PluginID == p.ID || req.PluginID == 0) {
+			selected = true
+			break
+		}
+	}
+	if !selected {
+		writeError(w, 400, "no_scrape_plugin", "没有适用的已启用刮削插件")
+		return
+	}
+	var providers []catalog.Plugin
+	parallel := 1
+	if contentType == catalog.ContentMusic {
+		providers = musicScrapePlugins(enabled, req.scrapeOptions)
+		parallel = max(req.Parallel, 1)
+	} else {
+		providers = workScrapePlugins(enabled, contentType, req.scrapeOptions)
+	}
+	s.scrapeMu.Lock()
+	defer s.scrapeMu.Unlock()
+	for _, batch := range s.scrapeBatches {
+		if batch.snapshot().Running {
+			writeError(w, 409, "scrape_running", "已有刮削正在进行")
+			return
+		}
+	}
+	targets, err := s.catalog.ScrapeTargets(ctx, contentType, req.WorkID, req.FailedOnly)
+	if err != nil {
+		writeError(w, 500, "internal_error", "could not load scrape targets")
+		return
+	}
+	status := scrapeBatchStatus{
+		ID: time.Now().UTC().Format(time.RFC3339Nano), ContentType: contentType, WorkID: req.WorkID,
+		FailedOnly: req.FailedOnly, Total: len(targets), Running: true,
+	}
+	batch := &scrapeBatch{status: status, active: make(map[int]string)}
+	s.scrapeBatches[contentType] = batch
+	run := func() { s.runScrapeBatch(batch, targets, providers, req.scrapeOptions, parallel) }
+	if s.workers == nil {
+		go run()
+	} else {
+		s.workers.Go(run)
+	}
+	writeJSON(w, http.StatusAccepted, status)
+}
+
+func (b *scrapeBatch) claim(total int) (int, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.next >= total {
+		return 0, false
+	}
+	index := b.next
+	b.next++
+	b.active[index] = ""
+	return index, true
+}
+
+func (s *Server) runScrapeBatch(batch *scrapeBatch, targets []catalog.ScrapeTarget, providers []catalog.Plugin, options scrapeOptions, parallel int) {
+	ctx := s.background
+	status := batch.snapshot()
+	failures := make([]*catalog.ScrapeFailure, len(targets))
+	var workers sync.WaitGroup
+	for range min(parallel, len(targets)) {
+		workers.Go(func() {
+			for ctx.Err() == nil {
+				index, ok := batch.claim(len(targets))
+				if !ok {
+					return
+				}
+				target := targets[index]
+				failure, outcome := s.scrapeBatchItem(ctx, target, status.ContentType, providers, options, func(title string) {
+					batch.mu.Lock()
+					batch.active[index] = title
+					batch.mu.Unlock()
+				})
+				if ctx.Err() != nil {
+					return
+				}
+				var saveErr error
+				if outcome != scrapeSkipped {
+					saveErr = s.recordScrapeResult(ctx, target, failure.Reason)
+				}
+				batch.mu.Lock()
+				delete(batch.active, index)
+				batch.status.Done++
+				switch outcome {
+				case scrapeMatched:
+					batch.status.Matched++
+				case scrapeMissed:
+					batch.status.Missed++
+				case scrapeFailed:
+					batch.status.Failed++
+				case scrapeSkipped:
+					batch.status.Skipped++
+				}
+				if saveErr != nil {
+					batch.status.Error = "无法保存部分刮削失败记录"
+				}
+				if failure.Reason != "" {
+					failures[index] = &failure
+				}
+				batch.mu.Unlock()
+			}
+		})
+	}
+	workers.Wait()
+
+	failedItems := make([]catalog.ScrapeFailure, 0)
+	for _, failure := range failures {
+		if failure != nil {
+			failedItems = append(failedItems, *failure)
+		}
+	}
+
+	batch.mu.Lock()
+	defer batch.mu.Unlock()
+	clear(batch.active)
+	status = batch.status
+	if ctx.Err() != nil && status.Done < status.Total {
+		status.Error = "服务端停止，批量刮削中断"
+	}
+	message := "批量刮削结束 · 失败列表"
+	logger := s.logger.Info
+	if len(failedItems) > 0 || status.Error != "" {
+		logger = s.logger.Warn
+	}
+	logger(message, "category", "plugin", "batch_id", status.ID, "content_type", status.ContentType,
+		"work_id", status.WorkID, "failed_only", status.FailedOnly, "total", status.Total, "done", status.Done,
+		"matched", status.Matched, "missed", status.Missed, "failed", status.Failed, "skipped", status.Skipped,
+		"error", status.Error, "failed_items", failedItems)
+	status.Running = false
+	batch.status = status
+}
+
+func (s *Server) scrapeBatchItem(ctx context.Context, target catalog.ScrapeTarget, contentType string, providers []catalog.Plugin, options scrapeOptions, onTitle func(string)) (catalog.ScrapeFailure, scrapeOutcome) {
+	item := catalog.ScrapeFailure{ScrapeTarget: target}
+	work, err := s.catalog.GetWork(ctx, target.WorkID)
+	if errors.Is(err, catalog.ErrNotFound) || (err == nil && work.ContentType != contentType) {
+		return item, scrapeSkipped
+	}
+	if err != nil {
+		item.Reason = err.Error()
+		return item, scrapeFailed
+	}
+	item.Author = work.Author
+	if contentType == catalog.ContentMusic {
+		track, err := s.catalog.GetTrack(ctx, target.TrackID)
+		if errors.Is(err, catalog.ErrNotFound) || (err == nil && track.WorkID != work.ID) {
+			return item, scrapeSkipped
+		}
+		if err != nil {
+			item.Reason = err.Error()
+			return item, scrapeFailed
+		}
+		item.Title, item.File, item.Album = displayTrackTitle(track.FilePath, track.Title), filepath.Base(track.FilePath), work.Title
+		onTitle(item.Title)
+		result, err := s.scrapeMusic(ctx, track, work, providers)
+		if result.Matched {
+			return item, scrapeMatched
+		}
+		item.Reason = scrapeFailureReason(result.Reason, result.Failures, err)
+		if err == nil && len(result.Failures) == 0 {
+			return item, scrapeMissed
+		}
+		return item, scrapeFailed
+	}
+
+	item.Title = work.Title
+	onTitle(item.Title)
+	candidates, failures := s.scrapeWorkCandidates(ctx, work, providers, options)
+	if len(candidates) == 0 {
+		item.Reason = scrapeFailureReason("没有匹配的有声书", failures, nil)
+		if len(failures) == 0 {
+			return item, scrapeMissed
+		}
+		return item, scrapeFailed
+	}
+	latest, err := s.catalog.GetWork(ctx, work.ID)
+	if errors.Is(err, catalog.ErrNotFound) || (err == nil && latest.ContentType != contentType) {
+		return item, scrapeSkipped
+	}
+	if err != nil {
+		item.Reason = err.Error()
+		return item, scrapeFailed
+	}
+	best := bestWorkScrapeCandidate(latest, candidates)
+	if !sameScrapeTitle(latest.Title, best.Title) {
+		item.Reason = "作品资料在刮削期间已更新"
+		return item, scrapeFailed
+	}
+	_, err = s.applyWorkScrape(ctx, latest, scrapeWorkUpdate{
+		Title: best.Title, Author: best.Author, Narrator: best.Narrator, Summary: best.Summary, CoverURL: best.CoverURL,
+	})
+	if err != nil {
+		item.Reason = err.Error()
+		return item, scrapeFailed
+	}
+	return item, scrapeMatched
+}
+
+func bestWorkScrapeCandidate(work catalog.Work, candidates []plugin.Candidate) plugin.Candidate {
+	best := candidates[0]
+	score := -1
+	wanted, author, narrator := normalizeScrapeScore(work.Title), normalizeScrapeScore(work.Author), normalizeScrapeScore(work.Narrator)
+	for _, c := range candidates {
+		points := 0
+		title := normalizeScrapeScore(c.Title)
+		if title != "" && title == wanted {
+			points += 3
+		} else if similarScrapeCredit(title, wanted) {
+			points += 2
+		}
+		if similarScrapeCredit(normalizeScrapeScore(c.Author), author) {
+			points += 2
+		}
+		if similarScrapeCredit(normalizeScrapeScore(c.Narrator), narrator) {
+			points += 2
+		}
+		if points > score {
+			best, score = c, points
+		}
+	}
+	return best
+}
+
+func normalizeScrapeScore(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) || strings.ContainsRune("-_·:：,，.。!！?？'\"“”‘’()（）【】[]/\\|", r) {
+			return -1
+		}
+		return unicode.ToLower(r)
+	}, s)
+}
+
+func similarScrapeCredit(a, b string) bool {
+	return a != "" && b != "" && (strings.Contains(a, b) || strings.Contains(b, a))
+}
