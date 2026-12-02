@@ -7,8 +7,10 @@ import (
 	"html"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"croon/server/internal/auth"
 	"croon/server/internal/catalog"
@@ -151,6 +153,7 @@ func (s *Server) scrapeMusic(ctx context.Context, track catalog.Track, work cata
 		return musicScrapeResult{Failures: failures, Reason: "歌曲文件只有编号，缺少匹配线索"}, nil
 	}
 	var m catalog.MusicMetadata
+	var matchStatus musicMatchStatus
 	for _, p := range ordered {
 		if scrapeCtx.Err() != nil {
 			break
@@ -171,18 +174,20 @@ func (s *Server) scrapeMusic(ctx context.Context, track catalog.Track, work cata
 			logger.Warn("歌曲刮削失败", "plugin", p.Name, "err", err)
 			continue
 		}
-		c, ok := matchMusicTrack(query, items)
+		c, status := matchMusicTrack(query, items)
+		matchStatus = max(matchStatus, status)
 		matchedQuery := query
-		if !ok && len(sources) == 0 {
+		if status != musicMatched && len(sources) == 0 {
 			for _, alternative := range alternativeQueries {
 				items, err = s.plugins.ScrapeSource(scrapeCtx, src, alternative)
 				if err == nil {
-					c, ok = matchMusicTrack(alternative, items)
-					if query.Album != "" && alternative.Album == "" && c.DurationMS <= 0 {
-						ok = false
+					c, status = matchMusicTrack(alternative, items)
+					if status == musicMatched && query.Album != "" && alternative.Album == "" && c.DurationMS <= 0 {
+						status = musicMetadataMismatch
 					}
+					matchStatus = max(matchStatus, status)
 					matchedQuery = alternative
-					if ok {
+					if status == musicMatched {
 						break
 					}
 				}
@@ -191,7 +196,7 @@ func (s *Server) scrapeMusic(ctx context.Context, track catalog.Track, work cata
 				}
 			}
 		}
-		if !ok {
+		if status != musicMatched {
 			continue
 		}
 		artist, album, lyrics := strings.TrimSpace(c.Author), strings.TrimSpace(c.Album), strings.TrimSpace(c.Lyrics)
@@ -239,14 +244,15 @@ func (s *Server) scrapeMusic(ctx context.Context, track catalog.Track, work cata
 		}
 	}
 	if len(sources) == 0 {
-		logger.Info("歌曲刮削未找到可用结果")
+		reason := matchStatus.reason()
+		logger.Info("歌曲刮削未找到可用结果", "reason", reason, "query_title", query.Title, "query_artist", query.Author)
 		if err := ctx.Err(); err != nil {
 			return musicScrapeResult{}, err
 		}
 		if err := scrapeCtx.Err(); err != nil {
 			failures = append(failures, err.Error())
 		}
-		return musicScrapeResult{Failures: failures, Reason: "歌曲刮削未找到可用结果"}, nil
+		return musicScrapeResult{Failures: failures, Reason: reason}, nil
 	}
 	if err := s.catalog.SaveMusicMetadata(ctx, track.ID, m); err != nil {
 		logger.Error("保存歌曲资料失败", "plugins", sources, "err", err)
@@ -259,11 +265,14 @@ func (s *Server) scrapeMusic(ctx context.Context, track catalog.Track, work cata
 
 var musicTrackNumber = regexp.MustCompile(`^\s*[0-9]{1,3}(?:[._-]\s*|\s+-\s+)\s*`)
 var musicBareNumber = regexp.MustCompile(`^[0-9]{1,3}$`)
-var musicQualitySuffix = regexp.MustCompile(`(?i)_(?:h|hq|sq)$`)
+var musicQualitySuffix = regexp.MustCompile(`(?i)_(?:h|l|hq|lq|sq)$`)
+var encodedMusicInitials = regexp.MustCompile(`\b[A-Z](?:_[A-Z]){1,6}_?\b`)
+var musicCreditSeparator = regexp.MustCompile(`\s+_\s+|\s*[&＆、]\s*`)
+var musicCopySuffix = regexp.MustCompile(`\s*\(1\)$`)
 
 // strm 库常在文件名里保留源格式，例如 "Adele - Hello.(ogg).strm"。
 // 匹配前要把这层标记剥掉，否则永远等不上正版标题。
-var musicFormatSuffix = regexp.MustCompile(`(?i)\.\((?:ogg|mp3|flac|m4a|aac|wav|opus|ape|wma|alac|aiff?)\)$`)
+var musicFormatSuffix = regexp.MustCompile(`(?i)\.\((ogg|mp3|flac|m4a|m4b|mp4|aac|wav|opus|ape|wma|alac|aiff?)\)$`)
 
 // cleanMusicName 去掉容器格式标记并还原 HTML 实体。
 // "Hello.(ogg)" → "Hello"；"We Don&#39;t Talk Anymore" → "We Don't Talk Anymore"。
@@ -287,9 +296,101 @@ func hasTimedLyrics(lyrics string) bool {
 	return musicLyricTimestamp.MatchString(lyrics)
 }
 
+// Underscores are used as periods in initials in some STRM filenames.
+func decodeMusicInitials(value string) string {
+	return encodedMusicInitials.ReplaceAllStringFunc(value, func(match string) string {
+		return strings.ReplaceAll(match, "_", ".")
+	})
+}
+
+func musicCreditForQuery(value string) string {
+	parts := musicCreditSeparator.Split(html.UnescapeString(value), -1)
+	for i, part := range parts {
+		parts[i] = decodeMusicInitials(strings.TrimSpace(part))
+	}
+	return strings.Join(parts, " & ")
+}
+
+func musicArtistKey(value string) string {
+	return strings.Map(func(r rune) rune {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+			return -1
+		}
+		return unicode.ToLower(r)
+	}, html.UnescapeString(value))
+}
+
+// Bilingual artist names may be returned with either the romanized credit or
+// the Chinese credit. Each component of a duet must still match.
+func musicCreditAliases(value string) []string {
+	full := musicArtistKey(value)
+	latin := strings.TrimRightFunc(full, func(r rune) bool { return unicode.Is(unicode.Han, r) })
+	han := strings.TrimPrefix(full, latin)
+	if len(latin) >= 2 && han != "" {
+		latinOnly := true
+		for _, r := range latin {
+			if r < 'a' || r > 'z' {
+				latinOnly = false
+				break
+			}
+		}
+		if latinOnly {
+			return []string{full, latin, han}
+		}
+	}
+	return []string{full}
+}
+
+func sameMusicCredit(a, b string) bool {
+	if musicArtistKey(a) == musicArtistKey(b) {
+		return true
+	}
+	want, got := musicCreditSeparator.Split(html.UnescapeString(a), -1), musicCreditSeparator.Split(html.UnescapeString(b), -1)
+	if len(want) != len(got) {
+		return false
+	}
+	used := make([]bool, len(got))
+	for _, part := range want {
+		aliases := musicCreditAliases(part)
+		found := false
+		for i, candidate := range got {
+			if used[i] {
+				continue
+			}
+			if slices.ContainsFunc(musicCreditAliases(candidate), func(key string) bool {
+				return key != "" && slices.Contains(aliases, key)
+			}) {
+				found, used[i] = true, true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+
+var musicTitlePunctuation = strings.NewReplacer(".", "", "_", "", "’", "'")
+
+func musicTitleKey(title string) string {
+	return musicKey(musicTitlePunctuation.Replace(cleanMusicName(title)))
+}
+
+func localizedMusicCredit(credit string) string {
+	parts := musicCreditSeparator.Split(credit, -1)
+	for i, part := range parts {
+		aliases := musicCreditAliases(part)
+		if len(aliases) == 3 {
+			parts[i] = aliases[2]
+		}
+	}
+	return strings.Join(parts, " & ")
+}
+
 func musicQueries(title string, previous catalog.MusicMetadata, track catalog.Track, tags scanner.MusicTags) (plugin.Query, []plugin.Query) {
-	title = cleanMusicName(title)
-	original := firstMusicValue(musicQualitySuffix.ReplaceAllString(strings.TrimSpace(title), ""), title)
+	title = strings.TrimRight(cleanMusicName(title), "_ ")
+	original := firstMusicValue(musicQualitySuffix.ReplaceAllString(title, ""), title)
 	name := firstMusicValue(musicTrackNumber.ReplaceAllString(original, ""), original)
 	artist, song, found := strings.Cut(name, " - ")
 	if !found || strings.TrimSpace(artist) == "" || strings.TrimSpace(song) == "" {
@@ -300,26 +401,21 @@ func musicQueries(title string, previous catalog.MusicMetadata, track catalog.Tr
 	if duration <= 0 {
 		duration = tags.DurationMS
 	}
-	credit := firstMusicValue(tags.Artist, previous.Artist, artist)
-	if parts := strings.Split(artist, " _ "); len(parts) > 1 {
-		for i, part := range parts {
-			parts[i] = strings.TrimSpace(part)
-		}
-		for _, part := range parts {
-			if strings.EqualFold(credit, part) || credit == artist {
-				credit = strings.Join(parts, " & ")
-				break
-			}
-		}
-	}
+	credit := musicCreditForQuery(firstMusicValue(tags.Artist, previous.Artist, artist))
+	songTitle := decodeMusicInitials(song)
 	query := plugin.Query{
-		Title: firstMusicValue(tags.Title, song), Author: credit,
+		Title: firstMusicValue(tags.Title, songTitle), Author: credit,
 		ContentType: catalog.ContentMusic, Album: firstMusicValue(tags.Album, previous.AlbumTitle), DurationMS: duration,
 	}
 	var alternatives []plugin.Query
+	if localized := localizedMusicCredit(credit); localized != credit {
+		fallback := query
+		fallback.Author = localized
+		alternatives = append(alternatives, fallback)
+	}
 	if strings.TrimSpace(tags.Title) != "" && strings.TrimSpace(song) != "" && musicKey(song) != musicKey(query.Title) {
 		fallback := query
-		fallback.Title = strings.TrimSpace(song)
+		fallback.Title = strings.TrimSpace(songTitle)
 		alternatives = append(alternatives, fallback)
 	} else if strings.TrimSpace(tags.Title) == "" && (song != name || name != original) {
 		fallback := query
@@ -328,6 +424,12 @@ func musicQueries(title string, previous catalog.MusicMetadata, track catalog.Tr
 			fallback.Title = name
 		}
 		fallback.Author = firstMusicValue(tags.Artist, previous.Artist)
+		alternatives = append(alternatives, fallback)
+	}
+	// Keep a numbered title first. Some local filenames use "(1)" for a copy.
+	if withoutCopy := musicCopySuffix.ReplaceAllString(songTitle, ""); strings.TrimSpace(tags.Title) == "" && withoutCopy != songTitle {
+		fallback := query
+		fallback.Title = withoutCopy
 		alternatives = append(alternatives, fallback)
 	}
 	// An embedded album name may identify an edition the source does not list.
@@ -362,14 +464,37 @@ func musicAlbumKey(workID, pluginID int64, c plugin.Candidate) string {
 	return fmt.Sprintf("work:%d:%q", workID, album)
 }
 
-func matchMusicTrack(query plugin.Query, items []plugin.Candidate) (plugin.Candidate, bool) {
-	title, artist, album := musicKey(query.Title), musicKey(query.Author), musicKey(query.Album)
+type musicMatchStatus int
+
+const (
+	musicNoCandidates musicMatchStatus = iota
+	musicMetadataMismatch
+	musicAmbiguous
+	musicMatched
+)
+
+func (s musicMatchStatus) reason() string {
+	switch s {
+	case musicMetadataMismatch:
+		return "候选的曲名、艺人、专辑或时长与音源不匹配"
+	case musicAmbiguous:
+		return "多个候选版本并列，无法确定对应版本"
+	case musicMatched:
+		return "候选已匹配，但没有可保存的资料"
+	default:
+		return "插件未返回候选歌曲"
+	}
+}
+
+func matchMusicTrack(query plugin.Query, items []plugin.Candidate) (plugin.Candidate, musicMatchStatus) {
+	title, artist, album := musicTitleKey(query.Title), strings.TrimSpace(query.Author), musicKey(query.Album)
 	var best plugin.Candidate
 	bestScore := 0
 	ambiguous := false
 	for _, c := range items {
-		candidateArtist, candidateAlbum := musicKey(c.Author), musicKey(c.Album)
-		if title != musicKey(c.Title) || candidateArtist == "" || (artist != "" && artist != candidateArtist) ||
+		candidateAlbum := musicKey(c.Album)
+		if title != musicTitleKey(c.Title) || musicArtistKey(c.Author) == "" ||
+			(artist != "" && !sameMusicCredit(artist, c.Author)) ||
 			(album != "" && candidateAlbum != "" && album != candidateAlbum) {
 			continue
 		}
@@ -385,9 +510,19 @@ func matchMusicTrack(query plugin.Query, items []plugin.Candidate) (plugin.Candi
 		}
 		if score > bestScore {
 			best, bestScore, ambiguous = c, score, false
-		} else if score == bestScore && (candidateArtist != musicKey(best.Author) || candidateAlbum != musicKey(best.Album) || c.AlbumID != best.AlbumID) {
+		} else if score == bestScore && (!sameMusicCredit(c.Author, best.Author) ||
+			candidateAlbum != musicKey(best.Album) || c.AlbumID != best.AlbumID) {
 			ambiguous = true
 		}
 	}
-	return best, bestScore > 0 && !ambiguous
+	switch {
+	case ambiguous:
+		return best, musicAmbiguous
+	case bestScore > 0:
+		return best, musicMatched
+	case len(items) > 0:
+		return best, musicMetadataMismatch
+	default:
+		return best, musicNoCandidates
+	}
 }

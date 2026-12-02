@@ -31,6 +31,7 @@ type songView struct {
 	AlbumArtist string  `json:"album_artist"`
 	AlbumKey    string  `json:"album_key"`
 	TrackCover  bool    `json:"track_cover"`
+	AudioFormat string  `json:"audio_format,omitempty"`
 }
 
 func viewSong(s catalog.Song) songView {
@@ -39,6 +40,7 @@ func viewSong(s catalog.Song) songView {
 		Title:      displayTrackTitle(s.FilePath, s.Title),
 		DurationMS: s.DurationMS, ByteSize: s.ByteSize,
 		AlbumTitle: s.AlbumTitle, Artist: s.Artist, CoverPath: s.CoverPath, AlbumArtist: s.AlbumArtist, AlbumKey: s.AlbumKey, TrackCover: s.TrackCover,
+		AudioFormat: trackAudioFormat(s.FilePath),
 	}
 }
 

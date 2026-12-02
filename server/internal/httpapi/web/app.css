@@ -980,6 +980,21 @@ main {
 }
 #p-toggle:hover { background: var(--accent); filter: brightness(1.07); }
 
+#p-toggle.is-loading, .now-toggle.is-loading { font-size: 0; }
+.media-spinner,
+#p-toggle.is-loading::before, .now-toggle.is-loading::before {
+  content: "";
+  display: inline-block;
+  box-sizing: border-box;
+  width: 17px;
+  height: 17px;
+  border: 2px solid currentColor;
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+  animation: media-spin .8s linear infinite;
+}
+@keyframes media-spin { to { transform: rotate(1turn); } }
+
 .player-seek { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .player-seek span {
   font-size: 11.5px;
