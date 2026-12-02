@@ -218,6 +218,7 @@ function logout() {
   stopSaving();
   $('#audio').pause();
   $('#audio').removeAttribute('src');
+  if (navigator.mediaSession) navigator.mediaSession.metadata = null;
   showLogin();
 }
 
@@ -349,7 +350,7 @@ const viewLoaders = {
 
 window.addEventListener('popstate', event => {
   if (!state.member) return;
-  clearTimeout(searchTimer);
+  cancelGlobalSearch();
   pendingRoute = event.state || { croon: { view: 'home', type: state.contentType } };
   if (!event.state?.playing && nowPlaying.open) nowPlaying.close();
   routeReplay = routeReplay.catch(() => {}).then(async () => {
@@ -366,7 +367,7 @@ window.addEventListener('popstate', event => {
 
 $$('#nav button').forEach(btn => {
   btn.addEventListener('click', () => {
-    clearTimeout(searchTimer);
+    cancelGlobalSearch();
     ++recentRequest;
     ++musicLibraryRequest;
     viewLoaders[btn.dataset.view]().catch(ex => toast(ex.message));
@@ -473,7 +474,34 @@ async function loadShelf({ navigate = true } = {}) {
 
 let musicLibraryRequest = 0;
 
-async function loadMusicLibrary(tab = state.musicTab || 'songs', artist = null) {
+function bindSearch(input, update, delay) {
+  let timer;
+  let composing = false;
+  const cancel = () => clearTimeout(timer);
+  const schedule = () => {
+    cancel();
+    if (!composing) timer = setTimeout(() => {
+      if (input.isConnected && !input.closest('[hidden]')) {
+        Promise.resolve(update(input.value.trim())).catch(ex => toast(ex.message));
+      }
+    }, delay);
+  };
+  input.addEventListener('compositionstart', () => {
+    composing = true;
+    cancel();
+  });
+  input.addEventListener('compositionend', () => {
+    composing = false;
+    schedule();
+  });
+  input.addEventListener('input', event => {
+    if (event.isComposing) cancel();
+    else schedule();
+  });
+  return cancel;
+}
+
+async function loadMusicLibrary(tab = state.musicTab || 'songs', artist = null, search = null) {
   state.musicTab = tab;
   const request = ++musicLibraryRequest;
   const root = $('#view-shelf');
@@ -491,6 +519,7 @@ async function loadMusicLibrary(tab = state.musicTab || 'songs', artist = null) 
     data = playlists.filter(list => list.title.toLocaleLowerCase().includes(q.toLocaleLowerCase()));
   }
   if (state.contentType !== 'music' || request !== musicLibraryRequest) return;
+  if (search && (!search.isConnected || root.hidden || search.value.trim() !== q)) return;
 
   const names = { songs: "歌曲", albums: "专辑", artists: "歌手", playlists: "歌单" };
   const headings = { songs: "全部歌曲", albums: "全部专辑", artists: "全部歌手", playlists: "全部歌单" };
@@ -504,42 +533,37 @@ async function loadMusicLibrary(tab = state.musicTab || 'songs', artist = null) 
     artists: () => `<div class="artist-grid">${data.map(artistCardHTML).join('')}</div>`,
     playlists: () => `<div class="music-list">${data.map(pl => `<button class="music-playlist-row" data-list="${pl.id}"><strong>${esc(pl.title)}</strong><span class="muted">${htmlText("{0} 首歌曲", pl.item_count)}</span><span aria-hidden="true">›</span></button>`).join('')}</div>`,
   };
-  root.innerHTML = `<div class="page-heading"><h1>${htmlText("音乐库")}</h1>${modeSwitch(true)}</div>
-    <div class="music-tabs" role="group" aria-label="${htmlText("音乐库")}">${Object.entries(names).map(([key, label]) =>
-      `<button data-tab="${key}" class="${activeTab === key ? 'active' : ''}" aria-pressed="${activeTab === key}">${htmlText(label)}</button>`).join('')}</div>
-    <div class="library-tools"><input type="search" id="music-search" value="${esc(q)}" placeholder="${esc(searchHint)}" aria-label="${esc(searchHint)}">
-      ${tab === 'playlists' ? `<button id="create-music-playlist" class="primary">${htmlText("新建歌单")}</button>` : ''}
-    </div>
-    <div class="section-heading"><h2>${esc(heading)}</h2><span class="muted">${htmlText(counts[tab], data.length)}</span></div>
+  const resultsHTML = `<div class="section-heading"><h2>${esc(heading)}</h2><span class="muted">${htmlText(counts[tab], data.length)}</span></div>
     <div id="music-content">${data.length ? content[tab]() : `<p class="empty compact-empty">${htmlText("暂无内容")}</p>`}</div>`;
-  bindMode(root, loadShelf);
-  let timer;
-  $$('[data-tab]', root).forEach(el => el.addEventListener('click', () => {
-    clearTimeout(timer);
-    loadMusicLibrary(el.dataset.tab).catch(ex => toast(ex.message));
-  }));
-  $('#music-search', root).addEventListener('input', e => {
-    clearTimeout(timer);
-    const search = e.currentTarget;
-    timer = setTimeout(async () => {
-      if (!search.isConnected || root.hidden) return;
-      state.musicQuery = search.value.trim();
-      try {
-        await loadMusicLibrary(tab, artist);
-        const input = $('#music-search', root);
-        if (!root.hidden && input && input !== search && state.musicTab === tab) input.focus();
-      } catch (ex) { toast(ex.message); }
+  if (search) {
+    $('#music-results', root).innerHTML = resultsHTML;
+  } else {
+    root.innerHTML = `<div class="page-heading"><h1>${htmlText("音乐库")}</h1>${modeSwitch(true)}</div>
+      <div class="music-tabs" role="group" aria-label="${htmlText("音乐库")}">${Object.entries(names).map(([key, label]) =>
+        `<button data-tab="${key}" class="${activeTab === key ? 'active' : ''}" aria-pressed="${activeTab === key}">${htmlText(label)}</button>`).join('')}</div>
+      <div class="library-tools"><input type="search" id="music-search" value="${esc(q)}" placeholder="${esc(searchHint)}" aria-label="${esc(searchHint)}">
+        ${tab === 'playlists' ? `<button id="create-music-playlist" class="primary">${htmlText("新建歌单")}</button>` : ''}
+      </div>
+      <div id="music-results">${resultsHTML}</div>`;
+    bindMode(root, loadShelf);
+    const input = $('#music-search', root);
+    const cancelSearch = bindSearch(input, value => {
+      state.musicQuery = value;
+      return loadMusicLibrary(tab, artist, input);
     }, 350);
-  });
-  $('#create-music-playlist', root)?.addEventListener('click', () => openPlaylistEditor('music', {
-    afterCreate: () => loadMusicLibrary('playlists'),
-  }).catch(ex => toast(ex.message)));
+    $$('[data-tab]', root).forEach(el => el.addEventListener('click', () => {
+      cancelSearch();
+      loadMusicLibrary(el.dataset.tab).catch(ex => toast(ex.message));
+    }));
+    $('#create-music-playlist', root)?.addEventListener('click', () => openPlaylistEditor('music', {
+      afterCreate: () => loadMusicLibrary('playlists'),
+    }).catch(ex => toast(ex.message)));
+  }
   if (tab === 'songs') bindSongs(root, data);
   $$('[data-music-album]', root).forEach(el => el.addEventListener('click', () => {
     openMusicAlbum(data[Number(el.dataset.musicAlbum)].songs[0]).catch(ex => toast(ex.message));
   }));
   $$('[data-artist]', root).forEach(el => el.addEventListener('click', () => {
-    clearTimeout(timer);
     state.musicQuery = '';
     loadMusicLibrary('songs', data[Number(el.dataset.artist)].name).catch(ex => toast(ex.message));
   }));
@@ -793,20 +817,21 @@ async function resumeItem(item) {
   await openWork(item.work.id);
 
   const pos = item.position || {};
-  const next = pickResume(pos.track_id, pos.offset_ms || 0);
+  const next = pickResume(pos.track_id, pos.offset_ms || 0, pos.finished);
   startPlayback(next.index, next.offset);
 }
 
 // pickResume 决定「继续收听」从哪一章开始。
 // 上次听的那章没读完就原地续上；已经标记已读的话，跳到后面的第一个未读章节，
 // 后面都读完了就往前找，整本都读完则从头开始。
-function pickResume(savedTrackID, savedOffset) {
+function pickResume(savedTrackID, savedOffset, finished = false) {
   if (!state.tracks.length) return { index: 0, offset: 0 };
 
   const idx = state.tracks.findIndex((t) => t.id === savedTrackID);
-  if (idx < 0) return { index: 0, offset: 0 };
+  if (idx < 0 || finished) return { index: Math.max(0, state.tracks.findIndex(t => !state.readMarks.has(t.id))), offset: 0 };
 
-  if (!state.readMarks.has(state.tracks[idx].id)) {
+  const duration = state.tracks[idx].duration_ms;
+  if (!state.readMarks.has(state.tracks[idx].id) && !(duration > 0 && savedOffset >= duration)) {
     return { index: idx, offset: savedOffset || 0 };
   }
 
@@ -1333,56 +1358,6 @@ function renderDetail(detail, collections = state.detailCollections || []) {
   const music = w.content_type === 'music';
   const labels = (detail.labels || []).map((l) => `<span class="muted">#${esc(l)}</span>`).join(' ');
 
-  const allTracks = orderedTracks().map((track, index) => ({
-    track, index, number: state.chapterEdit ? index + 1 : chapterNo(track, index),
-  }));
-  const query = state.detailQuery || '';
-  const compactQuery = query.normalize('NFKC').replace(/\s+/g, '').toLowerCase();
-  const filteredTracks = state.chapterEdit || !query ? allTracks : allTracks.filter(({ track, number }) => {
-    if (music) return track.title.toLowerCase().includes(query.toLowerCase());
-    if (/^\d+$/.test(compactQuery)) return number === Number(compactQuery);
-    return chapterText(number).normalize('NFKC').replace(/\s+/g, '').toLowerCase().includes(compactQuery);
-  });
-  const pages = Math.max(1, Math.ceil(filteredTracks.length / 40));
-  state.detailPage = Math.min(state.detailPage || 0, pages - 1);
-  const visibleTracks = state.chapterEdit ? filteredTracks : filteredTracks.slice(state.detailPage * 40, (state.detailPage + 1) * 40);
-  const tracksHTML = visibleTracks.map(({ track: t, index: i, number }) => {
-    const read = state.readMarks.has(t.id);
-    if (state.chapterEdit) {
-      return `
-      <div class="track editing${read ? ' read' : ''}" data-i="${i}" data-track="${t.id}">
-        <input type="checkbox" class="pick-ch" data-ch="${t.id}"${read ? ' checked' : ''}>
-        <span class="track-idx">${number}</span>
-        ${music
-          ? `<input class="ch-title" data-title="${t.id}" value="${esc(state.chapterDraft.titles.get(t.id) ?? t.title)}">`
-          : `<span class="track-title">${esc(chapterText(number))}</span>`}
-        <span class="track-dur">${fmtDur(t.duration_ms)}</span>
-        <span class="ch-move">
-          <button class="ghost" data-move="${t.id}" data-dir="-1" title="${htmlText("上移")}"${i === 0 ? ' disabled' : ''}>↑</button>
-          <button class="ghost" data-move="${t.id}" data-dir="1" title="${htmlText("下移")}"${i === state.tracks.length - 1 ? ' disabled' : ''}>↓</button>
-        </span>
-      </div>`;
-    }
-    return `
-      <div class="track${read ? ' read' : ''}" data-i="${i}" data-track="${t.id}">
-        <span class="track-idx">${number}</span>
-        <span class="track-title">${esc(music ? t.title : chapterText(number))}${read ? "<span class=\"read-tag\">" + htmlText("已读") + "</span>" : ''}</span>
-        <span class="track-dur">${fmtDur(t.duration_ms)}</span>
-        <button class="ghost" data-play="${i}">${htmlText("播放")}</button>
-      </div>`;
-  }).join('');
-
-  const chapterBar = `
-    <div class="chapter-bar">
-      <button id="toggle-chapter-edit" class="ghost">${state.chapterEdit ? tr("完成") : tr("编辑")}</button>
-      ${state.chapterEdit ? `
-        <span class="muted" id="ch-count">${htmlText("已选 0 章")}</span>
-        <button id="mark-read">${htmlText("标记已读")}</button>
-        <button id="mark-unread">${htmlText("取消已读")}</button>
-        <button id="select-all-chapters" class="ghost">${htmlText("全选")}</button>
-      ` : `<span class="muted">${music ? htmlText("{0} 首歌曲", state.tracks.length) : htmlText("{0} 章已读", `${state.readMarks.size} / ${state.tracks.length}`)}</span>`}
-    </div>`;
-
   const root = $('#view-detail');
   root.innerHTML = `
     <button id="detail-back" class="text-button">${htmlText("← 返回媒体库")}</button>
@@ -1416,12 +1391,8 @@ function renderDetail(detail, collections = state.detailCollections || []) {
         ${state.member.admin && music ? scrapeProgressHTML('music', w.id) : ''}
       </div>
     </div>
-    <div class="section-heading detail-list-heading"><h2>${music ? tr("歌曲列表") : tr("章节目录")}</h2><span class="muted">${htmlText(music ? "{0} 首歌曲" : "{0} 章", filteredTracks.length)}</span><input id="detail-search" value="${esc(state.detailQuery || '')}" placeholder="${htmlText(music ? "搜索歌曲" : "搜索章节")}" ${state.chapterEdit ? 'disabled' : ''}></div>
-    <div class="panel" style="padding:0;overflow:hidden">
-      ${chapterBar}
-      ${tracksHTML || "<p class=\"empty\">" + htmlText("没有匹配的音轨") + "</p>"}
-      ${!state.chapterEdit && pages > 1 ? `<div class="detail-pagination"><button id="detail-prev" ${state.detailPage === 0 ? 'disabled' : ''}>${htmlText("上一页")}</button><span>${state.detailPage + 1} / ${pages}</span><button id="detail-next" ${state.detailPage + 1 >= pages ? 'disabled' : ''}>${htmlText("下一页")}</button></div>` : ''}
-    </div>
+    <div class="section-heading detail-list-heading"><h2>${music ? tr("歌曲列表") : tr("章节目录")}</h2><span class="muted"></span><input id="detail-search" value="${esc(state.detailQuery || '')}" placeholder="${htmlText(music ? "搜索歌曲" : "搜索章节")}" ${state.chapterEdit ? 'disabled' : ''}></div>
+    <div id="detail-tracks" class="panel" style="padding:0;overflow:hidden"></div>
   `;
 
   if (!music) renderEbookLinks(w.id);
@@ -1439,21 +1410,18 @@ function renderDetail(detail, collections = state.detailCollections || []) {
   });
   renderScrapeProgress();
   $('#detail-back').addEventListener('click', () => loadShelf().catch((ex) => toast(ex.message)));
-  let detailTimer;
-  $('#detail-search').addEventListener('input', (event) => {
-    const value = event.target.value;
-    clearTimeout(detailTimer);
-    detailTimer = setTimeout(() => { state.detailQuery = value.trim(); state.detailPage = 0; renderDetail(detail, state.detailCollections); const input = $('#detail-search'); input.focus(); input.setSelectionRange(input.value.length, input.value.length); }, 300);
-  });
-  $('#detail-prev')?.addEventListener('click', () => { state.detailPage--; renderDetail(detail, state.detailCollections); });
-  $('#detail-next')?.addEventListener('click', () => { state.detailPage++; renderDetail(detail, state.detailCollections); });
+  bindSearch($('#detail-search', root), value => {
+    state.detailQuery = value;
+    state.detailPage = 0;
+    renderDetailTracks(detail);
+  }, 250);
   $('#play-from-start').addEventListener('click', () => startPlayback(0, 0));
 
   const resumeBtn = $('#play-resume');
   if (resumeBtn) {
     resumeBtn.addEventListener('click', () => {
       const pos = state.position || {};
-      const next = pickResume(pos.track_id, pos.offset_ms || 0);
+      const next = pickResume(pos.track_id, pos.offset_ms || 0, pos.finished);
       startPlayback(next.index, next.offset);
     });
   }
@@ -1562,6 +1530,71 @@ function renderDetail(detail, collections = state.detailCollections || []) {
     });
   }
 
+  renderDetailTracks(detail);
+}
+
+function renderDetailTracks(detail) {
+  const music = detail.work.content_type === 'music';
+  const allTracks = orderedTracks().map((track, index) => ({
+    track, index, number: state.chapterEdit ? index + 1 : chapterNo(track, index),
+  }));
+  const query = state.detailQuery || '';
+  const compactQuery = query.normalize('NFKC').replace(/\s+/g, '').toLowerCase();
+  const filteredTracks = state.chapterEdit || !query ? allTracks : allTracks.filter(({ track, number }) => {
+    if (music) return track.title.toLowerCase().includes(query.toLowerCase());
+    if (/^\d+$/.test(compactQuery)) return number === Number(compactQuery);
+    return chapterText(number).normalize('NFKC').replace(/\s+/g, '').toLowerCase().includes(compactQuery);
+  });
+  const pages = Math.max(1, Math.ceil(filteredTracks.length / 40));
+  state.detailPage = Math.min(state.detailPage || 0, pages - 1);
+  const visibleTracks = state.chapterEdit ? filteredTracks : filteredTracks.slice(state.detailPage * 40, (state.detailPage + 1) * 40);
+  const tracksHTML = visibleTracks.map(({ track: t, index: i, number }) => {
+    const read = state.readMarks.has(t.id);
+    if (state.chapterEdit) {
+      return `
+      <div class="track editing${read ? ' read' : ''}" data-i="${i}" data-track="${t.id}">
+        <input type="checkbox" class="pick-ch" data-ch="${t.id}"${read ? ' checked' : ''}>
+        <span class="track-idx">${number}</span>
+        ${music
+          ? `<input class="ch-title" data-title="${t.id}" value="${esc(state.chapterDraft.titles.get(t.id) ?? t.title)}">`
+          : `<span class="track-title">${esc(chapterText(number))}</span>`}
+        <span class="track-dur">${fmtDur(t.duration_ms)}</span>
+        <span class="ch-move">
+          <button class="ghost" data-move="${t.id}" data-dir="-1" title="${htmlText("上移")}"${i === 0 ? ' disabled' : ''}>↑</button>
+          <button class="ghost" data-move="${t.id}" data-dir="1" title="${htmlText("下移")}"${i === state.tracks.length - 1 ? ' disabled' : ''}>↓</button>
+        </span>
+      </div>`;
+    }
+    return `
+      <div class="track${read ? ' read' : ''}" data-i="${i}" data-track="${t.id}">
+        <span class="track-idx">${number}</span>
+        <span class="track-title">${esc(music ? t.title : chapterText(number))}${read ? "<span class=\"read-tag\">" + htmlText("已读") + "</span>" : ''}</span>
+        <span class="track-dur">${fmtDur(t.duration_ms)}</span>
+        <button class="ghost" data-play="${i}">${htmlText("播放")}</button>
+      </div>`;
+  }).join('');
+
+  const chapterBar = `
+    <div class="chapter-bar">
+      <button id="toggle-chapter-edit" class="ghost">${state.chapterEdit ? tr("完成") : tr("编辑")}</button>
+      ${state.chapterEdit ? `
+        <span class="muted" id="ch-count">${htmlText("已选 0 章")}</span>
+        <button id="mark-read">${htmlText("标记已读")}</button>
+        <button id="mark-unread">${htmlText("取消已读")}</button>
+        <button id="select-all-chapters" class="ghost">${htmlText("全选")}</button>
+      ` : `${music ? '' : `<button id="mark-read-through">${htmlText("按集数标记已读")}</button>`}<span class="muted">${music ? htmlText("{0} 首歌曲", state.tracks.length) : htmlText("{0} 章已读", `${state.readMarks.size} / ${state.tracks.length}`)}</span>`}
+    </div>`;
+
+  const root = $('#detail-tracks');
+  $('.detail-list-heading .muted', $('#view-detail')).textContent =
+    tr(music ? "{0} 首歌曲" : "{0} 章", filteredTracks.length);
+  root.innerHTML = `
+      ${chapterBar}
+      ${tracksHTML || "<p class=\"empty\">" + htmlText("没有匹配的音轨") + "</p>"}
+      ${!state.chapterEdit && pages > 1 ? `<div class="detail-pagination"><button id="detail-prev" ${state.detailPage === 0 ? 'disabled' : ''}>${htmlText("上一页")}</button><span>${state.detailPage + 1} / ${pages}</span><button id="detail-next" ${state.detailPage + 1 >= pages ? 'disabled' : ''}>${htmlText("下一页")}</button></div>` : ''}
+  `;
+  $('#detail-prev', root)?.addEventListener('click', () => { state.detailPage--; renderDetailTracks(detail); });
+  $('#detail-next', root)?.addEventListener('click', () => { state.detailPage++; renderDetailTracks(detail); });
   $$('.track', root).forEach((row) => {
     row.addEventListener('click', (e) => {
       if (!state.chapterEdit) {
@@ -1588,6 +1621,7 @@ function renderDetail(detail, collections = state.detailCollections || []) {
   });
 
   bindChapterBar(root, detail);
+  if (state.playback) highlightTrack(state.playback.index);
 }
 
 function syncChapterCount() {
@@ -1612,6 +1646,22 @@ function bindChapterBar(root, detail) {
       renderDetail(detail, state.detailCollections || []);
     });
   }
+
+  $('#mark-read-through', root)?.addEventListener('click', () => {
+    showModal(`<form id="mark-through-form"><h3>${htmlText("按集数标记已读")}</h3>
+      <label>${htmlText("集数（包含该集）")} <input id="mark-through-number" type="number" min="1" step="1" required autofocus></label>
+      <div class="scrape-footer"><button type="button" data-cancel>${htmlText("取消")}</button><button class="primary">${htmlText("标记已读")}</button></div></form>`, modal => {
+      $('[data-cancel]', modal).onclick = () => modal.remove();
+      $('#mark-through-form', modal).onsubmit = async event => {
+        event.preventDefault();
+        const count = $('#mark-through-number', modal).valueAsNumber;
+        const ids = state.tracks.filter((track, index) => chapterNo(track, index) <= count && !state.readMarks.has(track.id)).map(track => track.id);
+        modal.remove();
+        if (ids.length) await setChaptersRead(detail, true, ids);
+        else toast(tr("已标记 {0} 章为已读", 0));
+      };
+    });
+  });
 
   const markRead = $('#mark-read', root);
   if (markRead) markRead.addEventListener('click', () => setChaptersRead(detail, true));
@@ -1698,22 +1748,27 @@ async function saveChapterEdit(detail) {
   await openWork(detail.work.id);
 }
 
-async function setChaptersRead(detail, read) {
-  const ids = $$('.pick-ch').filter((b) => b.checked).map((b) => Number(b.dataset.ch));
+async function setChaptersRead(detail, read, ids = $$('.pick-ch').filter(b => b.checked).map(b => Number(b.dataset.ch))) {
   if (!ids.length) return toast(tr("先勾选章节"));
 
-  try {
-    await Promise.all(ids.map((id) => api(
+  const marks = state.readMarks;
+  let failed = 0;
+  for (let offset = 0; offset < ids.length; offset += 6) {
+    const batch = ids.slice(offset, offset + 6);
+    const results = await Promise.allSettled(batch.map(id => api(
       `/works/${detail.work.id}/read-marks/${id}`,
       { method: read ? 'PUT' : 'DELETE' },
     )));
-
-    ids.forEach((id) => (read ? state.readMarks.add(id) : state.readMarks.delete(id)));
-    toast(read ? tr("已标记 {0} 章为已读", (ids.length)) : tr("已取消 {0} 章的已读", (ids.length)));
-    renderDetail(detail, state.detailCollections || []);
-  } catch (ex) {
-    toast(ex.message);
+    results.forEach((result, index) => {
+      if (result.status === 'rejected') failed++;
+      else if (read) marks.add(batch[index]);
+      else marks.delete(batch[index]);
+    });
   }
+  const count = ids.length - failed;
+  toast(read ? tr("已标记 {0} 章为已读", count) : tr("已取消 {0} 章的已读", count));
+  if (failed) toast(tr("{0} 章更新失败", failed));
+  if (state.view === 'detail' && state.readMarks === marks) renderDetailTracks(detail);
 }
 
 /* ---------- 播放 ---------- */
@@ -1743,6 +1798,14 @@ function playingSong(playback) {
   };
 }
 
+function publishPlaybackArtwork(title, artist, album, path) {
+  if (!navigator.mediaSession || typeof MediaMetadata !== 'function') return;
+  const artwork = path
+    ? [{ src: new URL(path + '?token=' + encodeURIComponent(state.token), document.baseURI).href }]
+    : [];
+  navigator.mediaSession.metadata = new MediaMetadata({ title, artist, album, artwork });
+}
+
 function renderPlayerDetails(playback) {
   const music = playback.work.content_type === 'music';
   const cover = $('#p-cover');
@@ -1753,12 +1816,16 @@ function renderPlayerDetails(playback) {
     const song = playingSong(playback);
     title.textContent = song.title;
     $('#p-chapter').textContent = [song.artist || tr("未知歌手"), song.album_title].filter(Boolean).join(' · ');
+    if (!podcastPlayback) publishPlaybackArtwork(song.title, song.artist, song.album_title,
+      song.track_cover ? `tracks/${song.id}/cover` : song.cover_path ? `works/${song.work_id}/cover` : null);
     const artwork = songCoverHTML(song, 'cover player-song-cover', 'span');
     if (cover.innerHTML !== artwork) cover.innerHTML = artwork;
   } else {
     const {work, tracks, index} = playback;
     title.textContent = bookLine(work);
     $('#p-chapter').textContent = chapterText(chapterNo(tracks[index], index), work.track_count || tracks.length);
+    if (!podcastPlayback) publishPlaybackArtwork(work.title, work.author || '', $('#p-chapter').textContent,
+      work.cover_path ? `works/${work.id}/cover` : null);
     cover.replaceChildren();
   }
   title.title = title.textContent;
@@ -1859,8 +1926,10 @@ async function savePosition(finished = false) {
   if (!playback) return;
   const track = playback.tracks[playback.index];
   if (!track) return;
-  const offset = Math.max(0, Math.floor(audio.currentTime * 1000));
-  finished = finished || audio.ended;
+  const ended = finished || audio.ended;
+  const next = ended && playback.work.content_type === 'audiobook' ? playback.tracks[playback.index + 1] : null;
+  const offset = next ? 0 : Math.max(0, Math.floor(audio.currentTime * 1000));
+  finished = ended && !next;
   const isIPad = /Mac/i.test(navigator.platform || '') && navigator.maxTouchPoints > 1;
   const operation = async () => {
   if (playback.conflict) return;
@@ -1868,7 +1937,7 @@ async function savePosition(finished = false) {
     const res = await fetch(`works/${playback.work.id}/position`, {
       method: 'PUT',
       headers: { Authorization: 'Bearer ' + state.token, 'Content-Type': 'application/json', 'Accept-Language': croonLanguage },
-      body: JSON.stringify({ track_id: track.id, offset_ms: offset, revision: playback.position ? playback.position.revision : 0, finished, client_type: 'croon', ...(isIPad ? { platform: 'iPad' } : {}) }),
+      body: JSON.stringify({ track_id: (next || track).id, offset_ms: offset, revision: playback.position ? playback.position.revision : 0, finished, client_type: 'croon', ...(isIPad ? { platform: 'iPad' } : {}) }),
     });
     if (res.status === 409) {
       const data = await res.json();
@@ -1948,7 +2017,7 @@ audio.addEventListener('play', () => {
 audio.addEventListener('pause', () => {
   $('#p-toggle').textContent = '▶';
   syncNowControls();
-  savePosition();
+  if (!audio.ended) savePosition();
 });
 
 audio.addEventListener('timeupdate', () => {
@@ -1981,15 +2050,16 @@ $('#p-seek').addEventListener('change', () => {
 
 audio.addEventListener('ended', () => {
   const playback = state.playback;
-  savePosition(true).then(() => {
-    if (!playback || state.playback !== playback) return;
-    if (playback.work.content_type === 'audiobook' && playback.index === playback.tracks.length - 1) {
-      stopSaving();
-      if (currentRoute?.view === 'home') loadHome().catch(() => {});
-      return;
-    }
-    return movePlayback(1, true);
-  });
+  if (!playback) return;
+  const saved = savePosition(true);
+  if (playback.work.content_type === 'audiobook' && playback.index === playback.tracks.length - 1) {
+    stopSaving();
+    saved.then(() => {
+      if (state.playback === playback && currentRoute?.view === 'home') loadHome().catch(() => {});
+    });
+    return;
+  }
+  void movePlayback(1, true);
 });
 
 $('#p-rate').addEventListener('change', () => {
@@ -2183,20 +2253,18 @@ window.addEventListener('beforeunload', () => {
 
 /* ---------- 搜索 ---------- */
 
-let searchTimer = null;
-$('#search').addEventListener('input', () => {
-  clearTimeout(searchTimer);
-  searchTimer = setTimeout(async () => {
-    const q = $('#search').value.trim();
-    if (state.contentType === 'music') { state.musicQuery = q; return loadMusicLibrary('songs'); }
-    if (!q) return loadShelf();
+const cancelGlobalSearch = bindSearch($('#search'), async q => {
+  if (state.contentType === 'music') {
+    state.musicQuery = q;
+    return loadMusicLibrary('songs');
+  }
+  if (!q) return loadShelf();
+  await searchBooks(q, currentRoute);
+}, 260);
 
-    await searchBooks(q).catch(ex => toast(ex.message));
-  }, 260);
-});
-
-async function searchBooks(q) {
+async function searchBooks(q, route) {
   const data = await api('/works?limit=120&content_type=audiobook&sort=recent&q=' + encodeURIComponent(q));
+  if (route && (currentRoute !== route || $('#search').value.trim() !== q)) return;
   const root = $('#view-shelf');
   root.innerHTML = data.works.length
     ? '<div class="grid">' + data.works.map(w => cardHTML(w)).join('') + '</div>'

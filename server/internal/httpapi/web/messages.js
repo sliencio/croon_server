@@ -1,6 +1,9 @@
 // Text catalogs keyed by the Simplified Chinese source message.
 const croonMessages = {
   "en": {
+    "按集数标记已读": "Mark through an episode",
+    "集数（包含该集）": "Episode number (inclusive)",
+    "{0} 章更新失败": "Failed to update {0} chapters",
     "开头位置": "At start",
     "中途位置": "In progress",
     "结尾位置": "At end",
@@ -3855,6 +3858,9 @@ const croonMessages = {
     "{0} 分钟": "{0} Min.",
   },
   "zh-Hant": {
+    "按集数标记已读": "按集數標記已讀",
+    "集数（包含该集）": "集數（包含該集）",
+    "{0} 章更新失败": "{0} 章更新失敗",
     "开头位置": "開頭位置",
     "中途位置": "中途位置",
     "结尾位置": "結尾位置",
