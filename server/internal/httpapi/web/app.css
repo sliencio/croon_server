@@ -480,9 +480,22 @@ main {
   position: absolute;
   inset-inline: 0;
   bottom: 0;
+  padding-top: 12px;
+  pointer-events: none;
+  background: linear-gradient(transparent, rgb(0 0 0 / 75%));
+}
+.shelf-progress-percent {
+  display: block;
+  padding: 0 8px 4px;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+.shelf-cover-progress > .progress-track {
   margin: 0;
   border-radius: 0;
-  background: rgb(0 0 0 / 55%);
+  background: rgb(255 255 255 / 28%);
 }
 
 /* 书架顶部操作条 + 分区标题 */

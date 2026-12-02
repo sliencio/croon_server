@@ -7,7 +7,7 @@ import (
 )
 
 // WorksInCollection 列出某个系列下的作品。
-func (r *Repo) WorksInCollection(ctx context.Context, collectionID int64, sourceIDs []int64, contentType string, limit, offset int) ([]Work, int, error) {
+func (r *Repo) WorksInCollection(ctx context.Context, collectionID int64, sourceIDs []int64, contentType string, limit, offset int, memberID int64) ([]Work, int, error) {
 	clause, filterArgs := sourceClause(sourceIDs)
 	ctClause, ctArgs := contentTypeClause(contentType)
 	clause += ctClause
@@ -21,12 +21,12 @@ func (r *Repo) WorksInCollection(ctx context.Context, collectionID int64, source
 		return nil, 0, err
 	}
 
-	args := append([]any{collectionID}, filterArgs...)
+	args := append([]any{memberID, collectionID}, filterArgs...)
 	args = append(args, limit, offset)
 
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT `+workColumnsAliased+`
-		 FROM works w
+		`SELECT `+workColumnsAliased+shelfProgressColumns+`
+		 FROM works w`+shelfProgressJoin+`
 		 WHERE w.collection_id = ?`+clause+`
 		 ORDER BY w.series_order IS NULL, w.series_order, w.title, w.id
 		 LIMIT ? OFFSET ?`, args...)
@@ -38,7 +38,7 @@ func (r *Repo) WorksInCollection(ctx context.Context, collectionID int64, source
 	out := []Work{}
 	for rows.Next() {
 		var w Work
-		if err := scanAliasedWork(rows, &w); err != nil {
+		if err := scanShelfWork(rows, &w, true); err != nil {
 			return nil, 0, err
 		}
 		out = append(out, w)

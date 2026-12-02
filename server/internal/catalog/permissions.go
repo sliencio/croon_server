@@ -6,6 +6,36 @@ import (
 	"strings"
 )
 
+const shelfProgressColumns = `, COALESCE(l.touched_at, a.touched_at),
+	COALESCE(t.ordinal, 0), COALESCE(l.offset_ms, a.offset_ms, 0), COALESCE(l.finished, 0),
+	COALESCE((SELECT SUM(p.duration_ms) FROM tracks p WHERE p.work_id = w.id
+	AND (p.ordinal < t.ordinal OR (p.ordinal = t.ordinal AND p.id < t.id))), 0)`
+
+const shelfProgressJoin = ` CROSS JOIN (SELECT ? AS member_id) viewer
+	LEFT JOIN listening l ON l.work_id = w.id AND l.member_id = viewer.member_id
+	LEFT JOIN listening_activity a ON l.work_id IS NULL AND a.member_id = viewer.member_id AND a.event_id = (
+		SELECT h.event_id FROM tracks ht JOIN listening_activity h ON h.track_id = ht.id
+		WHERE ht.work_id = w.id AND h.member_id = viewer.member_id
+		ORDER BY h.touched_at DESC, h.event_id DESC LIMIT 1)
+	LEFT JOIN tracks t ON t.id = COALESCE(l.track_id, a.track_id) AND t.work_id = w.id`
+
+func scanShelfWork(rows *sql.Rows, work *Work, withProgress bool) error {
+	if !withProgress {
+		return scanAliasedWork(rows, work)
+	}
+	var stamp sql.NullString
+	var progress ShelfProgress
+	if err := scanAliasedWork(rows, work, &stamp, &progress.Ordinal, &progress.OffsetMS,
+		&progress.Finished, &progress.CompletedMS); err != nil {
+		return err
+	}
+	if stamp.Valid {
+		progress.TouchedAt = stamp.String
+		work.ShelfProgress = &progress
+	}
+	return nil
+}
+
 // WorksList 是「按媒体源过滤」的作品查询。sourceIDs 为 nil 表示不限制；
 // 非 nil 时只返回这些源下的作品（空切片会直接返回空结果）。
 // contentType 为空表示不按内容类型筛选。
@@ -64,12 +94,9 @@ func (r *Repo) WorksList(ctx context.Context, query string, sourceIDs []int64, c
 	columns, from, order := workColumnsAliased, " FROM works w", "w.id DESC"
 	withProgress := len(recentMember) > 0
 	if withProgress {
-		columns += `, l.touched_at, COALESCE(t.ordinal, 0), COALESCE(l.offset_ms, 0),
-			COALESCE(l.finished, 0), COALESCE((SELECT SUM(p.duration_ms) FROM tracks p
-			WHERE p.work_id = w.id AND (p.ordinal < t.ordinal OR (p.ordinal = t.ordinal AND p.id < t.id))), 0)`
-		from += ` LEFT JOIN listening l ON l.work_id = w.id AND l.member_id = ?
-			LEFT JOIN tracks t ON t.id = l.track_id AND t.work_id = w.id`
-		order = "l.touched_at DESC, w.id DESC"
+		columns += shelfProgressColumns
+		from += shelfProgressJoin
+		order = "COALESCE(l.touched_at, a.touched_at) DESC, w.id DESC"
 		args = append([]any{recentMember[0]}, args...)
 	}
 	args = append(args, limit, offset)
@@ -83,18 +110,8 @@ func (r *Repo) WorksList(ctx context.Context, query string, sourceIDs []int64, c
 	out := []Work{}
 	for rows.Next() {
 		var w Work
-		var stamp sql.NullString
-		var progress ShelfProgress
-		var tail []any
-		if withProgress {
-			tail = []any{&stamp, &progress.Ordinal, &progress.OffsetMS, &progress.Finished, &progress.CompletedMS}
-		}
-		if err := scanAliasedWork(rows, &w, tail...); err != nil {
+		if err := scanShelfWork(rows, &w, withProgress); err != nil {
 			return nil, 0, err
-		}
-		if stamp.Valid {
-			progress.TouchedAt = stamp.String
-			w.ShelfProgress = &progress
 		}
 		out = append(out, w)
 	}

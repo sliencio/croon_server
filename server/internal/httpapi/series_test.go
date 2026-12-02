@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestAutoGroupSeries(t *testing.T) {
@@ -73,17 +74,48 @@ func TestAutoGroupSeries(t *testing.T) {
 		t.Fatalf("work_count = %d, want 2", cols.Collections[0].WorkCount)
 	}
 
-	works := h.doJSON(t, http.MethodGet,
-		"/collections/"+itoa(cols.Collections[0].ID)+"/works", nil, token)
-	detail := decode[struct {
+	worksPath := "/collections/" + itoa(cols.Collections[0].ID) + "/works"
+	type seriesPage struct {
 		Works []struct {
-			Title string `json:"title"`
+			ID       int64 `json:"id"`
+			Progress *struct {
+				Ordinal  int   `json:"chapter_ordinal"`
+				OffsetMS int64 `json:"offset_ms"`
+			} `json:"shelf_progress"`
 		} `json:"works"`
 		Total int `json:"total"`
-	}](t, works)
+	}
+	detail := decode[seriesPage](t, h.doJSON(t, http.MethodGet, worksPath, nil, token))
 
 	if detail.Total != 2 || len(detail.Works) != 2 {
 		t.Fatalf("collection works = %d, want 2", detail.Total)
+	}
+	workID := detail.Works[0].ID
+	tracks := decode[struct {
+		Tracks []struct {
+			ID int64 `json:"id"`
+		} `json:"tracks"`
+	}](t, h.doJSON(t, http.MethodGet, "/works/"+itoa(workID)+"/tracks", nil, token))
+	if len(tracks.Tracks) != 1 {
+		t.Fatalf("work %d tracks = %d, want 1", workID, len(tracks.Tracks))
+	}
+	now := time.Now().UTC()
+	activity := h.doJSON(t, http.MethodPut, "/history/activity/0123456789abcdef0123456789abcdef", map[string]any{
+		"work_id": workID, "track_id": tracks.Tracks[0].ID,
+		"started_at": now.Add(-time.Second), "touched_at": now,
+		"offset_ms": 1200, "listened_ms": 1000,
+	}, token)
+	if activity.StatusCode != http.StatusNoContent {
+		t.Fatalf("write activity status = %d", activity.StatusCode)
+	}
+	for _, path := range []string{worksPath, "/works?content_type=audiobook&sort=recent&limit=2"} {
+		page := decode[seriesPage](t, h.doJSON(t, http.MethodGet, path, nil, token))
+		if len(page.Works) != 2 || page.Works[0].ID != workID || page.Works[1].Progress != nil {
+			t.Fatalf("%s: unexpected works %+v", path, page.Works)
+		}
+		if progress := page.Works[0].Progress; progress == nil || progress.Ordinal != 1 || progress.OffsetMS != 1200 {
+			t.Fatalf("%s: unexpected shelf progress %+v", path, progress)
+		}
 	}
 
 	dir := filepath.Join(root, "盗墓笔记3之云顶天宫")

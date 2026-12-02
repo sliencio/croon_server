@@ -457,7 +457,7 @@ func (s *Server) listCollectionWorks(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	works, total, err := s.catalog.WorksInCollection(r.Context(), id, filter, contentType, limit, offset)
+	works, total, err := s.catalog.WorksInCollection(r.Context(), id, filter, contentType, limit, offset, p.MemberID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "could not list collection works")
 		return

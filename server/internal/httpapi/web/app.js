@@ -850,7 +850,10 @@ function shelfProgressBar(work, progress = work.shelf_progress) {
     : progress.chapter_ordinal > 0 && work.track_count > 0
       ? Math.min(100, progress.chapter_ordinal / work.track_count * 100) : null;
   return pct == null ? '' :
-    `<div class="progress-track shelf-cover-progress" role="progressbar" aria-valuenow="${Math.round(pct)}"><div class="progress-fill" style="width:${pct}%"></div></div>`;
+    `<div class="shelf-cover-progress">
+      <span class="shelf-progress-percent" aria-hidden="true">${pct > 0 && pct < 1 ? '&lt;1%' : Math.floor(pct) + '%'}</span>
+      <div class="progress-track" role="progressbar" aria-label="${htmlText("播放进度")}" aria-valuenow="${pct}"><div class="progress-fill" style="width:${pct}%"></div></div>
+    </div>`;
 }
 
 function shelfProgressLabel(progress) {
