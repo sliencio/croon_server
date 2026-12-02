@@ -821,12 +821,12 @@ function pickResume(savedTrackID, savedOffset) {
 
 /* ---------- 书架 / 收藏 / 最近 ---------- */
 
-function coverHTML(work, className = 'cover', tag = 'div') {
+function coverHTML(work, className = 'cover', tag = 'div', overlay = '') {
   if (work.cover_path) {
-    return `<${tag} class="${className}"><img src="works/${work.id}/cover?token=${encodeURIComponent(state.token)}" alt=""></${tag}>`;
+    return `<${tag} class="${className}"><img src="works/${work.id}/cover?token=${encodeURIComponent(state.token)}" alt="">${overlay}</${tag}>`;
   }
   const initial = esc((work.title || '?').slice(0, 1));
-  return `<${tag} class="${className}">${initial}</${tag}>`;
+  return `<${tag} class="${className}">${initial}${overlay}</${tag}>`;
 }
 
 function cardHTML(work, progress, selectable = false) {
@@ -835,25 +835,30 @@ function cardHTML(work, progress, selectable = false) {
   return `
     <article class="card${selectable ? ' selectable' : ''}" data-id="${work.id}">
       ${selectable ? `<input type="checkbox" class="pick" data-pick="${work.id}">` : ''}
-      ${coverHTML(work)}
+      ${coverHTML(work, 'cover shelf-cover', 'div', shelfProgressBar(work, progress))}
       <div class="card-body">
         <div class="card-title" title="${esc(work.title)}">${esc(work.title)}</div>
         <div class="card-meta">${esc(work.author || tr("未知作者"))} · ${htmlText(work.content_type === 'music' ? "{0} 首歌曲" : "{0} 章", work.track_count)}</div>
-        ${shelfProgressHTML(work, progress)}
+        ${shelfProgressLabel(progress)}
       </div>
     </article>`;
 }
 
-function shelfProgressHTML(work, progress = work.shelf_progress) {
+function shelfProgressBar(work, progress = work.shelf_progress) {
   if (!progress) return '';
   const pct = progress.finished ? 100
     : progress.chapter_ordinal > 0 && work.track_count > 0
       ? Math.min(100, progress.chapter_ordinal / work.track_count * 100) : null;
+  return pct == null ? '' :
+    `<div class="progress-track shelf-cover-progress" role="progressbar" aria-valuenow="${Math.round(pct)}"><div class="progress-fill" style="width:${pct}%"></div></div>`;
+}
+
+function shelfProgressLabel(progress) {
+  if (!progress) return '';
   const label = progress.finished ? htmlText("已听完")
     : [progress.chapter_ordinal > 0 ? htmlText("第 {0} 集", progress.chapter_ordinal) : '',
       fmtDur(progress.offset_ms)].filter(Boolean).join(' · ');
-  return `<div class="card-meta">${label}</div>${pct == null ? '' :
-    `<div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>`}`;
+  return `<div class="card-meta">${label}</div>`;
 }
 
 function bindCards(root, { selectable = false } = {}) {
@@ -902,14 +907,15 @@ function seriesCardHTML(group) {
 
   return `
     <article class="card series-card" data-series="${group.collection.id}">
-      <div class="cover series-cover">
+      <div class="cover series-cover shelf-cover">
         ${cover}
+        ${shelfProgressBar(first)}
         <span class="series-chip" title="${htmlText("系列 · {0} 部", (count))}">▤ ${count}</span>
       </div>
       <div class="card-body">
         <div class="card-title" title="${esc(group.collection.title)}">${esc(group.collection.title)}</div>
         <div class="card-meta">${htmlText("{0} 部 · 系列", (count))}</div>
-        ${shelfProgressHTML(first)}
+        ${shelfProgressLabel(first.shelf_progress)}
       </div>
     </article>`;
 }
