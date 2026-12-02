@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"html"
 	"log/slog"
 	"net/http"
 	"regexp"
@@ -228,6 +229,18 @@ func (s *Server) scrapeMusicTrack(w http.ResponseWriter, r *http.Request) {
 var musicTrackNumber = regexp.MustCompile(`^\s*[0-9]{1,3}(?:[._-]\s*|\s+-\s+)\s*`)
 var musicBareNumber = regexp.MustCompile(`^[0-9]{1,3}$`)
 var musicQualitySuffix = regexp.MustCompile(`(?i)_(?:h|hq|sq)$`)
+
+// strm 库常在文件名里保留源格式，例如 "Adele - Hello.(ogg).strm"。
+// 匹配前要把这层标记剥掉，否则永远等不上正版标题。
+var musicFormatSuffix = regexp.MustCompile(`(?i)\.\((?:ogg|mp3|flac|m4a|aac|wav|opus|ape|wma|alac|aiff?)\)$`)
+
+// cleanMusicName 去掉容器格式标记并还原 HTML 实体。
+// "Hello.(ogg)" → "Hello"；"We Don&#39;t Talk Anymore" → "We Don't Talk Anymore"。
+func cleanMusicName(name string) string {
+	name = html.UnescapeString(strings.TrimSpace(name))
+	return strings.TrimSpace(musicFormatSuffix.ReplaceAllString(name, ""))
+}
+
 var musicLyricTimestamp = regexp.MustCompile(`\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]`)
 
 func firstMusicValue(values ...string) string {
@@ -244,6 +257,7 @@ func hasTimedLyrics(lyrics string) bool {
 }
 
 func musicQueries(title string, previous catalog.MusicMetadata, track catalog.Track, tags scanner.MusicTags) (plugin.Query, []plugin.Query) {
+	title = cleanMusicName(title)
 	original := firstMusicValue(musicQualitySuffix.ReplaceAllString(strings.TrimSpace(title), ""), title)
 	name := firstMusicValue(musicTrackNumber.ReplaceAllString(original, ""), original)
 	artist, song, found := strings.Cut(name, " - ")
@@ -299,7 +313,7 @@ func musicQueries(title string, previous catalog.MusicMetadata, track catalog.Tr
 }
 
 func musicKey(value string) string {
-	return strings.ToLower(strings.Join(strings.Fields(value), " "))
+	return strings.ToLower(strings.Join(strings.Fields(cleanMusicName(value)), " "))
 }
 
 func musicAlbumKey(workID, pluginID int64, c plugin.Candidate) string {

@@ -97,7 +97,7 @@ func viewTrack(t catalog.Track) trackView {
 func displayTrackTitle(filePath, fallback string) string {
 	title := strings.TrimSpace(fallback)
 	if title != "" && !strings.ContainsAny(title, `/\`) {
-		return title
+		return cleanMusicName(title)
 	}
 
 	name := filePath
@@ -111,9 +111,9 @@ func displayTrackTitle(filePath, fallback string) string {
 		name = name[:idx]
 	}
 	if name == "" {
-		return title
+		return cleanMusicName(title)
 	}
-	return name
+	return cleanMusicName(name)
 }
 
 func (s *Server) listWorks(w http.ResponseWriter, r *http.Request) {

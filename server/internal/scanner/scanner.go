@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -583,9 +584,14 @@ func relTo(root, filePath string) string {
 
 // trackTitle 只取文件名（去扩展名）。分卷目录前缀不放进标题，
 // 否则章节列表里会显示成 "001-400/001"。
+// 部分 strm 库会把源格式写进文件名，例如 "Adele - Hello.(ogg).strm"，
+// 只去掉最后一段扩展名会留下 "Hello.(ogg)"，刮削时匹配不上，这里一并剥掉。
+var mediaFormatMarker = regexp.MustCompile(`(?i)\.\((?:ogg|mp3|flac|m4a|aac|wav|opus|ape|wma|alac|aiff?)\)$`)
+
 func trackTitle(filePath string) string {
 	base := filepath.Base(filePath)
-	return strings.TrimSuffix(base, filepath.Ext(base))
+	base = strings.TrimSuffix(base, filepath.Ext(base))
+	return mediaFormatMarker.ReplaceAllString(base, "")
 }
 
 // trackKey 把文件路径映射成入库的 file_path 形式。
