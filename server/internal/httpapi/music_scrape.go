@@ -403,13 +403,16 @@ func trimMusicTrailingNoise(title string) string {
 
 var musicTrailingBracket = regexp.MustCompile(`\s*[\(（\[【][^()（）\[\]【】]*[\)）\]】]\s*$`)
 var musicTrailingPunctuation = regexp.MustCompile(`[!！?？。.、，,:：;；\s]+$`)
+var musicTrailingLive = regexp.MustCompile(`(?i)(?:\s+live\b.*|(?:现场版|现场|演唱会|巡演|音乐万万岁|伴奏版|翻唱版).*)$`)
 
 // stripMusicTitleDecorations 去掉标题末尾的版本说明与标点，
-// 例如 "Song (Live)"、"再见亦是泪!"，供只做严格匹配的插件兜底。
+// 例如 "Song (Live)"、"再见亦是泪!"、"歌名 演唱会现场版"，供只做严格匹配的插件兜底。
 func stripMusicTitleDecorations(title string) string {
 	out := strings.TrimSpace(title)
 	for {
-		next := musicTrailingPunctuation.ReplaceAllString(musicTrailingBracket.ReplaceAllString(out, ""), "")
+		next := musicTrailingBracket.ReplaceAllString(out, "")
+		next = musicTrailingLive.ReplaceAllString(next, "")
+		next = musicTrailingPunctuation.ReplaceAllString(next, "")
 		if next == out {
 			return strings.TrimSpace(out)
 		}

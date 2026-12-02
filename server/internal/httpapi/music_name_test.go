@@ -97,6 +97,7 @@ func TestMusicQueriesAddsDecorationAlternatives(t *testing.T) {
 	}{
 		{"谭咏麟 - 再见亦是泪!_.(ogg)", []string{"再见亦是泪"}},
 		{"神木与瞳 - 为你而活 (Single Version)_L.(ogg)", []string{"为你而活"}},
+		{"神木与瞳 - 最爱的人伤我最深 音乐万万岁 现场版 10_07_04_L.(ogg)", []string{"最爱的人伤我最深"}},
 		{"Queen - We Will Rock You (Remastered 2011)_H", []string{"We Will Rock You"}},
 		{"林俊杰 _ G_E_M_ 邓紫棋 - 手心的蔷薇.(ogg)", []string{"手心的蔷薇"}},
 	}
