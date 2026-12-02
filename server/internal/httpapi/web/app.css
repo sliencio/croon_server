@@ -207,7 +207,7 @@ input:hover:not(:focus), select:hover:not(:focus) { border-color: var(--panel-3)
 
 input:focus, select:focus, textarea:focus {
   border-color: var(--accent);
-  background: var(--panel);
+  background-color: var(--panel);
   box-shadow: var(--ring);
 }
 
@@ -1399,7 +1399,7 @@ main { padding: 0 40px calc(var(--player-h) + 38px); }
 }
 #now-playing[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
 .now-header { display: flex; align-items: center; gap: 16px; padding: 24px clamp(20px, 4vw, 56px); color: var(--now-muted); }
-#now-playing button, #now-playing select { color: inherit; background: transparent; border-color: transparent; }
+#now-playing button, #now-playing select { color: inherit; background-color: transparent; border-color: transparent; }
 #now-playing button:hover, #now-playing button:focus-visible { color: var(--now-ink); background: var(--now-hover); }
 #now-close { width: 44px; height: 44px; padding: 0; background: var(--now-close-surface) !important; font-size: 23px; }
 .now-body { width: min(1100px, 100%); margin-inline: auto; padding: 16px clamp(24px, 4vw, 56px) 32px; display: grid; gap: clamp(32px, 8vw, 108px); grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); overflow: auto; }

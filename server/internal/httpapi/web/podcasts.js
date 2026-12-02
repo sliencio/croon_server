@@ -28,7 +28,10 @@ function playPodcast(episode, queue = []) {
     writes = writes.then(() => api(endpoint, {method: 'PATCH', body: {offset_seconds, finished}})).catch(() => {});
   }
   media.onloadedmetadata = () => { media.currentTime = last < media.duration ? last : 0; };
-  media.onplay = () => audio.pause();
+  media.onplay = () => {
+    audio.pause();
+    if (navigator.mediaSession) navigator.mediaSession.metadata = null;
+  };
   media.ontimeupdate = () => { if (Math.abs(media.currentTime - last) >= 15) save(); };
   media.onseeked = () => save(media.ended);
   media.onpause = () => save(media.ended);
@@ -48,6 +51,7 @@ function playPodcast(episode, queue = []) {
     player.remove();
     if (podcastPlayback === player) {
       podcastPlayback = null;
+      if (state.playback) renderPlayerDetails(state.playback);
       const route = currentRoute;
       writes.then(() => {
         if (!podcastPlayback && route === currentRoute && route?.view === 'podcasts' && state.token) {
