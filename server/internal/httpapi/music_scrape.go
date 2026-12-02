@@ -432,6 +432,13 @@ func musicQueries(title string, previous catalog.MusicMetadata, track catalog.Tr
 		fallback.Title = withoutCopy
 		alternatives = append(alternatives, fallback)
 	}
+	// 合唱、群星等过长或写法特殊的艺人会让插件直接返回空结果；
+	// 最后退一步只按歌名搜索，匹配结果仍会校验曲名与时长。
+	if strings.TrimSpace(query.Author) != "" {
+		fallback := query
+		fallback.Author = ""
+		alternatives = append(alternatives, fallback)
+	}
 	// An embedded album name may identify an edition the source does not list.
 	// Require a known credit and duration before relaxing that album hint.
 	if strings.TrimSpace(previous.AlbumTitle) == "" && query.Album != "" && query.Author != "" && query.DurationMS > 0 {

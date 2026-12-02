@@ -285,19 +285,23 @@ function sameRoute(a, b) {
 }
 
 function showView(name, params = {}) {
+  const previousView = state.view;
   for (const view of ['home', 'shelf', 'favorites', 'playlists', 'recent', 'detail', 'logs', 'diagnostics', 'podcasts', 'library', 'plugins', 'admin']) {
     $('#view-' + view).hidden = view !== name;
   }
   if (name !== 'logs') stopLogFollow();
 
   // 搜索只对内容页有意义：设置、管理、日志、诊断这些页面不该常驻一个搜索框。
+  // 播客保留搜索框，避免切换内容类型时顶栏高度变化造成页面跳动。
   const search = $('#search');
-  const searchable = !['podcasts', 'library', 'plugins', 'admin', 'logs', 'diagnostics'].includes(name);
+  const searchable = !['library', 'plugins', 'admin', 'logs', 'diagnostics'].includes(name);
   search.hidden = !searchable;
   if (!searchable && document.activeElement === search) search.blur();
 
   $$('#nav button').forEach(b => b.classList.toggle('active', b.dataset.view === name));
   state.view = name;
+  // 切换视图时回到顶部，避免沿用上一个页面的滚动位置造成跳动。
+  if (previousView && previousView !== name) window.scrollTo(0, 0);
   const route = { view: name, type: state.contentType, ...params };
   const previous = history.state?.croon;
   currentRoute = route;
@@ -409,6 +413,7 @@ function bindMode(root, load) {
     }
     state.contentType = button.dataset.mode;
     localStorage.setItem('croon.contentType', state.contentType);
+    window.scrollTo(0, 0);
     (load || (state.view === 'home' ? loadHome : loadShelf))().catch(ex => toast(ex.message));
   }));
 }
@@ -542,7 +547,7 @@ async function loadMusicLibrary(tab = state.musicTab || 'songs', artist = null, 
   if (search) {
     $('#music-results', root).innerHTML = resultsHTML;
   } else {
-    root.innerHTML = `<div class="page-heading"><h1>${htmlText("音乐库")}</h1>${modeSwitch(true)}</div>
+    root.innerHTML = `<div class="page-heading"><div><h1>${htmlText("音乐库")}</h1><p class="muted">${htmlText("让喜欢的声音，陪伴每一天。")}</p></div>${modeSwitch(true)}</div>
       <div class="music-tabs" role="group" aria-label="${htmlText("音乐库")}">${Object.entries(names).map(([key, label]) =>
         `<button data-tab="${key}" class="${activeTab === key ? 'active' : ''}" aria-pressed="${activeTab === key}">${htmlText(label)}</button>`).join('')}</div>
       <div class="library-tools"><input type="search" id="music-search" value="${esc(q)}" placeholder="${esc(searchHint)}" aria-label="${esc(searchHint)}">
@@ -2693,7 +2698,7 @@ function openBatchScrape(type, workID) {
   const title = music ? (workID ? "刮削目录中的歌曲" : "一键刮削音乐") : "刮削所有书籍";
   showModal(`<h3>${htmlText(title)}</h3>
     <label>${htmlText("刮削插件")} <select id="batch-scrape-plugin"></select></label>
-    ${music ? `<label>${htmlText("同时刮削")} <input id="batch-scrape-concurrency" type="number" min="1" max="8" step="1" value="4"> ${htmlText("首")}</label>` : ''}
+    ${music ? `<label>${htmlText("同时刮削")} <input id="batch-scrape-concurrency" type="number" min="1" max="32" step="1" value="4"> ${htmlText("首")}</label>` : ''}
     <label class="check-item"><input id="batch-scrape-fallback" type="checkbox" checked> ${htmlText(music ? "用其他音乐插件补齐封面和歌词" : "无匹配时尝试其他适用插件")}</label>
     <label class="check-item"><input id="batch-scrape-failed" type="checkbox"> ${htmlText("只重试失败和未匹配的项目")}</label>
     <p id="batch-scrape-status" class="muted" role="status">${htmlText("正在读取插件…")}</p>
@@ -2726,8 +2731,8 @@ function openBatchScrape(type, workID) {
     start.onclick = async () => {
       const parallelInput = $('#batch-scrape-concurrency', modal);
       const parallel = parallelInput?.valueAsNumber ?? 1;
-      if (!Number.isInteger(parallel) || parallel < 1 || parallel > 8) {
-        status.textContent = tr("请输入 1 到 8 之间的同时刮削数量。");
+      if (!Number.isInteger(parallel) || parallel < 1 || parallel > 32) {
+        status.textContent = tr("请输入 1 到 32 之间的同时刮削数量。");
         parallelInput.focus();
         return;
       }
