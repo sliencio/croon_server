@@ -132,6 +132,12 @@ func TestMusicBrowsingEndpoints(t *testing.T) {
 		}
 	}
 
+	filtered := decode[recent](t, h.doJSON(t, http.MethodGet,
+		"/recent?content_type=music&limit=1&track_id="+itoa(byArtist.Songs[0].ID), nil, token))
+	if filtered.Total != 1 || len(filtered.Items) != 1 || filtered.Items[0].Song.ID != byArtist.Songs[0].ID {
+		t.Fatalf("filtered history: %+v", filtered)
+	}
+
 	// Detailed music history keeps the app independently from the platform.
 	track := byArtist.Songs[1]
 	now := time.Now().UTC()

@@ -115,9 +115,9 @@ type Recent struct {
 	ChapterOrdinal int
 }
 
-func (r *Repo) ListRecent(ctx context.Context, memberID int64, sourceIDs []int64, contentType string, limit, offset int) ([]Recent, int, error) {
+func (r *Repo) ListRecent(ctx context.Context, memberID int64, sourceIDs []int64, contentType string, limit, offset int, trackID ...int64) ([]Recent, int, error) {
 	if contentType == ContentMusic {
-		return r.listRecentMusic(ctx, memberID, sourceIDs, limit, offset)
+		return r.listRecentMusic(ctx, memberID, sourceIDs, limit, offset, trackID...)
 	}
 	clause, filterArgs := sourceClause(sourceIDs)
 	ctClause, ctArgs := contentTypeClause(contentType)
@@ -190,11 +190,15 @@ func (r *Repo) ClearRecent(ctx context.Context, memberID int64) error {
 	return tx.Commit()
 }
 
-func (r *Repo) listRecentMusic(ctx context.Context, memberID int64, sourceIDs []int64, limit, offset int) ([]Recent, int, error) {
+func (r *Repo) listRecentMusic(ctx context.Context, memberID int64, sourceIDs []int64, limit, offset int, trackID ...int64) ([]Recent, int, error) {
 	clause, sourceArgs := sourceClause(sourceIDs)
 	base := ` FROM music_history h JOIN tracks t ON t.id = h.track_id JOIN works w ON w.id = t.work_id
 		LEFT JOIN music_metadata m ON m.track_id = t.id WHERE h.member_id = ? AND w.content_type = 'music'` + clause
 	args := append([]any{memberID}, sourceArgs...)
+	if len(trackID) > 0 && trackID[0] > 0 {
+		base += " AND h.track_id = ?"
+		args = append(args, trackID[0])
+	}
 	var total int
 	if err := r.db.QueryRowContext(ctx, "SELECT COUNT(1)"+base, args...).Scan(&total); err != nil {
 		return nil, 0, err

@@ -103,7 +103,7 @@ func (s *Server) listRecent(w http.ResponseWriter, r *http.Request) {
 		filter = ids
 	}
 
-	items, total, err := s.catalog.ListRecent(r.Context(), p.MemberID, filter, contentType, limit, offset)
+	items, total, err := s.catalog.ListRecent(r.Context(), p.MemberID, filter, contentType, limit, offset, int64(queryInt(r, "track_id", 0)))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "could not list recent")
 		return

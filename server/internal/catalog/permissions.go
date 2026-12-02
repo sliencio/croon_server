@@ -9,7 +9,7 @@ import (
 // WorksList 是「按媒体源过滤」的作品查询。sourceIDs 为 nil 表示不限制；
 // 非 nil 时只返回这些源下的作品（空切片会直接返回空结果）。
 // contentType 为空表示不按内容类型筛选。
-func (r *Repo) WorksList(ctx context.Context, query string, sourceIDs []int64, contentType string, limit, offset int) ([]Work, int, error) {
+func (r *Repo) WorksList(ctx context.Context, query string, sourceIDs []int64, contentType string, limit, offset int, recentMember ...int64) ([]Work, int, error) {
 	where := ""
 	args := []any{}
 
@@ -61,9 +61,20 @@ func (r *Repo) WorksList(ctx context.Context, query string, sourceIDs []int64, c
 		return nil, 0, err
 	}
 
+	columns, from, order := workColumnsAliased, " FROM works w", "w.id DESC"
+	withProgress := len(recentMember) > 0
+	if withProgress {
+		columns += `, l.touched_at, COALESCE(t.ordinal, 0), COALESCE(l.offset_ms, 0),
+			COALESCE(l.finished, 0), COALESCE((SELECT SUM(p.duration_ms) FROM tracks p
+			WHERE p.work_id = w.id AND (p.ordinal < t.ordinal OR (p.ordinal = t.ordinal AND p.id < t.id))), 0)`
+		from += ` LEFT JOIN listening l ON l.work_id = w.id AND l.member_id = ?
+			LEFT JOIN tracks t ON t.id = l.track_id AND t.work_id = w.id`
+		order = "l.touched_at DESC, w.id DESC"
+		args = append([]any{recentMember[0]}, args...)
+	}
 	args = append(args, limit, offset)
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT `+workColumnsAliased+` FROM works w`+where+` ORDER BY w.id DESC LIMIT ? OFFSET ?`, args...)
+		`SELECT `+columns+from+where+` ORDER BY `+order+` LIMIT ? OFFSET ?`, args...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -72,8 +83,18 @@ func (r *Repo) WorksList(ctx context.Context, query string, sourceIDs []int64, c
 	out := []Work{}
 	for rows.Next() {
 		var w Work
-		if err := scanAliasedWork(rows, &w); err != nil {
+		var stamp sql.NullString
+		var progress ShelfProgress
+		var tail []any
+		if withProgress {
+			tail = []any{&stamp, &progress.Ordinal, &progress.OffsetMS, &progress.Finished, &progress.CompletedMS}
+		}
+		if err := scanAliasedWork(rows, &w, tail...); err != nil {
 			return nil, 0, err
+		}
+		if stamp.Valid {
+			progress.TouchedAt = stamp.String
+			w.ShelfProgress = &progress
 		}
 		out = append(out, w)
 	}

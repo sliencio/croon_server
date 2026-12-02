@@ -9,9 +9,10 @@ import (
 
 type ListeningActivity struct {
 	Recent
-	Chapter        string
-	ChapterOrdinal int
-	ListenedMS     int64
+	Chapter         string
+	ChapterOrdinal  int
+	ListenedMS      int64
+	TrackDurationMS int64
 }
 
 type ActivityUpdate struct {
@@ -121,6 +122,7 @@ func (r *Repo) ListActivity(ctx context.Context, memberID int64, sources []int64
 			item.Position.TrackID = &track.Int64
 			item.Chapter = song.Title
 			item.ChapterOrdinal = song.Ordinal
+			item.TrackDurationMS = song.DurationMS
 		}
 		if contentType == ContentMusic && track.Valid {
 			song.TrackID = track.Int64
