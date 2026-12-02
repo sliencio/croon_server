@@ -475,6 +475,16 @@ main {
   background: linear-gradient(90deg, var(--accent), var(--accent));
 }
 
+.shelf-cover { position: relative; }
+.shelf-cover > .shelf-cover-progress {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  margin: 0;
+  border-radius: 0;
+  background: rgb(0 0 0 / 55%);
+}
+
 /* 书架顶部操作条 + 分区标题 */
 .shelf-bar {
   display: flex;
