@@ -452,7 +452,7 @@ async function loadHome() {
   showView('home');
 }
 
-async function loadShelf() {
+async function loadShelf({ navigate = true } = {}) {
   if (state.contentType === 'music') return loadMusicLibrary();
   const [works, colData, sourceData] = await Promise.all([
     listAll('/works', 'works', { content_type: 'audiobook', sort: 'recent' }),
@@ -468,7 +468,7 @@ async function loadShelf() {
   state.editMode = false;
   state.selected = new Set();
   renderShelf();
-  showView('shelf', { source: state.shelfSource });
+  if (navigate) showView('shelf', { source: state.shelfSource });
 }
 
 let musicLibraryRequest = 0;
@@ -2279,9 +2279,9 @@ async function loadRootOptions() {
 
 /* ---------- 媒体库管理 ---------- */
 
-async function loadLibrary() {
+async function loadLibrary({ silent = false } = {}) {
   const root = $('#view-library');
-  root.innerHTML = "<p class=\"empty\">" + htmlText("加载中…") + "</p>";
+  if (!silent) root.innerHTML = "<p class=\"empty\">" + htmlText("加载中…") + "</p>";
   loadRootOptions();
 
   const sources = await api('/library/sources');
@@ -2381,8 +2381,9 @@ async function loadLibrary() {
         const r = await api(`/library/sources/${sourceId}/scan`, { method: 'POST' });
         await pollScan(sourceId);
         toast(tr("扫描完成：{0} 部作品 / {1} 章", (r.works), (r.tracks)));
-        await loadShelf();
-        await loadLibrary();
+        // 扫描后留在当前页面刷新数据，不切回书架，也不闪一下“加载中”。
+        await loadShelf({ navigate: false });
+        await loadLibrary({ silent: true });
       } catch (ex) {
         toast(ex.message);
         await pollScan(sourceId);
