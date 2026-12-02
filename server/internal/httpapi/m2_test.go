@@ -94,6 +94,42 @@ func TestRecentReflectsProgress(t *testing.T) {
 	}
 }
 
+func TestShelfSortsBeforePaginationAndIncludesProgress(t *testing.T) {
+	h := newHarness(t)
+	admin := h.seedAdmin(t, "admin", "pw")
+	token := h.tokenFor(t, admin)
+	seedLibrary(t, h, token)
+	seedLibrary(t, h, token)
+	saved := h.doJSON(t, http.MethodPut, "/works/1/position", map[string]any{
+		"track_id": 2, "offset_ms": 2500, "revision": 0,
+	}, token)
+	if saved.StatusCode != http.StatusOK {
+		t.Fatalf("save position: %d", saved.StatusCode)
+	}
+	type page struct {
+		Works []struct {
+			ID            int64 `json:"id"`
+			ShelfProgress *struct {
+				Ordinal  int   `json:"chapter_ordinal"`
+				OffsetMS int64 `json:"offset_ms"`
+			} `json:"shelf_progress"`
+		} `json:"works"`
+		Sort  string `json:"sort"`
+		Total int    `json:"total"`
+	}
+	first := decode[page](t, h.doJSON(t, http.MethodGet, "/works?content_type=audiobook&sort=recent&limit=1", nil, token))
+	if first.Sort != "recent" || first.Total != 2 || len(first.Works) != 1 || first.Works[0].ID != 1 {
+		t.Fatalf("first shelf page: %+v", first)
+	}
+	if progress := first.Works[0].ShelfProgress; progress == nil || progress.Ordinal != 2 || progress.OffsetMS != 2500 {
+		t.Fatalf("shelf progress: %+v", progress)
+	}
+	second := decode[page](t, h.doJSON(t, http.MethodGet, "/works?content_type=audiobook&sort=recent&limit=1&offset=1", nil, token))
+	if len(second.Works) != 1 || second.Works[0].ID != 2 || second.Works[0].ShelfProgress != nil {
+		t.Fatalf("second shelf page: %+v", second)
+	}
+}
+
 func TestBookmarksLifecycle(t *testing.T) {
 	h := newHarness(t)
 	admin := h.seedAdmin(t, "admin", "pw")

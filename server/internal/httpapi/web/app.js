@@ -455,7 +455,7 @@ async function loadHome() {
 async function loadShelf() {
   if (state.contentType === 'music') return loadMusicLibrary();
   const [works, colData, sourceData] = await Promise.all([
-    listAll('/works', 'works', { content_type: 'audiobook' }),
+    listAll('/works', 'works', { content_type: 'audiobook', sort: 'recent' }),
     api('/collections').catch(() => ({ collections: [] })),
     api('/library/sources'),
   ]);
@@ -644,7 +644,7 @@ function songsHTML(songs, { showAlbum = true } = {}) {
 function bindSongs(root, songs) {
   if (!songs.length) return;
   const playAll = $('[data-play-all]', root);
-  playAll.addEventListener('click', () => playSong(songs[0], songs));
+  playAll.addEventListener('click', () => playSong(songs[0], songs, { resume: true }));
   const toggle = $('[data-song-select]', root);
   const checkboxes = $$('[data-pick-song]', root);
   const addSelected = $('[data-add-selected]', root);
@@ -686,7 +686,7 @@ function bindSongs(root, songs) {
   $$('[data-song]', root).forEach(el => el.addEventListener('click', () => {
     const index = Number(el.dataset.song);
     if (selecting) checkboxes[index].click();
-    else playSong(songs[index], songs);
+    else playSong(songs[index], songs, { resume: true });
   }));
   $$('[data-album-song]', root).forEach(el => el.addEventListener('click', () => {
     if (selecting) checkboxes[Number(el.dataset.albumSong)].click();
@@ -697,17 +697,22 @@ function bindSongs(root, songs) {
   }));
 }
 
-async function playSong(song, queue, alreadySaved = false) {
+async function playSong(song, queue, { alreadySaved = false, resume = false } = {}) {
   if (!song) return;
   try {
     if (state.playback && !alreadySaved) await savePosition();
-    const [detail, tracks] = await Promise.all([
+    const [detail, tracks, recent] = await Promise.all([
       api('/works/' + song.work_id),
       api('/works/' + song.work_id + '/tracks'),
+      resume ? api('/recent?content_type=music&limit=100&track_id=' + song.id)
+        .catch(() => null) : null,
     ]);
     const index = tracks.tracks.findIndex((track) => track.id === song.id);
     if (index < 0) throw new Error(tr("歌曲不可用"));
-    await startPlayback(index, 0, false, { work: detail.work, tracks: tracks.tracks, position: detail.position, song }, true);
+    const position = recent?.items.find(item => item.position?.track_id === song.id)?.position;
+    const duration = tracks.tracks[index].duration_ms;
+    const offset = position?.offset_ms || 0;
+    await startPlayback(index, duration > 0 && offset >= duration ? 0 : offset, false, { work: detail.work, tracks: tracks.tracks, position: detail.position, song }, true);
     state.playQueue = queue;
     state.queueIndex = queue.findIndex((item) => item.id === song.id);
     updateNowPlaying();
@@ -752,6 +757,9 @@ function recentRowHTML(item, index) {
   const pos = item.position || {};
   const source = playbackSource(pos);
   const total = item.song?.duration_ms ?? item.work.total_ms;
+  const duration = item.track_duration_ms ?? item.song?.duration_ms;
+  const timing = pos.finished || (duration > 0 && pos.offset_ms >= duration)
+    ? "结尾位置" : !pos.offset_ms ? "开头位置" : duration > 0 ? "中途位置" : "记录位置";
   const pct = total > 0 ? Math.min(100, Math.round(((pos.offset_ms || 0) / total) * 100)) : 0;
 
   return `
@@ -765,7 +773,7 @@ function recentRowHTML(item, index) {
           <span class="progress-fill" style="width:${pct}%"></span>
         </span>
       </span>
-      <span class="muted">${fmtDur(pos.offset_ms)}</span>
+      <span class="muted">${htmlText(timing)} · ${fmtDur(pos.offset_ms)}</span>
     </button>`;
 }
 
@@ -774,14 +782,14 @@ function bindRecentRows(root, items) {
   $$('[data-recent]', root).forEach((row) => {
     row.addEventListener('click', () => {
       const item = items[Number(row.dataset.recent)];
-      if (item.song) void playSong(item.song, songs);
+      if (item.song) void playSong(item.song, songs, { resume: true });
       else void openWork(item.work.id);
     });
   });
 }
 
 async function resumeItem(item) {
-  if (item.song) return playSong(item.song, [item.song]);
+  if (item.song) return playSong(item.song, [item.song], { resume: true });
   await openWork(item.work.id);
 
   const pos = item.position || {};
@@ -822,9 +830,7 @@ function coverHTML(work, className = 'cover', tag = 'div') {
 }
 
 function cardHTML(work, progress, selectable = false) {
-  const pct = progress && work.total_ms > 0
-    ? Math.min(100, Math.round((progress.offset_ms / work.total_ms) * 100))
-    : 0;
+  progress ??= work.shelf_progress;
 
   return `
     <article class="card${selectable ? ' selectable' : ''}" data-id="${work.id}">
@@ -833,9 +839,21 @@ function cardHTML(work, progress, selectable = false) {
       <div class="card-body">
         <div class="card-title" title="${esc(work.title)}">${esc(work.title)}</div>
         <div class="card-meta">${esc(work.author || tr("未知作者"))} · ${htmlText(work.content_type === 'music' ? "{0} 首歌曲" : "{0} 章", work.track_count)}</div>
-        ${pct > 0 ? `<div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>` : ''}
+        ${shelfProgressHTML(work, progress)}
       </div>
     </article>`;
+}
+
+function shelfProgressHTML(work, progress = work.shelf_progress) {
+  if (!progress) return '';
+  const offset = (progress.completed_ms || 0) + (progress.offset_ms || 0);
+  const pct = progress.finished ? 100
+    : work.total_ms > 0 ? Math.min(100, Math.round(offset / work.total_ms * 100)) : null;
+  const label = progress.finished ? htmlText("已听完")
+    : [progress.chapter_ordinal > 0 ? htmlText("第 {0} 集", progress.chapter_ordinal) : '',
+      fmtDur(progress.offset_ms)].filter(Boolean).join(' · ');
+  return `<div class="card-meta">${label}</div>${pct == null ? '' :
+    `<div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>`}`;
 }
 
 function bindCards(root, { selectable = false } = {}) {
@@ -891,6 +909,7 @@ function seriesCardHTML(group) {
       <div class="card-body">
         <div class="card-title" title="${esc(group.collection.title)}">${esc(group.collection.title)}</div>
         <div class="card-meta">${htmlText("{0} 部 · 系列", (count))}</div>
+        ${shelfProgressHTML(first)}
       </div>
     </article>`;
 }
@@ -910,13 +929,13 @@ function shelfBarHTML() {
 function renderShelf() {
   const root = $('#view-shelf');
   const visibleWorks = state.shelfSource ? state.works.filter(w => w.source_id === Number(state.shelfSource)) : state.works;
-  const { series, loose } = groupShelf(visibleWorks);
-
-  // 系列和单本混在一个网格里，系列卡片右上角带一个小标记。
-  const cards = [
-    ...series.map((g) => seriesCardHTML(g)),
-    ...loose.map((w) => cardHTML(w, null, state.editMode)),
-  ];
+  const { series } = groupShelf(visibleWorks);
+  const bySeries = new Map(series.map(group => [group.collection.id, group]));
+  const cards = visibleWorks.flatMap(work => {
+    const group = bySeries.get(work.collection_id);
+    if (!group) return [cardHTML(work, null, state.editMode)];
+    return group.works[0].id === work.id ? [seriesCardHTML(group)] : [];
+  });
 
   root.innerHTML = `
     <div class="page-heading"><div><h1>${htmlText("有声书库")}</h1><p class="muted">${htmlText("收藏的故事，都在这里。")}</p></div>${modeSwitch(true)}</div>
@@ -1876,7 +1895,7 @@ async function movePlayback(direction, automatic = false) {
     if (state.playMode === 'shuffle' && state.playQueue.length > 1) {
       index = (state.queueIndex + 1 + Math.floor(Math.random() * (state.playQueue.length - 1))) % state.playQueue.length;
     } else if (automatic && index >= state.playQueue.length) index = 0;
-    if (index >= 0 && index < state.playQueue.length) await playSong(state.playQueue[index], state.playQueue, automatic);
+    if (index >= 0 && index < state.playQueue.length) await playSong(state.playQueue[index], state.playQueue, { alreadySaved: automatic });
     return;
   }
   let index = playing.index + direction;
@@ -1906,7 +1925,7 @@ $('#p-queue').addEventListener('click', () => {
     $$('[data-queue]', modal).forEach((el) => el.addEventListener('click', () => {
       const index = Number(el.dataset.queue);
       modal.remove();
-      if (state.playQueue) playSong(queue[index], queue);
+      if (state.playQueue) playSong(queue[index], queue, { resume: true });
       else startPlayback(index, 0, true);
     }));
   });
@@ -2138,7 +2157,7 @@ function renderNowPlaying() {
     content.innerHTML = queue.map((item, i) => `<button class="now-row" data-now-index="${i}" ${i === current ? 'aria-current="true"' : ''}><span>${i + 1}</span><strong>${esc(music ? item.title : chapterText(chapterNo(item, i)))}</strong><small>${fmtDur(item.duration_ms)}</small></button>`).join('');
     $$('[data-now-index]', content).forEach(button => button.onclick = () => {
       const index = Number(button.dataset.nowIndex);
-      if (music && state.playQueue) playSong(queue[index], queue);
+      if (music && state.playQueue) playSong(queue[index], queue, { resume: true });
       else startPlayback(index, 0, true);
     });
     const row = content.querySelector('[aria-current]');
@@ -2168,7 +2187,7 @@ $('#search').addEventListener('input', () => {
 });
 
 async function searchBooks(q) {
-  const data = await api('/works?limit=120&content_type=audiobook&q=' + encodeURIComponent(q));
+  const data = await api('/works?limit=120&content_type=audiobook&sort=recent&q=' + encodeURIComponent(q));
   const root = $('#view-shelf');
   root.innerHTML = data.works.length
     ? '<div class="grid">' + data.works.map(w => cardHTML(w)).join('') + '</div>'

@@ -82,16 +82,17 @@ func (s *Server) listListeningActivity(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	type entry struct {
-		Work           workView     `json:"work"`
-		Position       positionView `json:"position"`
-		Song           *songView    `json:"song,omitempty"`
-		Chapter        string       `json:"chapter,omitempty"`
-		ChapterOrdinal int          `json:"chapter_ordinal,omitempty"`
-		ListenedMS     int64        `json:"listened_ms,omitempty"`
+		Work            workView     `json:"work"`
+		Position        positionView `json:"position"`
+		Song            *songView    `json:"song,omitempty"`
+		Chapter         string       `json:"chapter,omitempty"`
+		ChapterOrdinal  int          `json:"chapter_ordinal,omitempty"`
+		ListenedMS      int64        `json:"listened_ms,omitempty"`
+		TrackDurationMS int64        `json:"track_duration_ms,omitempty"`
 	}
 	views := make([]entry, 0, len(items))
 	for _, item := range items {
-		view := entry{Work: viewWork(item.Work), Position: viewPosition(item.Position), Chapter: item.Chapter, ChapterOrdinal: item.ChapterOrdinal, ListenedMS: item.ListenedMS}
+		view := entry{Work: viewWork(item.Work), Position: viewPosition(item.Position), Chapter: item.Chapter, ChapterOrdinal: item.ChapterOrdinal, ListenedMS: item.ListenedMS, TrackDurationMS: item.TrackDurationMS}
 		if item.Song != nil {
 			song := viewSong(*item.Song)
 			view.Song = &song

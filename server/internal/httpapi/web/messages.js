@@ -1,6 +1,11 @@
 // Text catalogs keyed by the Simplified Chinese source message.
 const croonMessages = {
   "en": {
+    "开头位置": "At start",
+    "中途位置": "In progress",
+    "结尾位置": "At end",
+    "记录位置": "Saved position",
+    "已听完": "Finished",
     "外观": "Appearance",
     "浅色": "Light",
     "深色": "Dark",
@@ -3850,6 +3855,11 @@ const croonMessages = {
     "{0} 分钟": "{0} Min.",
   },
   "zh-Hant": {
+    "开头位置": "開頭位置",
+    "中途位置": "中途位置",
+    "结尾位置": "結尾位置",
+    "记录位置": "記錄位置",
+    "已听完": "已聽完",
     "外观": "外觀",
     "浅色": "淺色",
     "深色": "深色",

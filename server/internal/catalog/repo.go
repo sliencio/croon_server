@@ -66,19 +66,28 @@ type SourceSpec struct {
 }
 
 type Work struct {
-	ID           int64
-	SourceID     int64
-	RelPath      string
-	Title        string
-	Author       string
-	Narrator     string
-	Summary      string
-	ContentType  string
-	CoverPath    *string
-	Accent       *string
-	CollectionID *int64
-	TrackCount   int
-	TotalMS      int64
+	ID            int64
+	SourceID      int64
+	RelPath       string
+	Title         string
+	Author        string
+	Narrator      string
+	Summary       string
+	ContentType   string
+	CoverPath     *string
+	Accent        *string
+	CollectionID  *int64
+	TrackCount    int
+	TotalMS       int64
+	ShelfProgress *ShelfProgress
+}
+
+type ShelfProgress struct {
+	TouchedAt   string `json:"touched_at"`
+	Ordinal     int    `json:"chapter_ordinal"`
+	OffsetMS    int64  `json:"offset_ms"`
+	CompletedMS int64  `json:"completed_ms"`
+	Finished    bool   `json:"finished"`
 }
 
 type Track struct {

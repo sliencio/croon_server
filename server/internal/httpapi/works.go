@@ -12,18 +12,19 @@ import (
 )
 
 type workView struct {
-	ID           int64   `json:"id"`
-	SourceID     int64   `json:"source_id"`
-	Title        string  `json:"title"`
-	Author       string  `json:"author"`
-	Narrator     string  `json:"narrator"`
-	Summary      string  `json:"summary"`
-	ContentType  string  `json:"content_type"`
-	CoverPath    *string `json:"cover_path"`
-	Accent       *string `json:"accent"`
-	CollectionID *int64  `json:"collection_id"`
-	TrackCount   int     `json:"track_count"`
-	TotalMS      int64   `json:"total_ms"`
+	ID            int64                  `json:"id"`
+	SourceID      int64                  `json:"source_id"`
+	Title         string                 `json:"title"`
+	Author        string                 `json:"author"`
+	Narrator      string                 `json:"narrator"`
+	Summary       string                 `json:"summary"`
+	ContentType   string                 `json:"content_type"`
+	CoverPath     *string                `json:"cover_path"`
+	Accent        *string                `json:"accent"`
+	CollectionID  *int64                 `json:"collection_id"`
+	TrackCount    int                    `json:"track_count"`
+	TotalMS       int64                  `json:"total_ms"`
+	ShelfProgress *catalog.ShelfProgress `json:"shelf_progress,omitempty"`
 }
 
 type trackView struct {
@@ -42,6 +43,7 @@ func viewWork(w catalog.Work) workView {
 		ContentType: w.ContentType, CoverPath: w.CoverPath, Accent: w.Accent,
 		CollectionID: w.CollectionID,
 		TrackCount:   w.TrackCount, TotalMS: w.TotalMS,
+		ShelfProgress: w.ShelfProgress,
 	}
 }
 
@@ -141,7 +143,11 @@ func (s *Server) listWorks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	works, total, err := s.catalog.WorksList(r.Context(), query, sourceFilter, contentType, limit, offset)
+	var recentMember []int64
+	if contentType == catalog.ContentAudiobook && r.URL.Query().Get("sort") == "recent" {
+		recentMember = []int64{p.MemberID}
+	}
+	works, total, err := s.catalog.WorksList(r.Context(), query, sourceFilter, contentType, limit, offset, recentMember...)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "could not list works")
 		return
@@ -152,12 +158,16 @@ func (s *Server) listWorks(w http.ResponseWriter, r *http.Request) {
 		views = append(views, viewWork(item))
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{
+	response := map[string]any{
 		"works":  views,
 		"total":  total,
 		"limit":  limit,
 		"offset": offset,
-	})
+	}
+	if len(recentMember) != 0 {
+		response["sort"] = "recent"
+	}
+	writeJSON(w, http.StatusOK, response)
 }
 
 func (s *Server) getWork(w http.ResponseWriter, r *http.Request) {
