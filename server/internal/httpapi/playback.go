@@ -3,7 +3,9 @@ package httpapi
 import (
 	"errors"
 	"io"
+	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -44,6 +46,23 @@ var audioMIME = map[string]string{
 	".wma":  "audio/x-ms-wma",
 	".ape":  "audio/x-ape",
 	".aiff": "audio/aiff",
+}
+
+// trackAudioFormat returns a format hint without exposing a local path or the
+// signed URL inside a STRM file. Untyped STRM files are probed by the player.
+func trackAudioFormat(filePath string) string {
+	name := strings.ToLower(filePath)
+	if strings.HasSuffix(name, ".strm") {
+		name = strings.TrimSuffix(name, ".strm")
+		if suffix := musicFormatSuffix.FindStringSubmatch(name); suffix != nil {
+			return suffix[1]
+		}
+	}
+	ext := filepath.Ext(name)
+	if _, ok := audioMIME[ext]; ok {
+		return strings.TrimPrefix(ext, ".")
+	}
+	return ""
 }
 
 // streamTrack 直接吐文件，由 http.ServeContent 处理 Range / If-Range / 206。
@@ -169,20 +188,23 @@ func (s *Server) relayURL(w http.ResponseWriter, r *http.Request, target string)
 			w.Header().Set(header, v)
 		}
 	}
-	if w.Header().Get("Content-Type") == "" {
-		if idx := strings.LastIndex(target, "?"); idx >= 0 {
-			target = target[:idx]
-		}
-		if mime, ok := audioMIME[strings.ToLower(filepath.Ext(target))]; ok {
-			w.Header().Set("Content-Type", mime)
+	mediaType, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	switch mediaType {
+	case "", "application/octet-stream", "binary/octet-stream", "audio/vorbis", "audio/x-flac":
+		if resolved, err := url.Parse(target); err == nil {
+			if audioType := audioMIME[strings.ToLower(filepath.Ext(resolved.Path))]; audioType != "" {
+				w.Header().Set("Content-Type", audioType)
+			}
 		}
 	}
-	if w.Header().Get("Accept-Ranges") == "" {
+	if resp.StatusCode == http.StatusPartialContent {
 		w.Header().Set("Accept-Ranges", "bytes")
 	}
 
 	w.WriteHeader(resp.StatusCode)
-	_, _ = io.Copy(w, resp.Body)
+	if r.Method != http.MethodHead {
+		_, _ = io.Copy(w, resp.Body)
+	}
 }
 
 // transcodableInput 返回可以喂给 ffmpeg 的输入。

@@ -11,8 +11,12 @@ function playPodcast(episode, queue = []) {
   closePodcastPlayback();
   const player = document.createElement('dialog');
   player.className = 'podcast-player panel';
-  player.innerHTML = `<h3>${esc(episode.title)}</h3><audio controls autoplay></audio><button>${htmlText("关闭")}</button>`;
+  player.innerHTML = `<h3>${esc(episode.title)}</h3><span class="media-spinner" role="status" aria-label="${htmlText("加载中…")}"></span><audio controls autoplay></audio><button>${htmlText("关闭")}</button>`;
   const media = $('audio', player);
+  const loading = $('.media-spinner', player);
+  media.onwaiting = () => { loading.hidden = false; };
+  media.oncanplay = () => { loading.hidden = true; };
+  media.onplaying = () => { loading.hidden = true; };
   const endpoint = `/podcast-episodes/${episode.id}`;
   media.src = `${endpoint.slice(1)}/audio?token=${encodeURIComponent(state.token)}`;
   let last = episode.finished ? 0 : episode.offset_seconds;
@@ -35,7 +39,10 @@ function playPodcast(episode, queue = []) {
   media.ontimeupdate = () => { if (Math.abs(media.currentTime - last) >= 15) save(); };
   media.onseeked = () => save(media.ended);
   media.onpause = () => save(media.ended);
-  media.onerror = () => toast(tr("播放失败"));
+  media.onerror = () => {
+    loading.hidden = true;
+    toast(tr("播放失败"));
+  };
   media.onended = () => {
     save(true);
     const index = queue.findIndex(item => item.id === episode.id);

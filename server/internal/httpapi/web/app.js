@@ -215,6 +215,9 @@ function logout() {
   state.tracks = [];
   state.playback = null;
   state.playQueue = null;
+  ++playbackRequest;
+  clearPendingPlayback();
+  setPlayerLoading(false);
   localStorage.removeItem('croon.token');
   stopSaving();
   $('#audio').pause();
@@ -724,6 +727,8 @@ function bindSongs(root, songs) {
 
 async function playSong(song, queue, { alreadySaved = false, resume = false } = {}) {
   if (!song) return;
+  const request = ++playbackRequest;
+  showPendingPlayback(request, song.title);
   try {
     if (state.playback && !alreadySaved) await savePosition();
     const [detail, tracks, recent] = await Promise.all([
@@ -732,16 +737,25 @@ async function playSong(song, queue, { alreadySaved = false, resume = false } = 
       resume ? api('/recent?content_type=music&limit=100&track_id=' + song.id)
         .catch(() => null) : null,
     ]);
+    if (request !== playbackRequest) return;
     const index = tracks.tracks.findIndex((track) => track.id === song.id);
     if (index < 0) throw new Error(tr("歌曲不可用"));
     const position = recent?.items.find(item => item.position?.track_id === song.id)?.position;
     const duration = tracks.tracks[index].duration_ms;
     const offset = position?.offset_ms || 0;
-    await startPlayback(index, duration > 0 && offset >= duration ? 0 : offset, false, { work: detail.work, tracks: tracks.tracks, position: detail.position, song }, true);
+    const started = await startPlayback(index, duration > 0 && offset >= duration ? 0 : offset, false, { work: detail.work, tracks: tracks.tracks, position: detail.position, song }, true, request);
+    if (!started || request !== playbackRequest) return;
     state.playQueue = queue;
     state.queueIndex = queue.findIndex((item) => item.id === song.id);
     updateNowPlaying();
-  } catch (ex) { toast(ex.message); }
+  } catch (ex) {
+    if (request !== playbackRequest) return;
+    clearPendingPlayback();
+    setPlayerLoading(false);
+    if (state.playback) renderPlayerDetails(state.playback);
+    else $('#player').hidden = true;
+    toast(ex.message);
+  }
 }
 
 
@@ -1776,6 +1790,28 @@ async function setChaptersRead(detail, read, ids = $$('.pick-ch').filter(b => b.
 /* ---------- 播放 ---------- */
 
 const audio = $('#audio');
+let playbackRequest = 0, pendingPlayback = null;
+
+function setPlayerLoading(loading) {
+  for (const button of [$('#p-toggle'), $('.now-toggle')]) {
+    button.classList.toggle('is-loading', loading);
+    button.setAttribute('aria-busy', String(loading));
+  }
+}
+
+function showPendingPlayback(request, title) {
+  pendingPlayback = request;
+  $('#p-toggle').disabled = true;
+  $('#p-title').textContent = title;
+  $('#p-chapter').textContent = tr("加载中…");
+  $('#player').hidden = false;
+  setPlayerLoading(true);
+}
+
+function clearPendingPlayback() {
+  pendingPlayback = null;
+  $('#p-toggle').disabled = false;
+}
 
 function playingSong(playback) {
   const work = playback.work;
@@ -1847,10 +1883,16 @@ function loadPlayingSongMetadata(playback, track) {
   });
 }
 
-async function startPlayback(index, offsetMs, fromPlayer = false, suppliedSource = null, saved = false) {
+async function startPlayback(index, offsetMs, fromPlayer = false, suppliedSource = null, saved = false, request = null) {
   const source = fromPlayer ? state.playback : suppliedSource || { work: state.current, tracks: state.tracks, position: state.position };
-  if (!source || !source.tracks[index]) return;
-  if (state.playback && !saved) await savePosition();
+  if (!source || !source.tracks[index]) return false;
+  request ??= ++playbackRequest;
+  if (state.playback && !saved) {
+    showPendingPlayback(request, source.work.content_type === 'music' ? source.tracks[index].title : source.work.title);
+    await savePosition();
+  }
+  if (request !== playbackRequest) return false;
+  clearPendingPlayback();
   if (!fromPlayer && !suppliedSource && state.current?.id === source.work.id) source.position = state.position;
   if (!fromPlayer) {
     state.playQueue = null;
@@ -1876,6 +1918,7 @@ async function startPlayback(index, offsetMs, fromPlayer = false, suppliedSource
   highlightTrack(index);
   updateNowPlaying();
   startSaving();
+  return true;
 }
 
 // loadTrackSource 先走原文件直出；浏览器解不了就自动切到服务端转码。
@@ -1885,26 +1928,27 @@ function loadTrackSource(track, resumeAt, transcoded) {
     ? `tracks/${track.id}/transcode?token=${token}`
     : `tracks/${track.id}/audio?token=${token}`;
 
-  audio.onerror = null;
-  if (!transcoded) {
-    audio.onerror = () => {
-      audio.onerror = null;
+  setPlayerLoading(true);
+  audio.onerror = () => {
+    if (pendingPlayback) return;
+    if (transcoded) {
+      setPlayerLoading(false);
+      toast(tr("播放失败"));
+    } else {
       toast(tr("当前格式浏览器放不了，正在服务端转码，稍等一下…"));
       loadTrackSource(track, resumeAt, true);
-    };
-  }
+    }
+  };
 
   audio.src = url;
 
-  if (resumeAt > 0) {
-    const seek = () => {
-      audio.removeEventListener('loadedmetadata', seek);
-      try { audio.currentTime = resumeAt; } catch (_) { /* 元数据没好就先算了 */ }
-    };
-    audio.addEventListener('loadedmetadata', seek);
-  }
+  audio.onloadedmetadata = resumeAt > 0 ? () => {
+    try { audio.currentTime = resumeAt; } catch (_) { /* 元数据没好就先算了 */ }
+  } : null;
 
-  audio.play().catch(() => { /* 被自动播放策略拦了，等用户点播放 */ });
+  audio.play().catch(error => {
+    if (error.name === 'NotAllowedError' && !pendingPlayback) setPlayerLoading(false);
+  });
 }
 
 function highlightTrack(index) {
@@ -1962,7 +2006,10 @@ async function savePosition(finished = false) {
 
 $('#p-toggle').addEventListener('click', () => {
   if (audio.paused) audio.play();
-  else audio.pause();
+  else {
+    audio.pause();
+    setPlayerLoading(false);
+  }
 });
 
 async function movePlayback(direction, automatic = false) {
@@ -2011,6 +2058,12 @@ $('#p-queue').addEventListener('click', () => {
   });
 });
 
+audio.addEventListener('playing', () => {
+  if (!pendingPlayback) setPlayerLoading(false);
+});
+audio.addEventListener('waiting', () => {
+  if (state.playback && !audio.paused) setPlayerLoading(true);
+});
 audio.addEventListener('play', () => {
   $('#p-toggle').textContent = '⏸';
   if (state.playback && !state.saveTimer && !state.playback.conflict) startSaving();
@@ -2054,6 +2107,8 @@ audio.addEventListener('ended', () => {
   const playback = state.playback;
   if (!playback) return;
   const saved = savePosition(true);
+  if (pendingPlayback) return;
+  setPlayerLoading(false);
   if (playback.work.content_type === 'audiobook' && playback.index === playback.tracks.length - 1) {
     stopSaving();
     saved.then(() => {

@@ -28,12 +28,13 @@ type workView struct {
 }
 
 type trackView struct {
-	ID         int64  `json:"id"`
-	WorkID     int64  `json:"work_id"`
-	Ordinal    int    `json:"ordinal"`
-	Title      string `json:"title"`
-	DurationMS int64  `json:"duration_ms"`
-	ByteSize   int64  `json:"byte_size"`
+	ID          int64  `json:"id"`
+	WorkID      int64  `json:"work_id"`
+	Ordinal     int    `json:"ordinal"`
+	Title       string `json:"title"`
+	DurationMS  int64  `json:"duration_ms"`
+	ByteSize    int64  `json:"byte_size"`
+	AudioFormat string `json:"audio_format,omitempty"`
 }
 
 func viewWork(w catalog.Work) workView {
@@ -83,6 +84,7 @@ func viewTrack(t catalog.Track) trackView {
 		ID: t.ID, WorkID: t.WorkID, Ordinal: t.Ordinal,
 		Title:      displayTrackTitle(t.FilePath, t.Title),
 		DurationMS: t.DurationMS, ByteSize: t.ByteSize,
+		AudioFormat: trackAudioFormat(t.FilePath),
 	}
 }
 
