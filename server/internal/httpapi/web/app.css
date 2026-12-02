@@ -1140,7 +1140,8 @@ main {
   .me { margin: 0 0 0 auto; border: 0; padding: 0; }
 
   main { padding: 0 14px calc(var(--player-h) + 24px); }
-  .topbar { padding: 12px 0 10px; }
+  /* 窄屏侧栏本身吸顶在顶部，搜索栏再吸顶会把它盖住。 */
+  .topbar { position: static; padding: 12px 0 10px; }
   .topbar input { max-width: none; }
 
   .detail-head { grid-template-columns: 104px 1fr; gap: 16px; }
