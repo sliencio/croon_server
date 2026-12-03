@@ -23,7 +23,7 @@ if [ ! -s "$secret_file" ]; then
     fi
 fi
 
-export CROON_ADDR="127.0.0.1:${CROON_PORT:-4966}"
+export CROON_ADDR="${CROON_ADDR:-127.0.0.1:${CROON_PORT:-4966}}"
 export CROON_DATA_DIR="$data"
 export CROON_JWT_SECRET="$(cat "$secret_file")"
 
