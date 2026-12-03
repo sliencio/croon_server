@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"crypto/md5"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +16,15 @@ import (
 )
 
 const maxCoverBytes = 8 << 20 // 8 MiB
+
+// 封面是内容寻址的：图片字节一变，指纹就变；指纹不变，客户端可以一直用本地缓存。
+const coverCacheImmutable = "public, max-age=31536000, immutable"
+const coverCacheShort = "public, max-age=60"
+
+func coverHash(data []byte) string {
+	sum := md5.Sum(data)
+	return hex.EncodeToString(sum[:])
+}
 
 var coverExts = map[string]bool{
 	".jpg": true, ".jpeg": true, ".png": true, ".webp": true, ".gif": true,
@@ -58,20 +69,19 @@ func (s *Server) uploadCover(w http.ResponseWriter, r *http.Request) {
 	name := fmt.Sprintf("%d%s", workID, ext)
 	dest := filepath.Join(dir, name)
 
-	out, err := os.Create(dest)
+	data, err := io.ReadAll(file)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "could not write cover")
 		return
 	}
-	defer out.Close()
-
-	if _, err := io.Copy(out, file); err != nil {
+	if err := os.WriteFile(dest, data, 0o644); err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "could not write cover")
 		return
 	}
 
 	rel := "covers/" + name
-	work, err := s.catalog.UpdateWork(r.Context(), workID, catalog.WorkPatch{CoverPath: &rel})
+	hash := coverHash(data)
+	work, err := s.catalog.UpdateWork(r.Context(), workID, catalog.WorkPatch{CoverPath: &rel, CoverHash: &hash})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "could not save cover path")
 		return
@@ -104,16 +114,47 @@ func (s *Server) serveCover(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.serveStoredCover(w, r, *work.CoverPath)
+	s.serveStoredCover(w, r, *work.CoverPath, work.CoverHash)
 }
 
-func (s *Server) serveStoredCover(w http.ResponseWriter, r *http.Request, path string) {
+// serveStoredCover 送出 covers/ 下的图片，并按内容指纹给出缓存策略。
+//
+// URL 带 ?v=<指纹> 且与当前图片一致时，回 immutable，客户端不必再问；
+// 否则给短缓存加 ETag，客户端下次用 If-None-Match 换 304，仍然省流量。
+func (s *Server) serveStoredCover(w http.ResponseWriter, r *http.Request, path, hash string) {
 	full := filepath.Join(s.dataDir, filepath.Clean(path))
 	if !strings.HasPrefix(full, filepath.Join(s.dataDir, "covers")+string(os.PathSeparator)) {
 		writeError(w, http.StatusNotFound, "not_found", "cover does not exist")
 		return
 	}
 
-	w.Header().Set("Cache-Control", "no-cache")
+	if hash == "" {
+		w.Header().Set("Cache-Control", coverCacheShort)
+		http.ServeFile(w, r, full)
+		return
+	}
+
+	etag := `"` + hash + `"`
+	w.Header().Set("ETag", etag)
+	if r.URL.Query().Get("v") == hash {
+		w.Header().Set("Cache-Control", coverCacheImmutable)
+	} else {
+		w.Header().Set("Cache-Control", coverCacheShort)
+	}
+	if etagMatches(r.Header.Get("If-None-Match"), etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
 	http.ServeFile(w, r, full)
+}
+
+func etagMatches(header, etag string) bool {
+	for _, part := range strings.Split(header, ",") {
+		part = strings.TrimSpace(part)
+		part = strings.TrimPrefix(part, "W/")
+		if part == etag || part == "*" {
+			return true
+		}
+	}
+	return false
 }

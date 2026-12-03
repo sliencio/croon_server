@@ -20,6 +20,7 @@ type workView struct {
 	Summary       string                 `json:"summary"`
 	ContentType   string                 `json:"content_type"`
 	CoverPath     *string                `json:"cover_path"`
+	CoverHash     string                 `json:"cover_hash,omitempty"`
 	Accent        *string                `json:"accent"`
 	CollectionID  *int64                 `json:"collection_id"`
 	TrackCount    int                    `json:"track_count"`
@@ -41,7 +42,7 @@ func viewWork(w catalog.Work) workView {
 	return workView{
 		ID: w.ID, SourceID: w.SourceID, Title: w.Title,
 		Author: w.Author, Narrator: w.Narrator, Summary: w.Summary,
-		ContentType: w.ContentType, CoverPath: w.CoverPath, Accent: w.Accent,
+		ContentType: w.ContentType, CoverPath: w.CoverPath, CoverHash: w.CoverHash, Accent: w.Accent,
 		CollectionID: w.CollectionID,
 		TrackCount:   w.TrackCount, TotalMS: w.TotalMS,
 		ShelfProgress: w.ShelfProgress,

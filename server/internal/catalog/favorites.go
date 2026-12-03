@@ -7,7 +7,7 @@ import (
 
 // workColumnsAliased 与 workColumns 同序，用于 JOIN 场景。
 const workColumnsAliased = `w.id, w.source_id, w.rel_path, w.title, w.author, w.narrator,
-                            w.summary, w.content_type, w.cover_path, w.accent, w.collection_id,
+                            w.summary, w.content_type, w.cover_path, w.cover_hash, w.accent, w.collection_id,
                             w.track_count, w.total_ms`
 
 func scanAliasedWork(rows *sql.Rows, dest *Work, tail ...any) error {
@@ -15,7 +15,7 @@ func scanAliasedWork(rows *sql.Rows, dest *Work, tail ...any) error {
 	var collection sql.NullInt64
 	targets := []any{
 		&dest.ID, &dest.SourceID, &dest.RelPath, &dest.Title, &dest.Author, &dest.Narrator,
-		&dest.Summary, &dest.ContentType, &cover, &accent, &collection,
+		&dest.Summary, &dest.ContentType, &cover, &dest.CoverHash, &accent, &collection,
 		&dest.TrackCount, &dest.TotalMS,
 	}
 	targets = append(targets, tail...)
@@ -206,7 +206,7 @@ func (r *Repo) listRecentMusic(ctx context.Context, memberID int64, sourceIDs []
 	rows, err := r.db.QueryContext(ctx, `SELECT `+workColumnsAliased+`,
 		h.offset_ms, h.touched_at, h.platform, h.device_name, h.client_type, t.id, t.ordinal, t.title, t.file_path, t.duration_ms, t.byte_size,
 		COALESCE(NULLIF(m.album_title, ''), w.title), COALESCE(NULLIF(m.artist, ''), w.author),
-		COALESCE(m.album_artist, ''), COALESCE(m.album_key, ''), m.cover_path`+base+
+		COALESCE(m.album_artist, ''), COALESCE(m.album_key, ''), m.cover_path, w.cover_hash, COALESCE(m.cover_hash, '')`+base+
 		` ORDER BY h.touched_at DESC, t.id DESC LIMIT ? OFFSET ?`, append(args, limit, offset)...)
 	if err != nil {
 		return nil, 0, err
@@ -217,17 +217,21 @@ func (r *Repo) listRecentMusic(ctx context.Context, memberID int64, sourceIDs []
 		var row Recent
 		var song Song
 		var cover sql.NullString
+		var albumHash, songHash string
 		if err := scanAliasedWork(rows, &row.Work, &row.Position.OffsetMS, &row.Position.TouchedAt,
 			&row.Position.Device.Platform, &row.Position.Device.Name, &row.Position.Device.ClientType,
 			&song.TrackID, &song.Ordinal, &song.Title, &song.FilePath, &song.DurationMS, &song.ByteSize,
-			&song.AlbumTitle, &song.Artist, &song.AlbumArtist, &song.AlbumKey, &cover); err != nil {
+			&song.AlbumTitle, &song.Artist, &song.AlbumArtist, &song.AlbumKey, &cover,
+			&albumHash, &songHash); err != nil {
 			return nil, 0, err
 		}
 		song.WorkID = row.Work.ID
 		song.CoverPath = row.Work.CoverPath
+		song.CoverHash = albumHash
 		if cover.Valid {
 			song.TrackCover = true
 			song.CoverPath = &cover.String
+			song.CoverHash = songHash
 		}
 		row.Song = &song
 		row.Position.TrackID = &song.TrackID

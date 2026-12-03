@@ -99,7 +99,8 @@ func (r *Repo) ListActivity(ctx context.Context, memberID int64, sources []int64
 	rows, err := r.db.QueryContext(ctx, `SELECT `+workColumnsAliased+`,
 		h.track_id, h.offset_ms, h.touched_at, h.platform, h.device_name, h.client_type, h.listened_ms,
 		COALESCE(t.title, ''), COALESCE(t.file_path, ''), COALESCE(t.ordinal, 0), COALESCE(t.duration_ms, 0),
-		COALESCE(NULLIF(m.album_title, ''), w.title), COALESCE(NULLIF(m.artist, ''), w.author), m.cover_path`+base+
+		COALESCE(NULLIF(m.album_title, ''), w.title), COALESCE(NULLIF(m.artist, ''), w.author), m.cover_path,
+		w.cover_hash, COALESCE(m.cover_hash, '')`+base+
 		` ORDER BY h.touched_at DESC, h.event_id DESC, w.id DESC, h.track_id DESC LIMIT ? OFFSET ?`, append(args, limit, offset)...)
 	if err != nil {
 		return nil, 0, err
@@ -111,11 +112,12 @@ func (r *Repo) ListActivity(ctx context.Context, memberID int64, sources []int64
 		var song Song
 		var track sql.NullInt64
 		var cover sql.NullString
+		var albumHash, songHash string
 		if err := scanAliasedWork(rows, &item.Work,
 			&track, &item.Position.OffsetMS, &item.Position.TouchedAt, &item.Position.Device.Platform,
 			&item.Position.Device.Name, &item.Position.Device.ClientType, &item.ListenedMS,
 			&song.Title, &song.FilePath, &song.Ordinal, &song.DurationMS,
-			&song.AlbumTitle, &song.Artist, &cover); err != nil {
+			&song.AlbumTitle, &song.Artist, &cover, &albumHash, &songHash); err != nil {
 			return nil, 0, err
 		}
 		if track.Valid {
@@ -128,8 +130,10 @@ func (r *Repo) ListActivity(ctx context.Context, memberID int64, sources []int64
 			song.TrackID = track.Int64
 			song.WorkID = item.Work.ID
 			song.CoverPath = item.Work.CoverPath
+			song.CoverHash = albumHash
 			if cover.Valid {
 				song.CoverPath = &cover.String
+				song.CoverHash = songHash
 				song.TrackCover = true
 			}
 			item.Song = &song

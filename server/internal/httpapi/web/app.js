@@ -625,8 +625,14 @@ function groupMusicAlbums(songs) {
 }
 
 function songCoverHTML(song, className, tag = 'div') {
-  if (!song.track_cover) return coverHTML({id: song.work_id, title: song.album_title, cover_path: song.cover_path}, className, tag);
-  return `<${tag} class="${className}"><img src="tracks/${song.id}/cover?token=${encodeURIComponent(state.token)}" alt=""></${tag}>`;
+  if (!song.track_cover) return coverHTML({id: song.work_id, title: song.album_title, cover_path: song.cover_path, cover_hash: song.cover_hash}, className, tag);
+  return `<${tag} class="${className}"><img src="tracks/${song.id}/cover${coverQuery(song.cover_hash)}" alt=""></${tag}>`;
+}
+
+// 封面是内容寻址的：带上指纹，浏览器可以一直用本地缓存；指纹变了 URL 才变。
+function coverQuery(hash) {
+  const token = `token=${encodeURIComponent(state.token)}`;
+  return hash ? `?${token}&v=${encodeURIComponent(hash)}` : `?${token}`;
 }
 
 function albumCardHTML(album) {
@@ -868,7 +874,7 @@ function pickResume(savedTrackID, savedOffset, finished = false) {
 
 function coverHTML(work, className = 'cover', tag = 'div', overlay = '') {
   if (work.cover_path) {
-    return `<${tag} class="${className}"><img src="works/${work.id}/cover?token=${encodeURIComponent(state.token)}" alt="">${overlay}</${tag}>`;
+    return `<${tag} class="${className}"><img src="works/${work.id}/cover${coverQuery(work.cover_hash)}" alt="">${overlay}</${tag}>`;
   }
   const initial = esc((work.title || '?').slice(0, 1));
   return `<${tag} class="${className}">${initial}${overlay}</${tag}>`;
@@ -950,7 +956,7 @@ function seriesCardHTML(group) {
   const count = group.works.length;
 
   const cover = first.cover_path
-    ? `<img src="works/${first.id}/cover?token=${encodeURIComponent(state.token)}" alt="">`
+    ? `<img src="works/${first.id}/cover${coverQuery(first.cover_hash)}" alt="">`
     : esc((group.collection.title || '?').slice(0, 1));
 
   return `
@@ -1841,10 +1847,10 @@ function playingSong(playback) {
   };
 }
 
-function publishPlaybackArtwork(title, artist, album, path) {
+function publishPlaybackArtwork(title, artist, album, path, hash) {
   if (!navigator.mediaSession || typeof MediaMetadata !== 'function') return;
   const artwork = path
-    ? [{ src: new URL(path + '?token=' + encodeURIComponent(state.token), document.baseURI).href }]
+    ? [{ src: new URL(path + '?token=' + encodeURIComponent(state.token) + (hash ? '&v=' + encodeURIComponent(hash) : ''), document.baseURI).href }]
     : [];
   navigator.mediaSession.metadata = new MediaMetadata({ title, artist, album, artwork });
 }
@@ -1860,7 +1866,8 @@ function renderPlayerDetails(playback) {
     title.textContent = song.title;
     $('#p-chapter').textContent = [song.artist || tr("未知歌手"), song.album_title].filter(Boolean).join(' · ');
     if (!podcastPlayback) publishPlaybackArtwork(song.title, song.artist, song.album_title,
-      song.track_cover ? `tracks/${song.id}/cover` : song.cover_path ? `works/${song.work_id}/cover` : null);
+      song.track_cover ? `tracks/${song.id}/cover` : song.cover_path ? `works/${song.work_id}/cover` : null,
+      song.cover_hash);
     const artwork = songCoverHTML(song, 'cover player-song-cover', 'span');
     if (cover.innerHTML !== artwork) cover.innerHTML = artwork;
   } else {
@@ -1868,7 +1875,7 @@ function renderPlayerDetails(playback) {
     title.textContent = bookLine(work);
     $('#p-chapter').textContent = chapterText(chapterNo(tracks[index], index), work.track_count || tracks.length);
     if (!podcastPlayback) publishPlaybackArtwork(work.title, work.author || '', $('#p-chapter').textContent,
-      work.cover_path ? `works/${work.id}/cover` : null);
+      work.cover_path ? `works/${work.id}/cover` : null, work.cover_hash);
     cover.replaceChildren();
   }
   title.title = title.textContent;

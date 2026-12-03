@@ -5,13 +5,14 @@ import (
 	"database/sql"
 )
 
-func (r *Repo) FillLocalBook(ctx context.Context, id int64, author, narrator, summary, cover string) error {
+func (r *Repo) FillLocalBook(ctx context.Context, id int64, author, narrator, summary, cover, coverHash string) error {
 	_, err := r.db.ExecContext(ctx, `UPDATE works SET
 		author=CASE WHEN author='' AND local_metadata_locked&1=0 THEN ? ELSE author END,
 		narrator=CASE WHEN narrator='' AND local_metadata_locked&2=0 THEN ? ELSE narrator END,
 		summary=CASE WHEN summary='' AND local_metadata_locked&4=0 THEN ? ELSE summary END,
-		cover_path=COALESCE(cover_path, NULLIF(?, '')) WHERE id=? AND content_type='audiobook'`,
-		author, narrator, summary, cover, id)
+		cover_path=COALESCE(cover_path, NULLIF(?, '')),
+		cover_hash=COALESCE(NULLIF(cover_hash, ''), ?) WHERE id=? AND content_type='audiobook'`,
+		author, narrator, summary, cover, coverHash, id)
 	return err
 }
 

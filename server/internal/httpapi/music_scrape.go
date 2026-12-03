@@ -68,7 +68,7 @@ func (s *Server) serveMusicCover(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 404, "not_found", "song cover does not exist")
 		return
 	}
-	s.serveStoredCover(w, r, *metadata.CoverPath)
+	s.serveStoredCover(w, r, *metadata.CoverPath, metadata.CoverHash)
 }
 
 func (s *Server) scrapeMusicTrack(w http.ResponseWriter, r *http.Request) {
@@ -221,13 +221,14 @@ func (s *Server) scrapeMusic(ctx context.Context, track catalog.Track, work cata
 		if c.CoverURL != "" && m.CoverPath == nil && (primary || previous.CoverPath == nil) &&
 			(expectedAlbum == "" || musicKey(album) == musicKey(expectedAlbum)) {
 			coverCtx, cancelCover := context.WithTimeout(scrapeCtx, 6*time.Second)
-			path, err := s.storeScrapeCover(coverCtx, fmt.Sprintf("track-%d", track.ID), c.CoverURL)
+			path, hash, err := s.storeScrapeCover(coverCtx, fmt.Sprintf("track-%d", track.ID), c.CoverURL)
 			cancelCover()
 			if err != nil {
 				failures = append(failures, p.Name+": 无法下载歌曲封面")
 				logger.Warn("歌曲封面下载失败", "plugin", p.Name)
 			} else {
 				m.CoverPath = &path
+				m.CoverHash = hash
 				contributed = true
 			}
 		}

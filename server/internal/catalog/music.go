@@ -73,6 +73,7 @@ type Song struct {
 	AlbumTitle  string
 	Artist      string
 	CoverPath   *string
+	CoverHash   string
 	AlbumArtist string
 	AlbumKey    string
 	TrackCover  bool
@@ -124,7 +125,8 @@ func (r *Repo) ListMusicSongs(ctx context.Context, f SongFilter, sourceIDs []int
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT t.id, t.work_id, t.ordinal, t.title, t.file_path, t.duration_ms, t.byte_size,
 		        COALESCE(NULLIF(m.album_title, ''), w.title), COALESCE(NULLIF(m.artist, ''), w.author),
-                w.cover_path, COALESCE(m.album_artist, ''), COALESCE(m.album_key, ''), m.cover_path
+                w.cover_path, COALESCE(m.album_artist, ''), COALESCE(m.album_key, ''), m.cover_path,
+                w.cover_hash, COALESCE(m.cover_hash, '')
 		 FROM tracks t JOIN works w ON w.id = t.work_id LEFT JOIN music_metadata m ON m.track_id = t.id`+where+`
 		 ORDER BY COALESCE(NULLIF(m.album_title, ''), w.title) COLLATE NOCASE, t.ordinal, t.id
 		 LIMIT ? OFFSET ?`, args...)
@@ -137,13 +139,17 @@ func (r *Repo) ListMusicSongs(ctx context.Context, f SongFilter, sourceIDs []int
 	for rows.Next() {
 		var s Song
 		var cover, songCover sql.NullString
+		var albumHash, songHash string
 		if err := rows.Scan(&s.TrackID, &s.WorkID, &s.Ordinal, &s.Title, &s.FilePath,
-			&s.DurationMS, &s.ByteSize, &s.AlbumTitle, &s.Artist, &cover, &s.AlbumArtist, &s.AlbumKey, &songCover); err != nil {
+			&s.DurationMS, &s.ByteSize, &s.AlbumTitle, &s.Artist, &cover, &s.AlbumArtist, &s.AlbumKey, &songCover,
+			&albumHash, &songHash); err != nil {
 			return nil, 0, err
 		}
+		s.CoverHash = albumHash
 		if songCover.Valid {
 			s.TrackCover = true
 			cover = songCover
+			s.CoverHash = songHash
 		}
 		if cover.Valid {
 			s.CoverPath = &cover.String
