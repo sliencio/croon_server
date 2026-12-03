@@ -1143,6 +1143,8 @@ main {
   /* 窄屏侧栏本身吸顶在顶部，搜索栏再吸顶会把它盖住。 */
   .topbar { position: static; padding: 12px 0 10px; }
   .topbar input { max-width: none; }
+  /* 顶栏不吸顶时，标题也跟着恢复普通布局。 */
+  .page-heading { position: static; padding-top: 0; }
 
   .detail-head { grid-template-columns: 104px 1fr; gap: 16px; }
   .detail-title { font-size: 19px; }
@@ -1187,7 +1189,19 @@ main { padding: 0 40px calc(var(--player-h) + 38px); }
 .topbar:has(input[hidden]) { display: none; }
 .topbar input { border-radius: 12px; height: 42px; }
 .view { max-width: 1200px; }
-.page-heading { display: flex; align-items: center; justify-content: space-between; gap: 24px; margin: 17px 0 36px; }
+/* 标题和视图切换按钮跟搜索栏一起吸顶，滚动列表时不跟着走。 */
+.page-heading {
+  position: sticky;
+  top: 72px;
+  z-index: 13;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  margin: 0 0 36px;
+  padding: 17px 0 10px;
+  background: var(--bg);
+}
 .page-heading h1 { margin: 0 0 6px; font-size: clamp(24px, 3vw, 30px); letter-spacing: -.03em; }
 .page-heading p { margin: 0; }
 .mode-switch { display: flex; padding: 4px; border-radius: 12px; background: var(--panel-2); flex-shrink: 0; }
