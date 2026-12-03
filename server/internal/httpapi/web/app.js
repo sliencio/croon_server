@@ -399,12 +399,18 @@ function openMoreSheet() {
   const list = $('#more-list');
   if (!sheet || !list) return;
   const items = $$('#nav button').filter(btn => !btn.hidden && !['home', 'shelf'].includes(btn.dataset.view));
-  const head = state.member?.handle ? esc(state.member.handle) : tr("更多");
-  list.innerHTML = `<p class="more-sheet-head">${head}</p>` + items.map(btn => `
+  // 底部已经有一个「设置」，里面这一项是完整的设置页，换个名字免得重复。
+  const label = (btn) => btn.dataset.view === 'admin'
+    ? htmlText("系统设置")
+    : esc(btn.querySelector('span')?.textContent ?? '');
+  list.innerHTML = `
+    <div class="more-sheet-head">
+      <span>${state.member?.handle ? esc(state.member.handle) : htmlText("更多")}</span>
+      <button type="button" class="ghost" data-action="logout">${htmlText("退出")}</button>
+    </div>` + items.map(btn => `
     <button type="button" data-view="${btn.dataset.view}"${btn.classList.contains('active') ? ' class="active"' : ''}>
-      ${btn.querySelector('svg')?.outerHTML ?? ''}<span>${esc(btn.querySelector('span')?.textContent ?? '')}</span>
-    </button>`).join('') + `
-    <button type="button" data-action="logout" class="danger"><span>${htmlText("退出")}</span></button>`;
+      ${btn.querySelector('svg')?.outerHTML ?? ''}<span>${label(btn)}</span>
+    </button>`).join('');
   $$('button[data-view]', list).forEach(btn => {
     btn.addEventListener('click', () => {
       sheet.close();
@@ -412,11 +418,20 @@ function openMoreSheet() {
     });
   });
   $('button[data-action="logout"]', list).addEventListener('click', () => {
+    if (!confirm(tr("确定退出登录？"))) return;
     sheet.close();
     logout();
   });
   sheet.showModal();
 }
+
+// 底部导航只在窄屏出现。面板开着时把窗口拉宽，桌面侧栏已经够用，
+// 留着这个弹层只会挡住内容。
+const wideWindow = window.matchMedia('(min-width: 901px)');
+wideWindow.addEventListener('change', () => {
+  const sheet = $('#more-sheet');
+  if (wideWindow.matches && sheet?.open) sheet.close();
+});
 
 $$('#mobile-nav button').forEach(btn => {
   btn.addEventListener('click', () => {
