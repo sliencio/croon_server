@@ -1019,7 +1019,9 @@ main {
 }
 #p-toggle:hover { background: var(--accent); filter: brightness(1.07); }
 
-#p-toggle.is-loading, .now-toggle.is-loading { font-size: 0; }
+#p-toggle, #now-playing .now-toggle { display: grid; place-items: center; line-height: 1; }
+
+#p-toggle.is-loading, .now-toggle.is-loading { position: relative; font-size: 0; }
 .media-spinner,
 #p-toggle.is-loading::before, .now-toggle.is-loading::before {
   content: "";
@@ -1031,6 +1033,13 @@ main {
   border-inline-end-color: transparent;
   border-radius: 50%;
   animation: media-spin .8s linear infinite;
+}
+/* 加载中转圈绝对居中：字形的行高会把 17px 的圆顶偏。 */
+#p-toggle.is-loading::before, .now-toggle.is-loading::before {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  display: block;
 }
 @keyframes media-spin { to { transform: rotate(1turn); } }
 
@@ -1576,7 +1585,16 @@ main {
 .now-header { display: flex; align-items: center; gap: 16px; padding: 24px clamp(20px, 4vw, 56px); color: var(--now-muted); }
 #now-playing button, #now-playing select { color: inherit; background-color: transparent; border-color: transparent; }
 #now-playing button:hover, #now-playing button:focus-visible { color: var(--now-ink); background: var(--now-hover); }
-#now-close { width: 44px; height: 44px; padding: 0; background: var(--now-close-surface) !important; font-size: 23px; }
+#now-close {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--now-close-surface) !important;
+}
+#now-close svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .now-body { width: min(1100px, 100%); margin-inline: auto; padding: 16px clamp(24px, 4vw, 56px) 32px; display: grid; gap: clamp(32px, 8vw, 108px); grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); overflow: auto; }
 .now-artwork { display: grid; align-content: center; justify-items: center; position: relative; min-width: 0; }
 .now-record {
