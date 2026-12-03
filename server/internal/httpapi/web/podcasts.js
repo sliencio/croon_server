@@ -58,6 +58,7 @@ function playPodcast(episode, queue = []) {
     player.remove();
     if (podcastPlayback === player) {
       podcastPlayback = null;
+      highlightCurrentSong();
       if (state.playback) renderPlayerDetails(state.playback);
       const route = currentRoute;
       writes.then(() => {
@@ -68,6 +69,7 @@ function playPodcast(episode, queue = []) {
     }
   };
   podcastPlayback = player;
+  highlightCurrentSong();
   document.body.append(player);
   player.showModal();
 }
@@ -85,7 +87,7 @@ async function loadPodcasts(feedID = 0, offset = 0) {
   if (podcastPage !== render) return;
   const root = $('#view-podcasts');
   const feed = feeds.find(item => item.id === feedID);
-  root.innerHTML = `<div class="page-heading"><div><h1>${htmlText("播客")}</h1><p class="muted">${htmlText("让喜欢的声音，陪伴每一天。")}</p></div>${modeSwitch(true, true)}</div>
+  root.innerHTML = `${libraryHeading("podcasts")}
     <section class="panel">
       <form id="subscribe-podcast" class="row">
         <input name="url" class="grow" type="url" required maxlength="4096" aria-label="${htmlText("播客 RSS 地址")}" placeholder="${htmlText("播客 RSS 地址")}">
