@@ -1175,13 +1175,13 @@ main {
     z-index: 21;
     display: grid;
     grid-template-columns: repeat(3, 1fr);
-    height: var(--mobile-nav-h);
+    height: calc(var(--mobile-nav-h) + env(safe-area-inset-bottom));
     padding-bottom: env(safe-area-inset-bottom);
     background: var(--panel);
     border-top: 1px solid var(--line);
   }
-  /* 播放条在的时候，导航栏让到它上面，别互相压住。 */
-  body:has(#player:not([hidden])) #mobile-nav { bottom: var(--player-h); }
+  /* 导航栏始终贴着屏幕底部，播放条压在它上面。 */
+  .player { bottom: calc(var(--mobile-nav-h) + env(safe-area-inset-bottom)); }
 
   #mobile-nav button {
     display: grid;
@@ -1315,6 +1315,8 @@ main {
   #nav button[data-view="playlists"] { margin-top: 40px; }
   #nav button[data-view="admin"] { margin-top: 8px; }
   main { padding: 0 40px calc(var(--player-h) + 38px); }
+  /* 左侧栏占着 220px，播放条从内容区左缘开始，别伸到侧栏底下。 */
+  .player { left: var(--sidebar-w); }
   .topbar { position: sticky; top: 0; z-index: 14; background: var(--bg); min-height: 72px; padding: 15px 0; }
   .topbar input { border-radius: 12px; height: 42px; }
 }
