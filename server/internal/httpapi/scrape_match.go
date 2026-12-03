@@ -22,7 +22,9 @@ func scrapeTitleKey(title string) string {
 		if i == 0 {
 			continue
 		}
-		if r == '-' || r == '_' || r == '—' || r == '–' || r == '|' || unicode.IsDigit(r) || (unicode.IsSpace(r) && (han || (i+1 < len(runes) && unicode.IsDigit(runes[i+1])))) {
+		if r == '-' || r == '_' || r == '—' || r == '–' || r == '|' || r == '丨' || r == '︱' ||
+			r == '(' || r == '（' || r == '[' || r == '【' || unicode.IsDigit(r) ||
+			(unicode.IsSpace(r) && (han || (i+1 < len(runes) && unicode.IsDigit(runes[i+1])))) {
 			return strings.TrimSpace(string(runes[:i]))
 		}
 	}
@@ -53,13 +55,10 @@ func sameScrapeTitle(a, b string) bool {
 	keyA, keyB := scrapeTitleKey(a), scrapeTitleKey(b)
 	if len([]rune(keyA)) >= 2 && strings.EqualFold(keyA, keyB) {
 		numberA, numberB := titleNumber(a, keyA), titleNumber(b, keyB)
+		// 系列名一致、卷号不冲突就算同一本。副标题不同也放行：
+		// 宁可多匹配让人手动改名，也不要把一整个系列都判成未匹配。
 		if numberA == "" || numberB == "" || numberA == numberB {
-			// 系列名和编号都一样时还要看副标题：
-			// 「盗墓笔记2之秦岭树」和「盗墓笔记2之云顶天宫」是两本书。
-			tailA, tailB := titleTail(a, keyA, numberA), titleTail(b, keyB, numberB)
-			if tailA == "" || tailB == "" || looseTailsMatch(tailA, tailB) {
-				return true
-			}
+			return true
 		}
 	}
 	// 兜底：标题里常混着「广播剧」「原著」「完结」、演播者名字和系列号，
@@ -128,32 +127,6 @@ func stripNarratorSuffix(title string) string {
 		return title
 	}
 	return title
-}
-
-// titleTail 取系列名和编号之后的副标题，用来区分同系列的下一本。
-func titleTail(title, key, number string) string {
-	t, k := []rune(title), []rune(key)
-	if len(t) < len(k) || !strings.EqualFold(string(t[:len(k)]), key) {
-		return ""
-	}
-	rest := strings.TrimLeftFunc(string(t[len(k):]), isTitleSeparator)
-	if number != "" && strings.HasPrefix(rest, number) {
-		rest = rest[len(number):]
-	}
-	rest = strings.TrimLeftFunc(rest, isTitleSeparator)
-	return looseScrapeTitle(rest)
-}
-
-func isTitleSeparator(r rune) bool {
-	return unicode.IsSpace(r) || strings.ContainsRune("-_:：·・|丨︱", r)
-}
-
-func looseTailsMatch(a, b string) bool {
-	if strings.EqualFold(a, b) {
-		return true
-	}
-	short := min(len([]rune(a)), len([]rune(b)))
-	return short >= 2 && editDistance(a, b) <= 1
 }
 
 // scrapeNumbers 取出字符串里的数字串，用来区分不同卷。
