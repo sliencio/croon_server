@@ -427,7 +427,7 @@ function openMoreSheet() {
 
 // 底部导航只在窄屏出现。面板开着时把窗口拉宽，桌面侧栏已经够用，
 // 留着这个弹层只会挡住内容。
-const wideWindow = window.matchMedia('(min-width: 901px)');
+const wideWindow = window.matchMedia('(width >= 800px)');
 wideWindow.addEventListener('change', () => {
   const sheet = $('#more-sheet');
   if (wideWindow.matches && sheet?.open) sheet.close();
@@ -2207,12 +2207,14 @@ $('#p-rate').addEventListener('change', () => {
 });
 
 const nowPlaying = $('#now-playing');
+const compactNowPlaying = window.matchMedia('(width < 720px)');
 let nowTab, nowTrackID, nowLyrics = [], nowQueue, nowQueueIndex;
 
 function openNowPlaying() {
   if (!state.playback || nowPlaying.open) return;
   nowTab = null;
   nowTrackID = null;
+  nowPlaying.classList.remove('now-expanded');
   nowPlaying.showModal();
   updateNowPlaying();
 }
@@ -2320,7 +2322,8 @@ function syncNowProgress() {
   const value = duration ? Math.round(audio.currentTime / duration * 1000) : 0;
   seek.value = value;
   seek.style.setProperty('--fill', value / 10 + '%');
-  $('#now-time').textContent = `${fmtDur(audio.currentTime * 1000)} / ${fmtDur(duration * 1000)}`;
+  $('#now-elapsed').textContent = fmtDur(audio.currentTime * 1000);
+  $('#now-duration').textContent = fmtDur(duration * 1000);
   if (nowTab === 'chapters') {
     const rows = $$('[data-chapter-offset]', nowPlaying);
     const active = rows.findLast(row => Number(row.dataset.chapterOffset) <= audio.currentTime * 1000);
@@ -2389,13 +2392,21 @@ function renderNowPlaying() {
   const title = $('#now-title');
   title.textContent = music ? fullTitle : fullTitle.split(/[|｜]/, 1)[0].trim() || fullTitle;
   title.title = fullTitle;
+  $('#now-subtitle').textContent = music
+    ? [song.artist, song.album_title].filter(Boolean).join(' · ')
+    : chapterText(chapterNo(track, playback.index), work.track_count);
   const artwork = $('.now-artwork', nowPlaying);
   artwork.innerHTML = music ? `<div class="now-record">${songCoverHTML(song, 'cover now-label')}</div><span class="now-arm" aria-hidden="true"></span>` : coverHTML(work, 'cover now-book');
 
   const tabs = music ? [['lyrics', tr("歌词")], ['queue', tr("播放队列")]] : [['chapters', tr("章节")], ['about', tr("作品资料")]];
-  $('#now-tabs').innerHTML = tabs.map(([id, label]) => `<button data-now-tab="${id}" aria-pressed="${nowTab === id}">${label}</button>`).join('');
+  const panelVisible = !compactNowPlaying.matches || nowPlaying.classList.contains('now-expanded');
+  $('#now-tabs').innerHTML = tabs.map(([id, label]) => `<button data-now-tab="${id}" aria-controls="now-content" aria-pressed="${panelVisible && nowTab === id}">${label}</button>`).join('');
   $$('[data-now-tab]', nowPlaying).forEach(button => {
     button.onclick = () => {
+      if (compactNowPlaying.matches) {
+        const open = !nowPlaying.classList.contains('now-expanded') || nowTab !== button.dataset.nowTab;
+        nowPlaying.classList.toggle('now-expanded', open);
+      }
       nowTab = button.dataset.nowTab;
       renderNowPlaying();
       $('[data-now-tab="' + nowTab + '"]', nowPlaying)?.focus();
@@ -2425,6 +2436,10 @@ function renderNowPlaying() {
   }
   syncNowProgress();
 }
+
+compactNowPlaying.addEventListener('change', () => {
+  if (nowPlaying.open && state.playback) renderNowPlaying();
+});
 
 window.addEventListener('beforeunload', () => {
   if (state.playback) navigator.sendBeacon
