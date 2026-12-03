@@ -1,6 +1,8 @@
 // Text catalogs keyed by the Simplified Chinese source message.
 const croonMessages = {
   "en": {
+    "静音": "Mute",
+    "取消静音": "Unmute",
     "系统设置": "System settings",
     "确定退出登录？": "Sign out?",
     "批量补全作者、简介和封面。": "Fill in missing authors, summaries, and covers.",
@@ -486,6 +488,8 @@ const croonMessages = {
     "{0} 分钟": "{0} min",
   },
   "es": {
+    "静音": "Silenciar",
+    "取消静音": "Activar sonido",
     "系统设置": "Ajustes del sistema",
     "确定退出登录？": "¿Cerrar sesión?",
     "批量补全作者、简介和封面。": "Completa autores, sinopsis y portadas que falten.",
@@ -915,6 +919,8 @@ const croonMessages = {
     "{0} 分钟": "{0} min",
   },
   "hi": {
+    "静音": "म्यूट करें",
+    "取消静音": "अनम्यूट करें",
     "系统设置": "सिस्टम सेटिंग्स",
     "确定退出登录？": "साइन आउट करें?",
     "批量补全作者、简介和封面。": "गुम लेखक, सारांश और कवर भरें।",
@@ -1344,6 +1350,8 @@ const croonMessages = {
     "{0} 分钟": "{0} मिनट",
   },
   "ar": {
+    "静音": "كتم الصوت",
+    "取消静音": "إلغاء كتم الصوت",
     "系统设置": "إعدادات النظام",
     "确定退出登录？": "تسجيل الخروج؟",
     "批量补全作者、简介和封面。": "أكمل المؤلفين والملخصات والأغلفة الناقصة.",
@@ -1773,6 +1781,8 @@ const croonMessages = {
     "{0} 分钟": "{0} دقيقة",
   },
   "fr": {
+    "静音": "Muet",
+    "取消静音": "Rétablir le son",
     "系统设置": "Réglages système",
     "确定退出登录？": "Se déconnecter ?",
     "批量补全作者、简介和封面。": "Complétez les auteurs, résumés et couvertures manquants.",
@@ -2202,6 +2212,8 @@ const croonMessages = {
     "{0} 分钟": "{0} min",
   },
   "pt": {
+    "静音": "Silenciar",
+    "取消静音": "Ativar som",
     "系统设置": "Configurações do sistema",
     "确定退出登录？": "Sair?",
     "批量补全作者、简介和封面。": "Preencha autores, sinopses e capas que faltam.",
@@ -2631,6 +2643,8 @@ const croonMessages = {
     "{0} 分钟": "{0} min",
   },
   "ru": {
+    "静音": "Без звука",
+    "取消静音": "Включить звук",
     "系统设置": "Системные настройки",
     "确定退出登录？": "Выйти из аккаунта?",
     "批量补全作者、简介和封面。": "Дополните недостающих авторов, описания и обложки.",
@@ -3060,6 +3074,8 @@ const croonMessages = {
     "{0} 分钟": "{0} мин",
   },
   "ja": {
+    "静音": "ミュート",
+    "取消静音": "ミュート解除",
     "系统设置": "システム設定",
     "确定退出登录？": "ログアウトしますか？",
     "批量补全作者、简介和封面。": "不足している著者・あらすじ・カバーを補完します。",
@@ -3489,6 +3505,8 @@ const croonMessages = {
     "{0} 分钟": "{0}分",
   },
   "de": {
+    "静音": "Stummschalten",
+    "取消静音": "Ton einschalten",
     "系统设置": "Systemeinstellungen",
     "确定退出登录？": "Abmelden?",
     "批量补全作者、简介和封面。": "Fehlende Autoren, Zusammenfassungen und Cover ergänzen.",
@@ -3918,6 +3936,8 @@ const croonMessages = {
     "{0} 分钟": "{0} Min.",
   },
   "zh-Hant": {
+    "静音": "靜音",
+    "取消静音": "取消靜音",
     "系统设置": "系統設定",
     "确定退出登录？": "確定登出？",
     "无法保存部分刮削失败记录": "無法儲存部分刮削失敗記錄",

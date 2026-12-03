@@ -2238,7 +2238,50 @@ $('#now-rate').onchange = e => {
   $('#p-rate').value = e.target.value;
   $('#p-rate').dispatchEvent(new Event('change'));
 };
-$('#now-volume').oninput = e => { audio.volume = Number(e.target.value); };
+
+/* ---------- 音量 ---------- */
+// 有的桌面端接显示器输出，系统音量键管不到网页，播放条上得有滑杆。
+const barVolume = $('#p-volume');
+const barMute = $('#p-mute');
+let lastVolume = 1;
+
+function syncVolume() {
+  const value = audio.volume;
+  if (barVolume) barVolume.value = String(value);
+  if (barMute) {
+    const muted = value === 0;
+    barMute.textContent = muted ? '🔇' : '🔊';
+    barMute.title = muted ? tr("取消静音") : tr("静音");
+    barMute.setAttribute('aria-label', barMute.title);
+    barMute.setAttribute('aria-pressed', String(muted));
+  }
+  const now = $('#now-volume');
+  if (now) now.value = String(value);
+}
+
+function setVolume(value) {
+  audio.volume = Math.min(1, Math.max(0, Number(value) || 0));
+  try { localStorage.setItem('croon.volume', String(audio.volume)); } catch (_) { /* 无痕模式 */ }
+  syncVolume();
+}
+
+try {
+  const saved = Number(localStorage.getItem('croon.volume'));
+  if (Number.isFinite(saved) && saved >= 0 && saved <= 1) audio.volume = saved;
+} catch (_) { /* 读不到就用默认音量 */ }
+audio.addEventListener('volumechange', syncVolume);
+barVolume?.addEventListener('input', e => setVolume(e.target.value));
+barMute?.addEventListener('click', () => {
+  if (audio.volume > 0) {
+    lastVolume = audio.volume;
+    setVolume(0);
+  } else {
+    setVolume(lastVolume || 1);
+  }
+});
+syncVolume();
+
+$('#now-volume').oninput = e => setVolume(e.target.value);
 $('#now-seek').oninput = e => {
   state.seeking = true;
   e.target.style.setProperty('--fill', Number(e.target.value) / 10 + '%');

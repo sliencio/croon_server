@@ -1019,6 +1019,21 @@ main {
 }
 #p-toggle:hover { background: var(--accent); filter: brightness(1.07); }
 
+/* 播放条上的音量：桌面显示器输出时系统音量键未必管用。 */
+.player-volume { display: flex; align-items: center; gap: 6px; }
+.player-volume input[type="range"] { width: 84px; accent-color: var(--accent); }
+#p-mute {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  font-size: 15px;
+  border-radius: 10px;
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+}
+#p-mute:hover { color: var(--text); background: var(--panel-2); }
+
 #p-toggle, #now-playing .now-toggle { display: grid; place-items: center; line-height: 1; }
 
 #p-toggle.is-loading, .now-toggle.is-loading { position: relative; font-size: 0; }
@@ -1175,7 +1190,14 @@ main {
   /* 顶栏不吸顶时，标题也跟着恢复普通布局。 */
   .topbar { position: static; padding: 12px 0 10px; }
   .topbar input { max-width: none; }
-  .page-heading { position: static; padding-top: 0; }
+  /* 窄屏没有搜索栏吸顶，标题自己吸顶，滚下去也能点回顶部。 */
+  .page-heading {
+    position: sticky;
+    top: 0;
+    z-index: 13;
+    background: var(--bg);
+    padding-top: 0;
+  }
 
   #mobile-nav {
     position: fixed;
@@ -1231,22 +1253,27 @@ main {
   .row .grow { min-width: 100%; }
 
   .player {
-    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-columns: minmax(0, 1fr) auto auto auto;
     grid-template-areas:
-      "meta controls queue"
-      "seek seek seek";
+      "meta controls volume queue"
+      "seek seek seek seek";
     height: auto;
-    padding: 10px 14px 14px;
-    gap: 8px;
+    padding: 8px 12px 10px;
+    gap: 6px;
   }
   .player-meta { grid-area: meta; min-width: 0; }
   .player-controls { grid-area: controls; }
-  .player-seek { grid-area: seek; }
+  .player-controls button { width: 34px; height: 34px; }
+  #p-toggle { width: 42px; height: 42px; }
+  .player-seek { grid-area: seek; gap: 8px; }
   /* 播放队列按钮必须给个明确的格子，否则会被自动排到新行撑成一大块。 */
   #p-queue { grid-area: queue; }
   #p-queue span { display: none; }
+  /* 窄屏只保留静音按钮，滑杆留给宽窗口。 */
+  .player-volume { grid-area: volume; }
+  .player-volume input { display: none; }
   #p-rate { display: none; }
-  :root { --player-h: 112px; }
+  :root { --player-h: 92px; }
 }
 
 /* 底部「设置」弹出的更多入口 */
@@ -1458,10 +1485,10 @@ main {
 .playlist-editor form { gap: 14px; }
 .playlist-editor h2, .playlist-editor p { margin: 0; overflow-wrap: anywhere; }
 .playlist-editor .playlist-error { color: var(--danger); }
-/* 五列是桌面排版；窄屏是两行布局，这条规则会把列数改回去，
-   让 seek 只占两列、剩下自动排出来的元素撑成一大块。 */
+/* 桌面排版：封面信息、控制、进度、倍速、音量、队列。
+   窄屏是两行布局，这里只负责宽窗口，别把列数带过去。 */
 @media (min-width: 901px) {
-  .player { grid-template-columns: minmax(165px,1fr) auto minmax(150px,1.2fr) auto auto; }
+  .player { grid-template-columns: minmax(165px,1fr) auto minmax(150px,1.2fr) auto auto auto; }
 }
 .player-controls button[id$="15"] { width: 44px; font-size: 12px; }
 #p-queue { white-space: nowrap; font-size: 12px; }
@@ -1595,24 +1622,26 @@ main {
   background: var(--now-close-surface) !important;
 }
 #now-close svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.now-body { width: min(1100px, 100%); margin-inline: auto; padding: 16px clamp(24px, 4vw, 56px) 32px; display: grid; gap: clamp(32px, 8vw, 108px); grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); overflow: auto; }
-.now-artwork { display: grid; align-content: center; justify-items: center; position: relative; min-width: 0; }
+/* 默认上下排：封面一块、列表面板一块，和手机端观感一致；
+   只有窗口很宽时才恢复左右分栏。 */
+.now-body { width: min(1100px, 100%); margin-inline: auto; padding: 8px clamp(20px, 4vw, 56px) 24px; display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); overflow: auto; }
+.now-artwork { display: grid; align-content: center; justify-items: center; position: relative; min-width: 0; min-height: 150px; }
 .now-record {
-  display: grid; place-items: center; width: min(100%, 380px); aspect-ratio: 1; border-radius: 50%;
+  display: grid; place-items: center; width: min(46vw, 240px); aspect-ratio: 1; border-radius: 50%;
   border: 6px solid #16201a; box-shadow: 0 12px 44px #050a0788, 0 0 0 1px #46584d;
   background: repeating-radial-gradient(circle, #16201a 0 4px, #22302a 5px 6px, #16201a 7px 9px);
 }
 .now-label.cover { width: 57%; aspect-ratio: 1; height: auto; border-radius: 50%; background: linear-gradient(145deg, #9fd4bb, #386957); color: #0e1d16; font-size: clamp(24px, 5vw, 68px); overflow: hidden; box-shadow: 0 0 0 5px #101813; }
-.now-arm { position: absolute; width: 7px; height: 29%; right: 12%; top: 12%; border-radius: 8px; background: #bcd8c9; transform: rotate(23deg); transform-origin: top; pointer-events: none; }
+.now-arm { display: none; position: absolute; width: 7px; height: 29%; right: 12%; top: 12%; border-radius: 8px; background: #bcd8c9; transform: rotate(23deg); transform-origin: top; pointer-events: none; }
 .now-arm::before, .now-arm::after { content: ""; position: absolute; left: -5px; width: 17px; height: 17px; border-radius: 50%; background: #bcd8c9; }
 .now-arm::after { bottom: -8px; height: 19px; border-radius: 5px; background: var(--now-accent); }
 .now-paused .now-arm { transform: rotate(-11deg); }
-.now-book.cover { width: min(68%, 254px); aspect-ratio: 3 / 4; height: auto; font-size: 48px; border-radius: 12px; box-shadow: 0 18px 52px #050a0780; }
-.now-info { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding-top: clamp(10px, 5vh, 64px); }
+.now-book.cover { width: min(34vw, 160px); aspect-ratio: 3 / 4; height: auto; font-size: 48px; border-radius: 12px; box-shadow: 0 18px 52px #050a0780; }
+.now-info { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding-top: 4px; }
 #now-title {
   flex: none;
-  margin: 0 0 18px;
-  font-size: clamp(26px, 4vw, 46px);
+  margin: 0 0 12px;
+  font-size: clamp(22px, 3.2vw, 34px);
   line-height: 1.2;
   overflow-wrap: anywhere;
   display: -webkit-box;
@@ -1623,7 +1652,19 @@ main {
 #now-tabs { display: flex; gap: 8px; border-bottom: 1px solid var(--now-line); flex: none; }
 #now-tabs button { border-radius: 0; color: var(--now-muted); }
 #now-tabs [aria-pressed="true"] { color: var(--now-ink); border-bottom: 2px solid var(--now-accent); }
-#now-content { flex: 1 1 auto; min-height: 0; overflow: auto; position: relative; padding-block: 8px; color: var(--now-muted); }
+#now-content { flex: 1 1 auto; min-height: 0; max-height: 34vh; overflow: auto; position: relative; padding-block: 8px; color: var(--now-muted); }
+
+/* 只有很宽的窗口才把封面和列表左右分开摆。 */
+@media (min-width: 1100px) {
+  .now-body { padding: 16px clamp(24px, 4vw, 56px) 32px; gap: clamp(32px, 8vw, 108px); grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .now-artwork { min-height: 0; }
+  .now-record { width: min(100%, 380px); }
+  .now-book.cover { width: min(68%, 254px); }
+  .now-arm { display: block; }
+  .now-info { padding-top: clamp(10px, 5vh, 64px); }
+  #now-title { margin-bottom: 18px; font-size: clamp(26px, 4vw, 46px); }
+  #now-content { max-height: none; }
+}
 #now-content p { margin: 0; padding: 12px 8px; }
 .now-content-lyrics { scroll-behavior: smooth; font-size: 17px; }
 #now-content .current { color: var(--now-ink); font-size: 21px; font-weight: 650; }
