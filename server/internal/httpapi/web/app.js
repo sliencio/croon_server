@@ -2241,19 +2241,18 @@ $('#now-rate').onchange = e => {
 
 /* ---------- 音量 ---------- */
 // 有的桌面端接显示器输出，系统音量键管不到网页，播放条上得有滑杆。
+// 竖向滑杆收在弹出层里，窄屏也不额外占宽度。
 const barVolume = $('#p-volume');
-const barMute = $('#p-mute');
-let lastVolume = 1;
+const volumeButton = $('#p-volume-button');
+const volumePop = $('#p-volume-pop');
 
 function syncVolume() {
   const value = audio.volume;
   if (barVolume) barVolume.value = String(value);
-  if (barMute) {
-    const muted = value === 0;
-    barMute.textContent = muted ? '🔇' : '🔊';
-    barMute.title = muted ? tr("取消静音") : tr("静音");
-    barMute.setAttribute('aria-label', barMute.title);
-    barMute.setAttribute('aria-pressed', String(muted));
+  if (volumeButton) {
+    volumeButton.textContent = value === 0 ? '🔇' : '🔊';
+    volumeButton.title = tr("音量");
+    volumeButton.setAttribute('aria-label', volumeButton.title);
   }
   const now = $('#now-volume');
   if (now) now.value = String(value);
@@ -2271,13 +2270,13 @@ try {
 } catch (_) { /* 读不到就用默认音量 */ }
 audio.addEventListener('volumechange', syncVolume);
 barVolume?.addEventListener('input', e => setVolume(e.target.value));
-barMute?.addEventListener('click', () => {
-  if (audio.volume > 0) {
-    lastVolume = audio.volume;
-    setVolume(0);
-  } else {
-    setVolume(lastVolume || 1);
-  }
+volumeButton?.addEventListener('click', () => {
+  if (volumePop) volumePop.hidden = !volumePop.hidden;
+});
+document.addEventListener('click', event => {
+  if (!volumePop || volumePop.hidden) return;
+  if (event.target.closest?.('.player-volume')) return;
+  volumePop.hidden = true;
 });
 syncVolume();
 
@@ -2310,7 +2309,7 @@ function syncNowControls() {
   $('[data-player-control="p-forward15"]', nowPlaying).hidden = music;
   $('#now-rate').hidden = music;
   $('#now-rate').value = $('#p-rate').value;
-  $('#now-volume-label').hidden = !music;
+  // 有声书也有音量可调：外接显示器时系统音量键管不到网页。
   $('#now-volume').value = audio.volume;
 }
 
