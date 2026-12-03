@@ -18,7 +18,7 @@ func TestMusicBrowsingEndpoints(t *testing.T) {
 	admin := h.seedAdmin(t, "admin", "pw")
 	token := h.tokenFor(t, admin)
 
-	seedMusicLibrary(t, h, token)
+	source := seedMusicLibrary(t, h, token)
 
 	// 扫描只能拿到目录名，歌手先用管理员接口补上。
 	works := decode[musicWorkList](t, h.doJSON(t, http.MethodGet,
@@ -79,6 +79,12 @@ func TestMusicBrowsingEndpoints(t *testing.T) {
 		if song.AlbumTitle == "" || song.Artist == "" {
 			t.Fatalf("song missing album/artist: %+v", song)
 		}
+	}
+	sourceQuery := "?source_id=" + itoa(source)
+	sourceSongs := decode[songList](t, h.doJSON(t, http.MethodGet, "/music/songs"+sourceQuery, nil, token))
+	missing := decode[songList](t, h.doJSON(t, http.MethodGet, "/music/songs?source_id=999999", nil, token))
+	if sourceSongs.Total != all.Total || missing.Total != 0 {
+		t.Fatalf("source filter totals = %d/%d, want %d/0", sourceSongs.Total, missing.Total, all.Total)
 	}
 
 	byArtist := decode[songList](t, h.doJSON(t, http.MethodGet,
@@ -206,11 +212,11 @@ func TestMusicBrowsingEndpoints(t *testing.T) {
 		Token string `json:"token"`
 	}](t, login).Token
 
-	emptySongs := decode[songList](t, h.doJSON(t, http.MethodGet, "/music/songs", nil, userToken))
+	emptySongs := decode[songList](t, h.doJSON(t, http.MethodGet, "/music/songs"+sourceQuery, nil, userToken))
 	if emptySongs.Total != 0 || len(emptySongs.Songs) != 0 {
 		t.Fatalf("limited user songs = %+v", emptySongs)
 	}
-	emptyArtists := decode[artistList](t, h.doJSON(t, http.MethodGet, "/music/artists", nil, userToken))
+	emptyArtists := decode[artistList](t, h.doJSON(t, http.MethodGet, "/music/artists"+sourceQuery, nil, userToken))
 	if emptyArtists.Total != 0 || len(emptyArtists.Artists) != 0 {
 		t.Fatalf("limited user artists = %+v", emptyArtists)
 	}

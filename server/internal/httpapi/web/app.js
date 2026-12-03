@@ -8,6 +8,8 @@ const state = {
   contentType: localStorage.getItem('croon.contentType') === 'music' ? 'music' : 'audiobook',
   musicTab: 'songs',
   musicQuery: '',
+  musicSource: '',
+  shelfQuery: '',
   playback: null,
   playQueue: null,
   queueIndex: -1,
@@ -294,7 +296,7 @@ function showView(name, params = {}) {
   // 搜索只对内容页有意义：设置、管理、日志、诊断这些页面不该常驻一个搜索框。
   // 播客保留搜索框，避免切换内容类型时顶栏高度变化造成页面跳动。
   const search = $('#search');
-  const searchable = !['library', 'plugins', 'admin', 'logs', 'diagnostics'].includes(name);
+  const searchable = !['shelf', 'library', 'plugins', 'admin', 'logs', 'diagnostics'].includes(name);
   search.hidden = !searchable;
   // 没有搜索栏的页面，吸顶标题要贴到最顶部，否则会留一条缝让内容钻出来。
   document.body.classList.toggle('no-topbar', !searchable);
@@ -303,7 +305,7 @@ function showView(name, params = {}) {
   $$('#nav button').forEach(b => b.classList.toggle('active', b.dataset.view === name));
   // 底部导航只有三格：首页、媒体库，其余都算在「设置」里。
   const navTab = name === 'home' ? 'home'
-    : name === 'shelf' || name === 'detail' ? 'shelf' : 'more';
+    : ['shelf', 'detail', 'podcasts'].includes(name) ? 'shelf' : 'more';
   $$('#mobile-nav button').forEach(b => b.classList.toggle('active', b.dataset.nav === navTab));
   state.view = name;
   // 切换视图时回到顶部，避免沿用上一个页面的滚动位置造成跳动。
@@ -327,6 +329,7 @@ async function restoreRoute(route) {
   try {
     state.contentType = route.type === 'music' ? 'music' : 'audiobook';
     state.shelfSource = route.source || '';
+    if (state.contentType === 'music') state.musicSource = route.source || '';
     if (route.view === 'detail') await openWork(route.id);
     else if (route.view === 'shelf') {
       if (route.album) await openMusicAlbum(route.album);
@@ -468,27 +471,37 @@ async function listAll(path, key, params = {}) {
   }
 }
 
-function modeSwitch(includePodcasts = false, podcastSelected = false) {
+function modeSwitch() {
   const types = [['audiobook', "有声书"], ['music', "音乐"]];
-  if (includePodcasts) types.push(['podcasts', "播客"]);
-  const selected = podcastSelected ? 'podcasts' : state.contentType;
+  const selected = state.contentType;
   return `<div class="mode-switch" role="group" aria-label="${htmlText("内容类型")}">
     ${types.map(([type, label]) => `<button type="button" data-mode="${type}" class="${type === selected ? 'active' : ''}" aria-pressed="${type === selected}">${htmlText(label)}</button>`).join('')}
   </div>`;
 }
 
+function libraryHeading(selected = state.contentType) {
+  const types = [['audiobook', "有声书"], ['music', "音乐"], ['podcasts', "播客"]];
+  return `<div class="page-heading library-heading"><h1>${htmlText("媒体库")}</h1>
+    <select class="library-mode" aria-label="${htmlText("内容类型")}">${types.map(([type, label]) =>
+      `<option value="${type}"${type === selected ? ' selected' : ''}>${htmlText(label)}</option>`).join('')}</select>
+  </div>`;
+}
+
 function bindMode(root, load) {
-  $$('[data-mode]', root).forEach((button) => button.addEventListener('click', () => {
-    if (button.getAttribute('aria-pressed') === 'true') return;
-    if (button.dataset.mode === 'podcasts') {
+  const selectMode = type => {
+    if (type === 'podcasts') {
       loadPodcasts().catch(ex => toast(ex.message));
       return;
     }
-    state.contentType = button.dataset.mode;
+    state.contentType = type;
     localStorage.setItem('croon.contentType', state.contentType);
     window.scrollTo(0, 0);
     (load || (state.view === 'home' ? loadHome : loadShelf))().catch(ex => toast(ex.message));
+  };
+  $$('[data-mode]', root).forEach(button => button.addEventListener('click', () => {
+    if (button.getAttribute('aria-pressed') !== 'true') selectMode(button.dataset.mode);
   }));
+  $('.library-mode', root)?.addEventListener('change', event => selectMode(event.target.value));
 }
 
 async function loadHome() {
@@ -535,23 +548,27 @@ async function loadHome() {
   showView('home');
 }
 
-async function loadShelf({ navigate = true } = {}) {
+let shelfRequest = 0;
+
+async function loadShelf({ navigate = true, q = navigate ? '' : state.shelfQuery, originRoute } = {}) {
   if (state.contentType === 'music') return loadMusicLibrary();
+  const request = ++shelfRequest;
   const [works, colData, sourceData] = await Promise.all([
-    listAll('/works', 'works', { content_type: 'audiobook', sort: 'recent' }),
+    listAll('/works', 'works', { content_type: 'audiobook', sort: 'recent', q }),
     api('/collections').catch(() => ({ collections: [] })),
     api('/library/sources'),
   ]);
-  if (state.contentType !== 'audiobook') return;
+  if (state.contentType !== 'audiobook' || request !== shelfRequest ||
+      (originRoute && (currentRoute !== originRoute || $('#search').value.trim() !== q))) return;
   state.works = works;
-  const sourceIDs = new Set(works.map(w => w.source_id));
-  state.shelfSources = sourceData.sources.filter(src => sourceIDs.has(src.id));
-  if (state.shelfSource && !sourceIDs.has(Number(state.shelfSource))) state.shelfSource = '';
+  state.shelfQuery = q;
+  state.shelfSources = sourceData.sources.filter(src => (src.content_type || 'audiobook') === 'audiobook');
+  if (state.shelfSource && !state.shelfSources.some(src => String(src.id) === state.shelfSource)) state.shelfSource = '';
   state.collections = colData.collections;
   state.editMode = false;
   state.selected = new Set();
   renderShelf();
-  if (navigate) showView('shelf', { source: state.shelfSource });
+  if (navigate) showView('shelf', { source: state.shelfSource, q });
 }
 
 let musicLibraryRequest = 0;
@@ -583,19 +600,60 @@ function bindSearch(input, update, delay) {
   return cancel;
 }
 
+function librarySearchButton(query) {
+  return `<button type="button" class="library-search-open${query ? ' search-filtered' : ''}" aria-label="${htmlText("搜索")}" title="${htmlText("搜索")}" aria-haspopup="dialog"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg></button>`;
+}
+
+function librarySearchDialog(query, hint) {
+  return `<dialog class="library-search-dialog" aria-label="${htmlText("搜索")}">
+    <form><input type="search" value="${esc(query)}" placeholder="${esc(hint)}" aria-label="${esc(hint)}" autofocus></form>
+  </dialog>`;
+}
+
+function bindLibrarySearch(root, apply, { live = false } = {}) {
+  const dialog = $('.library-search-dialog', root);
+  const input = $('input', dialog);
+  const trigger = $('.library-search-open', root);
+  const run = value => {
+    trigger.classList.toggle('search-filtered', Boolean(value));
+    return apply(value, input);
+  };
+  const cancel = live ? bindSearch(input, run, 350) : () => {};
+  trigger.addEventListener('click', () => dialog.showModal());
+  dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close(); });
+  $('form', dialog).addEventListener('submit', event => {
+    event.preventDefault();
+    if (!live) Promise.resolve(run(input.value.trim())).catch(ex => toast(ex.message));
+    dialog.close();
+  });
+  if (live) dialog.addEventListener('close', () => {
+    cancel();
+    Promise.resolve(run(input.value.trim())).catch(ex => toast(ex.message));
+  });
+  return { input, cancel };
+}
+
 async function loadMusicLibrary(tab = state.musicTab || 'songs', artist = null, search = null) {
   state.musicTab = tab;
   const request = ++musicLibraryRequest;
   const root = $('#view-shelf');
   const q = state.musicQuery || '';
+  const sources = search || tab === 'playlists' ? [] : (await api('/library/sources')).sources
+    .filter(source => source.content_type === 'music');
+  if (request !== musicLibraryRequest || state.contentType !== 'music') return;
+  if (!search && tab !== 'playlists' && !sources.some(source => String(source.id) === state.musicSource)) {
+    state.musicSource = '';
+  }
+  const source = state.musicSource;
+  const sourceQuery = source ? { source_id: source } : {};
   let data;
   if (tab === 'songs') {
-    data = await listAll('/music/songs', 'songs', { q, ...(artist ? { artist } : {}) });
+    data = await listAll('/music/songs', 'songs', { q, ...sourceQuery, ...(artist ? { artist } : {}) });
     if (artist === '') data = data.filter(song => !song.artist);
   } else if (tab === 'albums') {
-    data = groupMusicAlbums(await listAll('/music/songs', 'songs', { q }));
+    data = groupMusicAlbums(await listAll('/music/songs', 'songs', { q, ...sourceQuery }));
   } else if (tab === 'artists') {
-    data = await listAll('/music/artists', 'artists', { q });
+    data = await listAll('/music/artists', 'artists', { q, ...sourceQuery });
   } else {
     const { playlists } = await api('/playlists?content_type=music');
     data = playlists.filter(list => list.title.toLocaleLowerCase().includes(q.toLocaleLowerCase()));
@@ -604,10 +662,10 @@ async function loadMusicLibrary(tab = state.musicTab || 'songs', artist = null, 
   if (search && (!search.isConnected || root.hidden || search.value.trim() !== q)) return;
 
   const names = { songs: "歌曲", albums: "专辑", artists: "歌手", playlists: "歌单" };
-  const headings = { songs: "全部歌曲", albums: "全部专辑", artists: "全部歌手", playlists: "全部歌单" };
+  const headings = { albums: "全部专辑", artists: "全部歌手", playlists: "全部歌单" };
   const counts = { songs: "{0} 首歌曲", albums: "{0} 张专辑", artists: "{0} 位歌手", playlists: "{0} 个歌单" };
   const activeTab = artist === null ? tab : 'artists';
-  const heading = artist === null ? tr(headings[tab]) : artist || tr("未知歌手");
+  const heading = artist === null ? headings[tab] && tr(headings[tab]) : artist || tr("未知歌手");
   const searchHint = tab === 'playlists' ? tr("歌单名称") : tr("搜索歌曲、专辑或歌手");
   const content = {
     songs: () => songsHTML(data),
@@ -615,24 +673,33 @@ async function loadMusicLibrary(tab = state.musicTab || 'songs', artist = null, 
     artists: () => `<div class="artist-grid">${data.map(artistCardHTML).join('')}</div>`,
     playlists: () => `<div class="music-list">${data.map(pl => `<button class="music-playlist-row" data-list="${pl.id}"><strong>${esc(pl.title)}</strong><span class="muted">${htmlText("{0} 首歌曲", pl.item_count)}</span><span aria-hidden="true">›</span></button>`).join('')}</div>`,
   };
-  const resultsHTML = `<div class="section-heading"><h2>${esc(heading)}</h2><span class="muted">${htmlText(counts[tab], data.length)}</span></div>
+  const resultsHTML = `${heading ? `<div class="section-heading"><h2>${esc(heading)}</h2><span class="muted">${htmlText(counts[tab], data.length)}</span></div>` : ''}
     <div id="music-content">${data.length ? content[tab]() : `<p class="empty compact-empty">${htmlText("暂无内容")}</p>`}</div>`;
   if (search) {
     $('#music-results', root).innerHTML = resultsHTML;
   } else {
-    root.innerHTML = `<div class="page-heading"><div><h1>${htmlText("音乐库")}</h1><p class="muted">${htmlText("让喜欢的声音，陪伴每一天。")}</p></div>${modeSwitch(true)}</div>
-      <div class="music-tabs" role="group" aria-label="${htmlText("音乐库")}">${Object.entries(names).map(([key, label]) =>
-        `<button data-tab="${key}" class="${activeTab === key ? 'active' : ''}" aria-pressed="${activeTab === key}">${htmlText(label)}</button>`).join('')}</div>
-      <div class="library-tools"><input type="search" id="music-search" value="${esc(q)}" placeholder="${esc(searchHint)}" aria-label="${esc(searchHint)}">
+    root.innerHTML = `${libraryHeading()}
+      <div class="music-tabs music-library-toolbar" role="group" aria-label="${htmlText("音乐库")}">
+        ${sources.length ? `<select id="music-source" aria-label="${htmlText("媒体源")}"><option value="">${htmlText("全部")}</option>${sources.map(item => `<option value="${item.id}"${String(item.id) === source ? ' selected' : ''}>${esc(item.title)}</option>`).join('')}</select>` : ''}
+        ${Object.entries(names).map(([key, label]) =>
+        `<button data-tab="${key}" class="${activeTab === key ? 'active' : ''}" aria-pressed="${activeTab === key}">${htmlText(label)}</button>`).join('')}
+        ${librarySearchButton(q)}
         ${tab === 'playlists' ? `<button id="create-music-playlist" class="primary">${htmlText("新建歌单")}</button>` : ''}
       </div>
+      ${librarySearchDialog(q, searchHint)}
       <div id="music-results">${resultsHTML}</div>`;
     bindMode(root, loadShelf);
-    const input = $('#music-search', root);
-    const cancelSearch = bindSearch(input, value => {
+    const { input, cancel: cancelSearch } = bindLibrarySearch(root, (value, input) => {
+      if (state.musicQuery === value) return;
       state.musicQuery = value;
       return loadMusicLibrary(tab, artist, input);
-    }, 350);
+    }, { live: true });
+    $('#music-source', root)?.addEventListener('change', event => {
+      cancelSearch();
+      state.musicSource = event.target.value;
+      state.musicQuery = input.value.trim();
+      loadMusicLibrary(tab, artist).catch(ex => toast(ex.message));
+    });
     $$('[data-tab]', root).forEach(el => el.addEventListener('click', () => {
       cancelSearch();
       loadMusicLibrary(el.dataset.tab).catch(ex => toast(ex.message));
@@ -652,7 +719,7 @@ async function loadMusicLibrary(tab = state.musicTab || 'songs', artist = null, 
   $$('[data-list]', root).forEach(el => el.addEventListener('click', () => {
     openMusicPlaylist(Number(el.dataset.list)).catch(ex => toast(ex.message));
   }));
-  showView('shelf', { tab, artist, q });
+  showView('shelf', { tab, artist, q, source });
 }
 
 async function openMusicPlaylist(id) {
@@ -664,12 +731,15 @@ async function openMusicPlaylist(id) {
   $('#back-playlists', root).onclick = () => loadMusicLibrary('playlists').catch(ex => toast(ex.message));
   $('#browse-playlist-songs', root)?.addEventListener('click', browsePlaylistSongs);
   bindSongs(root, songs);
-  showView('shelf', { tab: 'playlists', musicPlaylist: id });
+  showView('shelf', { tab: 'playlists', musicPlaylist: id, source: state.musicSource });
 }
 
 async function openMusicAlbum(song) {
   const album = { album_key: song.album_key || '', work_id: song.work_id, album_title: song.album_title };
-  const songs = await listAll('/music/songs', 'songs', album.album_key ? {album_key: album.album_key} : {album_id: album.work_id});
+  const songs = await listAll('/music/songs', 'songs', {
+    ...(album.album_key ? {album_key: album.album_key} : {album_id: album.work_id}),
+    ...(state.musicSource ? {source_id: state.musicSource} : {}),
+  });
   const visible = album.album_key ? songs : songs.filter(row => !row.album_key);
   const first = visible[0];
   const cover = visible.find(row => row.cover_path) || first;
@@ -684,7 +754,7 @@ async function openMusicAlbum(song) {
   $('#back-albums', root).onclick = () => loadMusicLibrary('albums').catch(ex => toast(ex.message));
   $('#open-album-source', root).onclick = () => openWork(album.work_id);
   bindSongs(root, visible);
-  showView('shelf', { album });
+  showView('shelf', { album, source: state.musicSource });
 }
 
 function groupMusicAlbums(songs) {
@@ -731,7 +801,8 @@ function artistCardHTML(artist, index) {
 function songsHTML(songs, { showAlbum = true } = {}) {
   if (!songs.length) return '';
   return `<div class="song-selection">
-    <button type="button" class="primary" data-play-all>${htmlText("▶　播放全部")}</button>
+    <button type="button" class="ghost" data-play-all>${htmlText("▶　播放全部")}</button>
+    <span class="song-action-divider" aria-hidden="true"></span>
     <button type="button" data-song-select-all hidden>${htmlText("全选")}</button>
     <button type="button" data-song-select aria-pressed="false">${htmlText("选择")}</button>
     <button type="button" class="primary" data-add-selected hidden disabled>${htmlText("添加到歌单")}</button>
@@ -739,12 +810,11 @@ function songsHTML(songs, { showAlbum = true } = {}) {
     <span>${htmlText("歌曲")}</span><span class="song-artist">${htmlText("歌手")}</span>
     ${showAlbum ? `<span class="song-album">${htmlText("专辑")}</span>` : ''}
     <span class="song-duration">${htmlText("时长")}</span><span></span>
-  </div>${songs.map((song, i) => `<div class="song-row">
+  </div>${songs.map((song, i) => `<div class="song-row" data-song-id="${song.id}">
     <label class="song-pick" hidden><input type="checkbox" data-pick-song="${i}" aria-label="${esc(song.title)}"></label>
     <button type="button" class="song-name" data-song="${i}">
       ${songCoverHTML(song, 'cover song-cover', 'span')}
-      <span class="song-description"><strong title="${esc(song.title)}">${esc(song.title)}</strong>
-        <small>${esc(song.artist || tr("未知歌手"))}</small></span>
+      <span class="song-description"><strong title="${esc(song.title)}">${esc(song.title)}</strong></span>
     </button>
     <span class="song-artist" title="${esc(song.artist || '')}">${esc(song.artist || tr("未知歌手"))}</span>
     ${showAlbum ? `<button type="button" class="song-album song-album-link" data-album-song="${i}" title="${esc(song.album_title || tr("未知专辑"))}">${esc(song.album_title || tr("未知专辑"))}</button>` : ''}
@@ -755,6 +825,7 @@ function songsHTML(songs, { showAlbum = true } = {}) {
 
 function bindSongs(root, songs) {
   if (!songs.length) return;
+  highlightCurrentSong(root);
   const playAll = $('[data-play-all]', root);
   playAll.addEventListener('click', () => playSong(songs[0], songs, { resume: true }));
   const toggle = $('[data-song-select]', root);
@@ -963,7 +1034,6 @@ function cardHTML(work, progress, selectable = false) {
       <div class="card-body">
         <div class="card-title" title="${esc(work.title)}">${esc(work.title)}</div>
         <div class="card-meta">${esc(work.author || tr("未知作者"))} · ${htmlText(work.content_type === 'music' ? "{0} 首歌曲" : "{0} 章", work.track_count)}</div>
-        ${shelfProgressLabel(progress)}
       </div>
     </article>`;
 }
@@ -978,14 +1048,6 @@ function shelfProgressBar(work, progress = work.shelf_progress) {
       <span class="shelf-progress-percent" aria-hidden="true">${pct > 0 && pct < 1 ? '&lt;1%' : Math.floor(pct) + '%'}</span>
       <div class="progress-track" role="progressbar" aria-label="${htmlText("播放进度")}" aria-valuenow="${pct}"><div class="progress-fill" style="width:${pct}%"></div></div>
     </div>`;
-}
-
-function shelfProgressLabel(progress) {
-  if (!progress) return '';
-  const label = progress.finished ? htmlText("已听完")
-    : [progress.chapter_ordinal > 0 ? htmlText("第 {0} 集", progress.chapter_ordinal) : '',
-      fmtDur(progress.offset_ms)].filter(Boolean).join(' · ');
-  return `<div class="card-meta">${label}</div>`;
 }
 
 function bindCards(root, { selectable = false } = {}) {
@@ -1037,12 +1099,11 @@ function seriesCardHTML(group) {
       <div class="cover series-cover shelf-cover">
         ${cover}
         ${shelfProgressBar(first)}
-        <span class="series-chip" title="${htmlText("系列 · {0} 部", (count))}">▤ ${count}</span>
+        <span class="series-chip" title="${htmlText("系列 · {0} 部", count)}">${htmlText("系列")}</span>
       </div>
       <div class="card-body">
         <div class="card-title" title="${esc(group.collection.title)}">${esc(group.collection.title)}</div>
         <div class="card-meta">${htmlText("{0} 部 · 系列", (count))}</div>
-        ${shelfProgressLabel(first.shelf_progress)}
       </div>
     </article>`;
 }
@@ -1071,15 +1132,23 @@ function renderShelf() {
   });
 
   root.innerHTML = `
-    <div class="page-heading"><div><h1>${htmlText("有声书库")}</h1><p class="muted">${htmlText("收藏的故事，都在这里。")}</p></div>${modeSwitch(true)}</div>
-    <div class="section-heading shelf-heading"><h2>${htmlText("我的书架")}</h2><div class="shelf-filter"><label for="shelf-source">${htmlText("来源")}</label><select id="shelf-source"><option value="">${htmlText("全部书库")}</option>${state.shelfSources.map(src => `<option value="${src.id}"${String(src.id) === state.shelfSource ? ' selected' : ''}>${esc(src.title)}</option>`).join('')}</select><span class="muted">${htmlText("{0} 部作品", visibleWorks.length)}</span></div>${state.member.admin ? `<button id="toggle-edit" class="primary">${htmlText(state.editMode ? "完成" : "编辑")}</button>` : ''}</div>
+    ${libraryHeading()}
+    <div class="book-library-toolbar">
+      <select id="shelf-source" aria-label="${htmlText("媒体源")}"><option value="">${htmlText("全部")}</option>${state.shelfSources.map(src => `<option value="${src.id}"${String(src.id) === state.shelfSource ? ' selected' : ''}>${esc(src.title)}</option>`).join('')}</select>
+      ${state.member.admin ? `<button id="toggle-edit">${htmlText(state.editMode ? "完成" : "编辑")}</button>` : ''}
+      ${librarySearchButton(state.shelfQuery)}
+    </div>
+    ${librarySearchDialog(state.shelfQuery, tr("搜索作品、作者、演播者"))}
     ${shelfBarHTML()}
     ${cards.length
-      ? `<div class="grid">${cards.join('')}</div>`
+      ? `<div class="grid library-book-grid">${cards.join('')}</div>`
       : "<p class=\"empty\">" + htmlText("书库是空的。到「管理」里添加媒体源并扫描。") + "</p>"}
   `;
 
   bindMode(root);
+  bindLibrarySearch(root, q => {
+    if (q !== state.shelfQuery) return loadShelf({ q });
+  });
   $('#shelf-source', root).addEventListener('change', e => { state.shelfSource = e.target.value; state.selected.clear(); renderShelf();
     currentRoute = { ...currentRoute, source: state.shelfSource };
     history.replaceState({ croon: currentRoute }, ''); });
@@ -2038,6 +2107,20 @@ function loadTrackSource(track, resumeAt, transcoded) {
 
 function highlightTrack(index) {
   $$('.track').forEach((row) => row.classList.toggle('playing', Number(row.dataset.i) === index && state.current?.id === state.playback?.work.id));
+  highlightCurrentSong();
+}
+
+function highlightCurrentSong(root = document) {
+  const playback = state.playback;
+  const id = !podcastPlayback && !audio.ended && playback?.work.content_type === 'music'
+    ? playback.tracks[playback.index]?.id : null;
+  $$('[data-song-id]', root).forEach(row => {
+    const current = id === Number(row.dataset.songId);
+    row.classList.toggle('currently-playing', current);
+    const button = $('.song-name', row);
+    if (current) button.setAttribute('aria-current', 'true');
+    else button.removeAttribute('aria-current');
+  });
 }
 
 function startSaving() {
@@ -2147,6 +2230,7 @@ $('#p-queue').addEventListener('click', () => {
 });
 
 audio.addEventListener('playing', () => {
+  highlightCurrentSong();
   if (!pendingPlayback) setPlayerLoading(false);
 });
 audio.addEventListener('waiting', () => {
@@ -2192,6 +2276,7 @@ $('#p-seek').addEventListener('change', () => {
 });
 
 audio.addEventListener('ended', () => {
+  highlightCurrentSong();
   const playback = state.playback;
   if (!playback) return;
   const saved = savePosition(true);
@@ -2601,14 +2686,7 @@ const cancelGlobalSearch = bindSearch($('#search'), async q => {
 }, 260);
 
 async function searchBooks(q, route) {
-  const data = await api('/works?limit=120&content_type=audiobook&sort=recent&q=' + encodeURIComponent(q));
-  if (route && (currentRoute !== route || $('#search').value.trim() !== q)) return;
-  const root = $('#view-shelf');
-  root.innerHTML = data.works.length
-    ? '<div class="grid">' + data.works.map(w => cardHTML(w)).join('') + '</div>'
-    : `<p class="empty">${htmlText("没有匹配「{0}」的作品。", esc(q))}</p>`;
-  bindCards(root);
-  showView('shelf', { q });
+  return loadShelf({ q, originRoute: route });
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

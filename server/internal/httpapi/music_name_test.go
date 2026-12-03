@@ -8,6 +8,24 @@ import (
 	"croon/server/internal/scanner"
 )
 
+func TestSongDisplayTitle(t *testing.T) {
+	for _, tc := range []struct {
+		file, stored, artist, want string
+	}{
+		{"林俊杰 - 第几个100天.flac", "林俊杰 - 第几个100天", "林俊杰", "第几个100天"},
+		{"G_E_M_ 邓紫棋 - A_I_N_Y_.(ogg).strm", "", "G.E.M. 邓紫棋", "A.I.N.Y."},
+		{"Adele - Set Fire to the Rain_H.flac", "", "Adele", "Set Fire to the Rain"},
+		{"南拳妈妈 - 下雨天 (Live).mp3", "", "南拳妈妈", "下雨天 (Live)"},
+		{"Artist - Song.mp3", "标题 - 保留原样", "Artist", "标题 - 保留原样"},
+		{"Part I - Part II.mp3", "", "Different Artist", "Part I - Part II"},
+	} {
+		song := catalog.Song{FilePath: "/music/" + tc.file, Title: tc.stored, Artist: tc.artist}
+		if got := viewSong(song).Title; got != tc.want {
+			t.Errorf("viewSong(%q).Title = %q, want %q", tc.file, got, tc.want)
+		}
+	}
+}
+
 func TestMusicQueriesCleansStrmNames(t *testing.T) {
 	tests := []struct {
 		title      string

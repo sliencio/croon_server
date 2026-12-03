@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"net/http"
+	"strings"
 
 	"croon/server/internal/auth"
 	"croon/server/internal/catalog"
@@ -19,26 +20,36 @@ type musicArtistView struct {
 }
 
 type songView struct {
-	ID          int64   `json:"id"`
-	WorkID      int64   `json:"work_id"`
-	Ordinal     int     `json:"ordinal"`
-	Title       string  `json:"title"`
-	DurationMS  int64   `json:"duration_ms"`
-	ByteSize    int64   `json:"byte_size"`
-	AlbumTitle  string  `json:"album_title"`
-	Artist      string  `json:"artist"`
-	CoverPath   *string `json:"cover_path"`
-	CoverHash   string  `json:"cover_hash,omitempty"`
-	AlbumArtist string  `json:"album_artist"`
-	AlbumKey    string  `json:"album_key"`
-	TrackCover  bool    `json:"track_cover"`
-	AudioFormat string  `json:"audio_format,omitempty"`
+	ID           int64   `json:"id"`
+	WorkID       int64   `json:"work_id"`
+	Ordinal      int     `json:"ordinal"`
+	Title        string  `json:"title"`
+	DisplayTitle string  `json:"display_title"`
+	DurationMS   int64   `json:"duration_ms"`
+	ByteSize     int64   `json:"byte_size"`
+	AlbumTitle   string  `json:"album_title"`
+	Artist       string  `json:"artist"`
+	CoverPath    *string `json:"cover_path"`
+	CoverHash    string  `json:"cover_hash,omitempty"`
+	AlbumArtist  string  `json:"album_artist"`
+	AlbumKey     string  `json:"album_key"`
+	TrackCover   bool    `json:"track_cover"`
+	AudioFormat  string  `json:"audio_format,omitempty"`
 }
 
 func viewSong(s catalog.Song) songView {
+	title := displayTrackTitle(s.FilePath, s.Title)
+	if filename := displayTrackTitle(s.FilePath, ""); filename != "" && title == filename {
+		title = trimMusicTrailingNoise(musicQualitySuffix.ReplaceAllString(title, ""))
+		if credit, name, ok := strings.Cut(title, " - "); ok &&
+			strings.TrimSpace(name) != "" && s.Artist != "" && sameMusicCredit(credit, s.Artist) {
+			title = name
+		}
+		title = firstMusicValue(decodeMusicInitials(title), filename)
+	}
 	return songView{
 		ID: s.TrackID, WorkID: s.WorkID, Ordinal: s.Ordinal,
-		Title:      displayTrackTitle(s.FilePath, s.Title),
+		Title: title, DisplayTitle: title,
 		DurationMS: s.DurationMS, ByteSize: s.ByteSize,
 		AlbumTitle: s.AlbumTitle, Artist: s.Artist, CoverPath: s.CoverPath, CoverHash: s.CoverHash, AlbumArtist: s.AlbumArtist, AlbumKey: s.AlbumKey, TrackCover: s.TrackCover,
 		AudioFormat: trackAudioFormat(s.FilePath),
@@ -58,6 +69,10 @@ func (s *Server) listMusicArtists(w http.ResponseWriter, r *http.Request) {
 	var filter []int64
 	if restricted {
 		filter = ids
+	}
+	filter, ok := sourceFilterParam(w, r, filter)
+	if !ok {
+		return
 	}
 
 	artists, total, err := s.catalog.ListMusicArtists(
@@ -92,6 +107,10 @@ func (s *Server) listMusicSongs(w http.ResponseWriter, r *http.Request) {
 	var filter []int64
 	if restricted {
 		filter = ids
+	}
+	filter, ok := sourceFilterParam(w, r, filter)
+	if !ok {
+		return
 	}
 
 	f := catalog.SongFilter{
