@@ -38,14 +38,46 @@ func sameScrapeTitle(a, b string) bool {
 		return true
 	}
 	keyA, keyB := scrapeTitleKey(a), scrapeTitleKey(b)
-	if len([]rune(keyA)) < 2 || !strings.EqualFold(keyA, keyB) {
-		return false
+	if len([]rune(keyA)) >= 2 && strings.EqualFold(keyA, keyB) {
+		numberA, numberB := titleNumber(a, keyA), titleNumber(b, keyB)
+		if numberA == "" || numberB == "" || numberA == numberB {
+			return true
+		}
 	}
-	numberA, numberB := titleNumber(a, keyA), titleNumber(b, keyB)
-	if numberA != "" && numberB != "" && numberA != numberB {
-		return false
+	// 兜底：标题里常混着「广播剧」「原著」「完结」和系列号，
+	// 把制作信息剥掉再比一次，「鬼吹灯2·黄皮子坟」能和「鬼吹灯·黄皮子坟」对齐。
+	looseA, looseB := looseScrapeTitle(a), looseScrapeTitle(b)
+	return len([]rune(looseA)) >= 2 && strings.EqualFold(looseA, looseB)
+}
+
+// looseScrapeTitle 只留下书名内容：去掉制作信息、分隔符和系列号。
+func looseScrapeTitle(title string) string {
+	title = strings.TrimSpace(title)
+	cut := len(title)
+	for _, marker := range []string{
+		"广播剧", "有声书", "有声小说", "有声剧", "多人剧", "多人有声", "广播剧社",
+		"演播", "播讲", "主播", "讲述", "出品", "制作", "原著", "完结", "全集", "全本", "合集",
+	} {
+		if i := strings.Index(title, marker); i > 0 && i < cut {
+			cut = i
+		}
 	}
-	return true
+	title = title[:cut]
+
+	const separators = "·・|丨︱:：,，.。-_—–/\\()（）【】[]！!?？\"“”'‘’ \t"
+	runes := []rune(title)
+	var b strings.Builder
+	for i, r := range runes {
+		if strings.ContainsRune(separators, r) {
+			continue
+		}
+		// 「鬼吹灯2·黄皮子坟」里的 2 是部数，不是书名的一部分。
+		if unicode.IsDigit(r) && i+1 < len(runes) && strings.ContainsRune(separators, runes[i+1]) {
+			continue
+		}
+		b.WriteRune(unicode.ToLower(r))
+	}
+	return b.String()
 }
 
 // 两边都带数字时，不把不同编号的续作或分卷当成同一本。
