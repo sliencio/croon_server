@@ -2208,6 +2208,10 @@ $('#p-rate').addEventListener('change', () => {
 
 const nowPlaying = $('#now-playing');
 const compactNowPlaying = window.matchMedia('(width < 720px)');
+const nowQueueButton = $('#now-queue-button');
+const nowVolumeButton = $('#now-volume-button');
+const nowVolumePop = $('#now-volume-pop');
+const nowVolume = $('#now-volume');
 let nowTab, nowTrackID, nowLyrics = [], nowQueue, nowQueueIndex;
 
 function openNowPlaying() {
@@ -2231,6 +2235,11 @@ function closeNowPlaying() {
 $('#now-close').onclick = closeNowPlaying;
 nowPlaying.addEventListener('cancel', event => {
   event.preventDefault();
+  if (!nowVolumePop.hidden) {
+    setNowVolumeOpen(false);
+    nowVolumeButton.focus();
+    return;
+  }
   closeNowPlaying();
 });
 $$('[data-player-control]', nowPlaying).forEach(button => {
@@ -2240,6 +2249,7 @@ $('#now-rate').onchange = e => {
   $('#p-rate').value = e.target.value;
   $('#p-rate').dispatchEvent(new Event('change'));
 };
+nowQueueButton.onclick = () => selectNowPanel(nowQueueButton.dataset.nowTab);
 
 /* ---------- 音量 ---------- */
 // 有的桌面端接显示器输出，系统音量键管不到网页，播放条上得有滑杆。
@@ -2256,8 +2266,9 @@ function syncVolume() {
     volumeButton.title = tr("音量");
     volumeButton.setAttribute('aria-label', volumeButton.title);
   }
-  const now = $('#now-volume');
-  if (now) now.value = String(value);
+  nowVolume.value = String(value);
+  nowVolume.style.setProperty('--fill', value * 100 + '%');
+  nowVolumeButton.classList.toggle('muted', value === 0);
 }
 
 function setVolume(value) {
@@ -2282,7 +2293,18 @@ document.addEventListener('click', event => {
 });
 syncVolume();
 
-$('#now-volume').oninput = e => setVolume(e.target.value);
+function setNowVolumeOpen(open) {
+  nowVolumePop.hidden = !open;
+  nowVolumeButton.setAttribute('aria-expanded', String(open));
+}
+nowVolumeButton.onclick = () => {
+  setNowVolumeOpen(nowVolumePop.hidden);
+  if (!nowVolumePop.hidden) nowVolume.focus();
+};
+nowPlaying.addEventListener('click', event => {
+  if (!event.target.closest('.now-volume-control')) setNowVolumeOpen(false);
+});
+nowVolume.oninput = e => setVolume(e.target.value);
 $('#now-seek').oninput = e => {
   state.seeking = true;
   e.target.style.setProperty('--fill', Number(e.target.value) / 10 + '%');
@@ -2293,7 +2315,10 @@ $('#now-seek').onchange = e => {
   syncNowProgress();
   savePosition();
 };
-nowPlaying.addEventListener('close', () => { state.seeking = false; });
+nowPlaying.addEventListener('close', () => {
+  state.seeking = false;
+  setNowVolumeOpen(false);
+});
 
 function syncNowControls() {
   if (!nowPlaying.open) return;
@@ -2305,14 +2330,15 @@ function syncNowControls() {
   toggle.setAttribute('aria-label', audio.paused ? tr("播放") : tr("暂停"));
   const mode = $('[data-player-control="p-mode"]', nowPlaying);
   mode.textContent = $('#p-mode').textContent;
-  mode.title = $('#p-mode').title;
+  mode.title = state.playMode === 'sequence' ? tr("列表循环") : $('#p-mode').title;
+  mode.setAttribute('aria-label', mode.title);
   mode.hidden = !music;
   $('[data-player-control="p-back15"]', nowPlaying).hidden = music;
   $('[data-player-control="p-forward15"]', nowPlaying).hidden = music;
   $('#now-rate').hidden = music;
   $('#now-rate').value = $('#p-rate').value;
-  // 有声书也有音量可调：外接显示器时系统音量键管不到网页。
-  $('#now-volume').value = audio.volume;
+  nowVolumeButton.title = tr("音量");
+  nowVolumeButton.setAttribute('aria-label', nowVolumeButton.title);
 }
 
 function syncNowProgress() {
@@ -2382,6 +2408,15 @@ function updateNowPlaying() {
   syncNowProgress();
 }
 
+function selectNowPanel(tab) {
+  if (compactNowPlaying.matches) {
+    const open = !nowPlaying.classList.contains('now-expanded') || nowTab !== tab;
+    nowPlaying.classList.toggle('now-expanded', open);
+  }
+  nowTab = tab;
+  renderNowPlaying();
+}
+
 function renderNowPlaying() {
   const playback = state.playback;
   const work = playback.work;
@@ -2400,16 +2435,16 @@ function renderNowPlaying() {
 
   const tabs = music ? [['lyrics', tr("歌词")], ['queue', tr("播放队列")]] : [['chapters', tr("章节")], ['about', tr("作品资料")]];
   const panelVisible = !compactNowPlaying.matches || nowPlaying.classList.contains('now-expanded');
+  const [queueTab, queueLabel] = tabs[music ? 1 : 0];
+  nowQueueButton.dataset.nowTab = queueTab;
+  nowQueueButton.title = queueLabel;
+  nowQueueButton.setAttribute('aria-label', queueLabel);
+  nowQueueButton.setAttribute('aria-expanded', String(panelVisible && nowTab === queueTab));
   $('#now-tabs').innerHTML = tabs.map(([id, label]) => `<button data-now-tab="${id}" aria-controls="now-content" aria-pressed="${panelVisible && nowTab === id}">${label}</button>`).join('');
-  $$('[data-now-tab]', nowPlaying).forEach(button => {
+  $$('#now-tabs [data-now-tab]').forEach(button => {
     button.onclick = () => {
-      if (compactNowPlaying.matches) {
-        const open = !nowPlaying.classList.contains('now-expanded') || nowTab !== button.dataset.nowTab;
-        nowPlaying.classList.toggle('now-expanded', open);
-      }
-      nowTab = button.dataset.nowTab;
-      renderNowPlaying();
-      $('[data-now-tab="' + nowTab + '"]', nowPlaying)?.focus();
+      selectNowPanel(button.dataset.nowTab);
+      $('#now-tabs [data-now-tab="' + nowTab + '"]')?.focus({preventScroll: true});
     };
   });
   const content = $('#now-content');
