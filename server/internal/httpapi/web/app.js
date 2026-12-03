@@ -2209,6 +2209,7 @@ $('#p-rate').addEventListener('change', () => {
 const nowPlaying = $('#now-playing');
 const compactNowPlaying = window.matchMedia('(width < 720px)');
 const nowQueueButton = $('#now-queue-button');
+const nowContent = $('#now-content');
 const nowVolumeButton = $('#now-volume-button');
 const nowVolumePop = $('#now-volume-pop');
 const nowVolume = $('#now-volume');
@@ -2233,14 +2234,25 @@ function closeNowPlaying() {
   else nowPlaying.close();
 }
 $('#now-close').onclick = closeNowPlaying;
-nowPlaying.addEventListener('cancel', event => {
-  event.preventDefault();
+function dismissNowOverlay() {
   if (!nowVolumePop.hidden) {
     setNowVolumeOpen(false);
     nowVolumeButton.focus();
-    return;
+    return true;
   }
-  closeNowPlaying();
+  if (nowQueueIsOpen()) {
+    closeNowQueue();
+    nowQueueButton.focus();
+    return true;
+  }
+  return false;
+}
+nowPlaying.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && dismissNowOverlay()) event.preventDefault();
+});
+nowPlaying.addEventListener('cancel', event => {
+  event.preventDefault();
+  if (!dismissNowOverlay()) closeNowPlaying();
 });
 $$('[data-player-control]', nowPlaying).forEach(button => {
   button.onclick = () => $('#' + button.dataset.playerControl).click();
@@ -2303,6 +2315,10 @@ nowVolumeButton.onclick = () => {
 };
 nowPlaying.addEventListener('click', event => {
   if (!event.target.closest('.now-volume-control')) setNowVolumeOpen(false);
+  if (nowQueueIsOpen()) {
+    const path = event.composedPath();
+    if (!path.includes(nowQueueButton) && !path.includes(nowContent)) closeNowQueue();
+  }
 });
 nowVolume.oninput = e => setVolume(e.target.value);
 $('#now-seek').oninput = e => {
@@ -2362,7 +2378,7 @@ function syncNowProgress() {
   if (nowTab !== 'lyrics') return;
   let active = nowLyrics.length - 1;
   while (active >= 0 && (nowLyrics[active].time === null || nowLyrics[active].time > audio.currentTime)) active--;
-  const display = $('#now-content');
+  const display = nowContent;
   const current = display.querySelector('.current');
   const line = active < 0 ? null : display.children[active];
   if (current !== line) {
@@ -2408,6 +2424,15 @@ function updateNowPlaying() {
   syncNowProgress();
 }
 
+function nowQueueIsOpen() {
+  return compactNowPlaying.matches && nowQueueButton.getAttribute('aria-expanded') === 'true';
+}
+
+function closeNowQueue() {
+  nowPlaying.classList.remove('now-expanded');
+  nowQueueButton.setAttribute('aria-expanded', 'false');
+}
+
 function selectNowPanel(tab) {
   if (compactNowPlaying.matches) {
     const open = !nowPlaying.classList.contains('now-expanded') || nowTab !== tab;
@@ -2447,7 +2472,7 @@ function renderNowPlaying() {
       $('#now-tabs [data-now-tab="' + nowTab + '"]')?.focus({preventScroll: true});
     };
   });
-  const content = $('#now-content');
+  const content = nowContent;
   content.className = 'now-content-' + nowTab;
   if (nowTab === 'lyrics') {
     const metadata = playback.musicMetadata;
