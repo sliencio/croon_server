@@ -445,6 +445,13 @@ $('#more-sheet')?.addEventListener('click', event => {
   if (event.target === event.currentTarget) event.currentTarget.close();
 });
 
+// 点页面标题回到顶部。标题在桌面端是吸顶的，长列表滚下去以后
+// 想回顶部不用一路往上拖。
+document.addEventListener('click', event => {
+  if (!event.target.closest?.('.page-heading h1')) return;
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+});
+
 /* ---------- 主页 ---------- */
 
 async function listAll(path, key, params = {}) {
