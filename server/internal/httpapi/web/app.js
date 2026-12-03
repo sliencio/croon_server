@@ -301,6 +301,10 @@ function showView(name, params = {}) {
   if (!searchable && document.activeElement === search) search.blur();
 
   $$('#nav button').forEach(b => b.classList.toggle('active', b.dataset.view === name));
+  // 底部导航只有三格：首页、媒体库，其余都算在「设置」里。
+  const navTab = name === 'home' ? 'home'
+    : name === 'shelf' || name === 'detail' ? 'shelf' : 'more';
+  $$('#mobile-nav button').forEach(b => b.classList.toggle('active', b.dataset.nav === navTab));
   state.view = name;
   // 切换视图时回到顶部，避免沿用上一个页面的滚动位置造成跳动。
   if (previousView && previousView !== name) window.scrollTo(0, 0);
@@ -375,13 +379,55 @@ window.addEventListener('popstate', event => {
   });
 });
 
+function activateView(view) {
+  cancelGlobalSearch();
+  ++recentRequest;
+  ++musicLibraryRequest;
+  viewLoaders[view]().catch(ex => toast(ex.message));
+}
+
 $$('#nav button').forEach(btn => {
-  btn.addEventListener('click', () => {
-    cancelGlobalSearch();
-    ++recentRequest;
-    ++musicLibraryRequest;
-    viewLoaders[btn.dataset.view]().catch(ex => toast(ex.message));
+  btn.addEventListener('click', () => activateView(btn.dataset.view));
+});
+
+/* ---------- 窄屏底部导航 ---------- */
+
+// 窄屏底部只留首页、媒体库和设置；其余入口收进「设置」弹出的面板，
+// 内容直接从侧栏按钮克隆，管理员可见性和翻译都不用再维护一份。
+function openMoreSheet() {
+  const sheet = $('#more-sheet');
+  const list = $('#more-list');
+  if (!sheet || !list) return;
+  const items = $$('#nav button').filter(btn => !btn.hidden && !['home', 'shelf'].includes(btn.dataset.view));
+  const head = state.member?.handle ? esc(state.member.handle) : tr("更多");
+  list.innerHTML = `<p class="more-sheet-head">${head}</p>` + items.map(btn => `
+    <button type="button" data-view="${btn.dataset.view}"${btn.classList.contains('active') ? ' class="active"' : ''}>
+      ${btn.querySelector('svg')?.outerHTML ?? ''}<span>${esc(btn.querySelector('span')?.textContent ?? '')}</span>
+    </button>`).join('') + `
+    <button type="button" data-action="logout" class="danger"><span>${htmlText("退出")}</span></button>`;
+  $$('button[data-view]', list).forEach(btn => {
+    btn.addEventListener('click', () => {
+      sheet.close();
+      activateView(btn.dataset.view);
+    });
   });
+  $('button[data-action="logout"]', list).addEventListener('click', () => {
+    sheet.close();
+    logout();
+  });
+  sheet.showModal();
+}
+
+$$('#mobile-nav button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    if (btn.dataset.nav === 'more') return openMoreSheet();
+    activateView(btn.dataset.nav);
+  });
+});
+
+$('#more-sheet')?.addEventListener('click', event => {
+  // 点面板外的遮罩关闭，和原生底部弹层手感一致。
+  if (event.target === event.currentTarget) event.currentTarget.close();
 });
 
 /* ---------- 主页 ---------- */

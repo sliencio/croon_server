@@ -35,6 +35,7 @@
 
   --player-h: 92px;
   --sidebar-w: 216px;
+  --mobile-nav-h: 58px;
 
   color-scheme: dark;
 }
@@ -1158,31 +1159,56 @@ main {
 @media (max-width: 900px) {
   #shell { grid-template-columns: 1fr; }
 
-  .sidebar {
-    position: sticky;
-    top: 0;
-    z-index: 10;
-    height: auto;
-    flex-direction: row;
-    align-items: center;
-    gap: 8px;
-    padding: 10px 14px;
-    border-inline-end: 0;
-    border-bottom: 1px solid var(--line);
-    overflow-x: auto;
-    backdrop-filter: blur(12px);
-  }
-  .brand { display: none; }
-  #nav { display: flex; gap: 3px; }
-  #nav button { white-space: nowrap; height: 34px; padding: 0 12px; }
-  .me { margin: 0 0 0 auto; border: 0; padding: 0; }
+  /* 窄屏不再挤一条要横向拖动的侧栏，换成底部三栏。 */
+  .sidebar { display: none; }
 
-  main { padding: 0 14px calc(var(--player-h) + 24px); }
-  /* 窄屏侧栏本身吸顶在顶部，搜索栏再吸顶会把它盖住。 */
+  main { padding: 0 14px calc(var(--player-h) + var(--mobile-nav-h) + 20px); }
+  /* 顶栏不吸顶时，标题也跟着恢复普通布局。 */
   .topbar { position: static; padding: 12px 0 10px; }
   .topbar input { max-width: none; }
-  /* 顶栏不吸顶时，标题也跟着恢复普通布局。 */
   .page-heading { position: static; padding-top: 0; }
+
+  #mobile-nav {
+    position: fixed;
+    inset-inline: 0;
+    bottom: 0;
+    z-index: 21;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    height: var(--mobile-nav-h);
+    padding-bottom: env(safe-area-inset-bottom);
+    background: var(--panel);
+    border-top: 1px solid var(--line);
+  }
+  /* 播放条在的时候，导航栏让到它上面，别互相压住。 */
+  body:has(#player:not([hidden])) #mobile-nav { bottom: var(--player-h); }
+
+  #mobile-nav button {
+    display: grid;
+    place-items: center;
+    align-content: center;
+    gap: 3px;
+    height: 100%;
+    padding: 0;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    color: var(--muted);
+    font-size: 11px;
+  }
+  #mobile-nav button svg {
+    width: 22px;
+    height: 22px;
+    stroke: currentColor;
+    fill: none;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  #mobile-nav button.active { color: var(--accent); }
+  #mobile-nav button:hover { background: transparent; color: var(--text); }
+
+  .toast { bottom: calc(var(--player-h) + var(--mobile-nav-h) + 12px); }
 
   .detail-head { grid-template-columns: 104px 1fr; gap: 16px; }
   .detail-title { font-size: 19px; }
@@ -1207,6 +1233,57 @@ main {
   .player-seek { grid-area: seek; }
   #p-rate { display: none; }
   :root { --player-h: 112px; }
+}
+
+/* 底部「设置」弹出的更多入口 */
+@media (min-width: 901px) { #mobile-nav { display: none; } }
+
+.more-sheet {
+  margin: auto 0 0;
+  width: 100%;
+  max-width: 100%;
+  max-height: 82vh;
+  border: 0;
+  border-radius: 20px 20px 0 0;
+  padding: 14px 12px calc(14px + env(safe-area-inset-bottom));
+  background: var(--panel);
+  color: var(--text);
+  overflow-y: auto;
+}
+.more-sheet::backdrop { background: rgba(0, 0, 0, .45); }
+.more-list { display: grid; gap: 4px; }
+.more-list button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 50px;
+  padding: 0 12px;
+  justify-content: flex-start;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 14px;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 500;
+}
+.more-list button svg {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.more-list button:hover,
+.more-list button.active { background: var(--panel-2); }
+.more-list button.active { color: var(--accent); }
+.more-list button.danger { color: var(--danger); }
+.more-sheet-head {
+  margin: 4px 12px 10px;
+  font-size: 13px;
+  color: var(--muted);
 }
 
 /* 扫描进度行的文字标签，行内已附带布局样式，这里只管字号 */
