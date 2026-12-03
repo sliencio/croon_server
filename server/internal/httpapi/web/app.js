@@ -2722,13 +2722,43 @@ async function downloadScrapeFailures(type, workID) {
 function openBatchScrape(type, workID) {
   const music = type === 'music';
   const title = music ? (workID ? "刮削目录中的歌曲" : "一键刮削音乐") : "刮削所有书籍";
-  showModal(`<h3>${htmlText(title)}</h3>
-    <label>${htmlText("刮削插件")} <select id="batch-scrape-plugin"></select></label>
-    ${music ? `<label>${htmlText("同时刮削")} <input id="batch-scrape-concurrency" type="number" min="1" max="32" step="1" value="4"> ${htmlText("首")}</label>` : ''}
-    <label class="check-item"><input id="batch-scrape-fallback" type="checkbox" checked> ${htmlText(music ? "用其他音乐插件补齐封面和歌词" : "无匹配时尝试其他适用插件")}</label>
-    <label class="check-item"><input id="batch-scrape-failed" type="checkbox"> ${htmlText("只重试失败和未匹配的项目")}</label>
-    <p id="batch-scrape-status" class="muted" role="status">${htmlText("正在读取插件…")}</p>
-    <div class="scrape-footer"><button id="batch-scrape-export">${htmlText("导出失败列表")}</button><button id="batch-scrape-close">${htmlText("关闭")}</button><button id="batch-scrape-start" class="primary" disabled>${htmlText("开始刮削")}</button></div>`, async modal => {
+  const summary = music
+    ? (workID ? "为这个目录补全歌曲信息。" : "批量补全歌手、专辑、封面和歌词。")
+    : "批量补全作者、简介和封面。";
+  showModal(`<div class="scrape-dialog">
+    <div class="scrape-dialog-head">
+      <h3>${htmlText(title)}</h3>
+      <p class="muted">${htmlText(summary)}</p>
+    </div>
+    <div class="scrape-form">
+      <label class="scrape-field">${htmlText("刮削插件")}
+        <select id="batch-scrape-plugin"></select>
+      </label>
+      ${music ? `<label class="scrape-field">${htmlText("同时刮削")}
+        <span class="scrape-inline">
+          <input id="batch-scrape-concurrency" type="number" min="1" max="32" step="1" value="4">
+          <span>${htmlText("首 · 1–32，插件限流时调小")}</span>
+        </span>
+      </label>` : ''}
+    </div>
+    <div class="scrape-options">
+      <label class="scrape-option">
+        <input id="batch-scrape-fallback" type="checkbox" checked>
+        <span><strong>${htmlText(music ? "用其他音乐插件补齐封面和歌词" : "无匹配时尝试其他适用插件")}</strong></span>
+      </label>
+      <label class="scrape-option">
+        <input id="batch-scrape-failed" type="checkbox">
+        <span><strong>${htmlText("只重试失败和未匹配的项目")}</strong></span>
+      </label>
+    </div>
+    <p id="batch-scrape-status" class="scrape-status muted" role="status">${htmlText("正在读取插件…")}</p>
+    <div class="scrape-footer">
+      <button id="batch-scrape-export" class="ghost">${htmlText("导出失败列表")}</button>
+      <span class="grow"></span>
+      <button id="batch-scrape-close" class="ghost">${htmlText("关闭")}</button>
+      <button id="batch-scrape-start" class="primary" disabled>${htmlText("开始刮削")}</button>
+    </div>
+  </div>`, async modal => {
     const start = $('#batch-scrape-start', modal);
     const status = $('#batch-scrape-status', modal);
     const select = $('#batch-scrape-plugin', modal);

@@ -758,7 +758,45 @@ main {
 }
 
 .scrape-failures { margin: 12px 0 0; font-size: 12.5px; color: var(--muted); }
-.scrape-footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+.scrape-footer { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 18px; }
+.scrape-footer .grow { flex: 1; }
+
+/* 一键刮削：说明、表单、选项和操作分开，选项做成可点的卡片 */
+.scrape-dialog { display: grid; gap: 18px; }
+.scrape-dialog-head h3 { margin: 0 0 6px; font-size: 20px; }
+.scrape-dialog-head p { margin: 0; font-size: 13px; }
+.scrape-form { display: grid; gap: 14px; }
+.scrape-field {
+  display: grid;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: .02em;
+  color: var(--muted);
+}
+.scrape-field select,
+.scrape-field input { height: 40px; }
+.scrape-inline { display: flex; align-items: center; gap: 10px; }
+.scrape-inline input { width: 88px; }
+.scrape-inline span { font-size: 12.5px; font-weight: 500; color: var(--muted); }
+.scrape-options { display: grid; gap: 10px; }
+.scrape-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel-2);
+  cursor: pointer;
+  transition: border-color var(--speed) var(--ease), background var(--speed) var(--ease);
+}
+.scrape-option:hover { border-color: var(--panel-3); }
+.scrape-option:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.scrape-option input { margin: 3px 0 0; accent-color: var(--accent); }
+.scrape-option strong { display: block; font-size: 13.5px; font-weight: 600; color: var(--text); }
+.scrape-status { margin: 0; min-height: 20px; font-size: 13px; }
+.scrape-status.error { color: var(--danger); }
 
 /* ==========================================================================
    详情

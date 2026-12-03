@@ -1,6 +1,10 @@
 // Text catalogs keyed by the Simplified Chinese source message.
 const croonMessages = {
   "en": {
+    "批量补全作者、简介和封面。": "Fill in missing authors, summaries, and covers.",
+    "批量补全歌手、专辑、封面和歌词。": "Fill in missing artists, albums, covers, and lyrics.",
+    "为这个目录补全歌曲信息。": "Fill in song details for this folder.",
+    "首 · 1–32，插件限流时调小": "items · 1–32, lower it if the plugin rate-limits",
     "无法保存部分刮削失败记录": "Some scrape failures could not be saved",
     "服务端停止，批量刮削中断": "The server stopped during the batch",
     "只重试失败和未匹配的项目": "Retry only failed and unmatched items",
@@ -480,6 +484,10 @@ const croonMessages = {
     "{0} 分钟": "{0} min",
   },
   "es": {
+    "批量补全作者、简介和封面。": "Completa autores, sinopsis y portadas que falten.",
+    "批量补全歌手、专辑、封面和歌词。": "Completa artistas, álbumes, portadas y letras que falten.",
+    "为这个目录补全歌曲信息。": "Completa la información de las canciones de esta carpeta.",
+    "首 · 1–32，插件限流时调小": "elementos · 1–32, bájalo si el plugin limita las peticiones",
     "外观": "Apariencia",
     "浅色": "Claro",
     "深色": "Oscuro",
@@ -903,6 +911,10 @@ const croonMessages = {
     "{0} 分钟": "{0} min",
   },
   "hi": {
+    "批量补全作者、简介和封面。": "गुम लेखक, सारांश और कवर भरें।",
+    "批量补全歌手、专辑、封面和歌词。": "गुम कलाकार, एल्बम, कवर और बोल भरें।",
+    "为这个目录补全歌曲信息。": "इस फ़ोल्डर के गानों की जानकारी भरें।",
+    "首 · 1–32，插件限流时调小": "आइटम · 1–32, प्लगइन दर-सीमा लगाए तो घटाएँ",
     "外观": "दिखावट",
     "浅色": "हल्का",
     "深色": "गहरा",
@@ -1326,6 +1338,10 @@ const croonMessages = {
     "{0} 分钟": "{0} मिनट",
   },
   "ar": {
+    "批量补全作者、简介和封面。": "أكمل المؤلفين والملخصات والأغلفة الناقصة.",
+    "批量补全歌手、专辑、封面和歌词。": "أكمل الفنانين والألبومات والأغلفة وكلمات الأغاني الناقصة.",
+    "为这个目录补全歌曲信息。": "أكمل تفاصيل الأغاني في هذا المجلد.",
+    "首 · 1–32，插件限流时调小": "عناصر · 1–32، اخفضه إذا فرض الخادم حدًا",
     "外观": "المظهر",
     "浅色": "فاتح",
     "深色": "داكن",
@@ -1749,6 +1765,10 @@ const croonMessages = {
     "{0} 分钟": "{0} دقيقة",
   },
   "fr": {
+    "批量补全作者、简介和封面。": "Complétez les auteurs, résumés et couvertures manquants.",
+    "批量补全歌手、专辑、封面和歌词。": "Complétez les artistes, albums, couvertures et paroles manquants.",
+    "为这个目录补全歌曲信息。": "Complétez les informations des morceaux de ce dossier.",
+    "首 · 1–32，插件限流时调小": "éléments · 1–32, réduisez si le plugin limite le débit",
     "外观": "Apparence",
     "浅色": "Clair",
     "深色": "Sombre",
@@ -2172,6 +2192,10 @@ const croonMessages = {
     "{0} 分钟": "{0} min",
   },
   "pt": {
+    "批量补全作者、简介和封面。": "Preencha autores, sinopses e capas que faltam.",
+    "批量补全歌手、专辑、封面和歌词。": "Preencha artistas, álbuns, capas e letras que faltam.",
+    "为这个目录补全歌曲信息。": "Preencha os detalhes das músicas desta pasta.",
+    "首 · 1–32，插件限流时调小": "itens · 1–32, reduza se o plugin limitar as requisições",
     "外观": "Aparência",
     "浅色": "Claro",
     "深色": "Escuro",
@@ -2595,6 +2619,10 @@ const croonMessages = {
     "{0} 分钟": "{0} min",
   },
   "ru": {
+    "批量补全作者、简介和封面。": "Дополните недостающих авторов, описания и обложки.",
+    "批量补全歌手、专辑、封面和歌词。": "Дополните недостающих исполнителей, альбомы, обложки и тексты.",
+    "为这个目录补全歌曲信息。": "Дополните сведения о песнях в этой папке.",
+    "首 · 1–32，插件限流时调小": "шт. · 1–32, уменьшите, если плагин ограничивает частоту",
     "外观": "Оформление",
     "浅色": "Светлая",
     "深色": "Тёмная",
@@ -3018,6 +3046,10 @@ const croonMessages = {
     "{0} 分钟": "{0} мин",
   },
   "ja": {
+    "批量补全作者、简介和封面。": "不足している著者・あらすじ・カバーを補完します。",
+    "批量补全歌手、专辑、封面和歌词。": "不足しているアーティスト・アルバム・カバー・歌詞を補完します。",
+    "为这个目录补全歌曲信息。": "このフォルダーの曲情報を補完します。",
+    "首 · 1–32，插件限流时调小": "件 · 1〜32。プラグインの制限がある場合は小さく",
     "外观": "外観",
     "浅色": "ライト",
     "深色": "ダーク",
@@ -3441,6 +3473,10 @@ const croonMessages = {
     "{0} 分钟": "{0}分",
   },
   "de": {
+    "批量补全作者、简介和封面。": "Fehlende Autoren, Zusammenfassungen und Cover ergänzen.",
+    "批量补全歌手、专辑、封面和歌词。": "Fehlende Künstler, Alben, Cover und Liedtexte ergänzen.",
+    "为这个目录补全歌曲信息。": "Songdetails für diesen Ordner ergänzen.",
+    "首 · 1–32，插件限流时调小": "Einträge · 1–32, verringern, wenn das Plugin drosselt",
     "外观": "Darstellung",
     "浅色": "Hell",
     "深色": "Dunkel",
