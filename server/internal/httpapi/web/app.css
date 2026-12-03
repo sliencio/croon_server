@@ -1761,17 +1761,25 @@ main {
   .now-expanded #now-content.now-content-lyrics {
     order: -1;
     max-height: none;
-    margin: 0 calc(-1 * var(--now-inset)) 12px;
-    padding: clamp(12px, 4dvh, 36px) var(--now-inset);
+    margin-bottom: 12px;
+    padding: clamp(12px, 4dvh, 36px) 0;
     border: 0;
-    border-radius: 0;
     text-align: center;
+    background: transparent;
+  }
+  #now-playing.now-expanded:has(.now-content-lyrics)::before {
+    content: "";
+    position: absolute;
+    grid-area: 1 / 1 / 3 / 2;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
     background: linear-gradient(rgb(20 35 31 / 30%), rgb(20 35 31 / 62%));
     -webkit-backdrop-filter: blur(16px);
     backdrop-filter: blur(16px);
   }
-  .now-expanded:has(.now-content-lyrics) .now-info { align-self: stretch; }
-  .now-expanded:has(.now-content-lyrics) .now-artwork { height: 86%; }
+  .now-expanded:has(.now-content-lyrics) .now-info { align-self: stretch; z-index: 2; }
+  .now-expanded:has(.now-content-lyrics) .now-artwork { height: 100%; }
   .now-controls { position: relative; z-index: 2; padding-bottom: max(8px, env(safe-area-inset-bottom)); }
   #now-seek { height: 24px; --accent: #fff; --panel-3: #ffffff32; }
   .now-control-row { grid-template-columns: 1fr; gap: 4px; padding: 0; }
