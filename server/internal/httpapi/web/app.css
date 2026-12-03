@@ -1696,9 +1696,11 @@ main {
 #now-seek { display: block; width: 100%; height: 10px; margin: 0; padding: 0; accent-color: var(--now-accent); cursor: pointer; }
 .now-control-row { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 14px; padding: 12px clamp(16px, 3vw, 46px) 20px; }
 .now-transport, .now-options { display: flex; align-items: center; gap: 8px; }
-.now-options { justify-self: end; }
-#now-time { color: var(--now-muted); font-size: 13px; }
-#now-elapsed::after { content: " / "; }
+.now-transport { grid-column: 2; }
+.now-options { grid-column: 3; justify-self: end; }
+#now-time { display: flex; align-items: center; justify-content: space-between; min-height: 30px; padding-inline: clamp(16px, 3vw, 46px); color: var(--now-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.now-time-edge { display: inline-flex; align-items: center; gap: 4px; }
+#now-time button { min-width: 40px; min-height: 32px; padding: 0 4px; font-size: inherit; }
 .now-volume-control { position: relative; }
 #now-volume-button, #now-queue-button { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; }
 #now-volume-button svg, #now-queue-button svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
@@ -1757,27 +1759,45 @@ main {
     scrollbar-width: thin;
   }
   .now-expanded #now-content.now-content-lyrics {
-    background: rgb(20 35 31 / 48%);
+    order: -1;
+    max-height: none;
+    margin: 0 calc(-1 * var(--now-inset)) 12px;
+    padding: clamp(12px, 4dvh, 36px) var(--now-inset);
+    border: 0;
+    border-radius: 0;
+    text-align: center;
+    background: linear-gradient(rgb(20 35 31 / 30%), rgb(20 35 31 / 62%));
     -webkit-backdrop-filter: blur(16px);
     backdrop-filter: blur(16px);
   }
-  .now-expanded:has(.now-content-lyrics) .now-artwork { height: min(155vw, 86%); }
+  .now-expanded:has(.now-content-lyrics) .now-info { align-self: stretch; }
+  .now-expanded:has(.now-content-lyrics) .now-artwork { height: 86%; }
   .now-controls { position: relative; z-index: 2; padding-bottom: max(8px, env(safe-area-inset-bottom)); }
   #now-seek { height: 24px; --accent: #fff; --panel-3: #ffffff32; }
   .now-control-row { grid-template-columns: 1fr; gap: 4px; padding: 0; }
-  #now-time { display: flex; justify-content: space-between; }
-  #now-elapsed::after { content: none; }
-  .now-transport { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); justify-items: center; gap: 2px; }
-  #now-playing:not(.now-music) .now-transport { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  #now-time { padding-inline: 0; }
+  #now-time button { min-height: 40px; }
+  .now-transport { grid-column: 1; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); justify-items: center; gap: 2px; }
+  #now-playing:not(.now-music) .now-transport [data-player-control="p-prev"] { grid-column: 2; }
   .now-transport button { min-width: min(44px, 12vw); min-height: 44px; padding-inline: 4px; }
   .now-transport [data-player-control="p-mode"], .now-transport [data-player-control="p-prev"], .now-transport [data-player-control="p-next"] { font-size: 20px; }
   #now-playing .now-toggle { width: 56px; height: 56px; }
-  .now-options { width: 100%; justify-content: space-between; }
+  .now-options { grid-column: 1; width: 100%; justify-content: space-between; }
   #now-queue-button { display: grid; margin-inline-start: auto; }
   #now-playing #now-queue-button[aria-expanded="true"] { color: var(--now-accent); background: var(--now-hover); }
-  @media (width < 360px) {
-    #now-playing:not(.now-music) .now-toggle { width: 46px; height: 46px; }
+  .now-music .now-control-row {
+    grid-template-columns: repeat(2, minmax(0, 1.5fr)) minmax(56px, 1fr) repeat(3, minmax(0, 1fr));
+    justify-items: center;
+    gap: 2px;
   }
+  .now-music .now-transport, .now-music .now-options { display: contents; }
+  .now-music .now-transport button:not(.now-toggle),
+  .now-music #now-volume-button, .now-music #now-queue-button {
+    width: min(44px, 11vw);
+    min-width: 0;
+    padding-inline: 2px;
+  }
+  .now-music #now-queue-button { margin-inline-start: 0; }
 }
 
 

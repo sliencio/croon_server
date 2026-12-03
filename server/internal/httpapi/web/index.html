@@ -143,15 +143,16 @@
   </div>
   <footer class="now-controls">
     <input id="now-seek" type="range" min="0" max="1000" step="1" value="0" aria-label="播放进度">
+    <div id="now-time">
+      <span class="now-time-edge"><button data-player-control="p-back15" aria-label="后退十五秒" hidden>↶ 15</button><span id="now-elapsed">0:00</span></span>
+      <span class="now-time-edge"><span id="now-duration">0:00</span><button data-player-control="p-forward15" aria-label="前进十五秒" hidden>15 ↷</button></span>
+    </div>
     <div class="now-control-row">
-      <span id="now-time"><span id="now-elapsed">0:00</span><span id="now-duration">0:00</span></span>
       <div class="now-transport">
         <button data-player-control="p-mode" aria-label="切换播放模式" hidden>↻</button>
-        <button data-player-control="p-back15" aria-label="后退十五秒">↶ 15</button>
         <button data-player-control="p-prev" aria-label="上一项">⏮</button>
         <button data-player-control="p-toggle" class="now-toggle" aria-label="播放">▶</button>
         <button data-player-control="p-next" aria-label="下一项">⏭</button>
-        <button data-player-control="p-forward15" aria-label="前进十五秒">15 ↷</button>
         <div class="now-volume-control">
           <button id="now-volume-button" aria-label="音量" aria-controls="now-volume-pop" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4z"/><path class="now-volume-waves" d="M15 9a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12"/><path class="now-volume-muted" d="m15 10 5 5m0-5-5 5"/></svg></button>
           <div id="now-volume-pop" class="volume-pop" hidden>
