@@ -150,9 +150,9 @@
     <div class="now-control-row">
       <div class="now-transport">
         <button data-player-control="p-mode" aria-label="切换播放模式" hidden>↻</button>
-        <button data-player-control="p-prev" aria-label="上一项">⏮</button>
-        <button data-player-control="p-toggle" class="now-toggle" aria-label="播放">▶</button>
-        <button data-player-control="p-next" aria-label="下一项">⏭</button>
+        <button data-player-control="p-prev" class="now-skip" aria-label="上一项"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg></button>
+        <button data-player-control="p-toggle" class="now-toggle" aria-label="播放"><svg class="now-play-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg><svg class="now-pause-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg></button>
+        <button data-player-control="p-next" class="now-skip" aria-label="下一项"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></svg></button>
         <div class="now-volume-control">
           <button id="now-volume-button" aria-label="音量" aria-controls="now-volume-pop" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4z"/><path class="now-volume-waves" d="M15 9a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12"/><path class="now-volume-muted" d="m15 10 5 5m0-5-5 5"/></svg></button>
           <div id="now-volume-pop" class="volume-pop" hidden>

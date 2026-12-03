@@ -2342,7 +2342,6 @@ function syncNowControls() {
   nowPlaying.classList.toggle('now-music', music);
   nowPlaying.classList.toggle('now-paused', audio.paused);
   const toggle = $('[data-player-control="p-toggle"]', nowPlaying);
-  toggle.textContent = audio.paused ? '▶' : '⏸';
   toggle.setAttribute('aria-label', audio.paused ? tr("播放") : tr("暂停"));
   const mode = $('[data-player-control="p-mode"]', nowPlaying);
   mode.textContent = $('#p-mode').textContent;
