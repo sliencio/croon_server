@@ -1,6 +1,8 @@
 // Text catalogs keyed by the Simplified Chinese source message.
 const croonMessages = {
   "en": {
+    "系统设置": "System settings",
+    "确定退出登录？": "Sign out?",
     "批量补全作者、简介和封面。": "Fill in missing authors, summaries, and covers.",
     "批量补全歌手、专辑、封面和歌词。": "Fill in missing artists, albums, covers, and lyrics.",
     "为这个目录补全歌曲信息。": "Fill in song details for this folder.",
@@ -484,6 +486,8 @@ const croonMessages = {
     "{0} 分钟": "{0} min",
   },
   "es": {
+    "系统设置": "Ajustes del sistema",
+    "确定退出登录？": "¿Cerrar sesión?",
     "批量补全作者、简介和封面。": "Completa autores, sinopsis y portadas que falten.",
     "批量补全歌手、专辑、封面和歌词。": "Completa artistas, álbumes, portadas y letras que falten.",
     "为这个目录补全歌曲信息。": "Completa la información de las canciones de esta carpeta.",
@@ -911,6 +915,8 @@ const croonMessages = {
     "{0} 分钟": "{0} min",
   },
   "hi": {
+    "系统设置": "सिस्टम सेटिंग्स",
+    "确定退出登录？": "साइन आउट करें?",
     "批量补全作者、简介和封面。": "गुम लेखक, सारांश और कवर भरें।",
     "批量补全歌手、专辑、封面和歌词。": "गुम कलाकार, एल्बम, कवर और बोल भरें।",
     "为这个目录补全歌曲信息。": "इस फ़ोल्डर के गानों की जानकारी भरें।",
@@ -1338,6 +1344,8 @@ const croonMessages = {
     "{0} 分钟": "{0} मिनट",
   },
   "ar": {
+    "系统设置": "إعدادات النظام",
+    "确定退出登录？": "تسجيل الخروج؟",
     "批量补全作者、简介和封面。": "أكمل المؤلفين والملخصات والأغلفة الناقصة.",
     "批量补全歌手、专辑、封面和歌词。": "أكمل الفنانين والألبومات والأغلفة وكلمات الأغاني الناقصة.",
     "为这个目录补全歌曲信息。": "أكمل تفاصيل الأغاني في هذا المجلد.",
@@ -1765,6 +1773,8 @@ const croonMessages = {
     "{0} 分钟": "{0} دقيقة",
   },
   "fr": {
+    "系统设置": "Réglages système",
+    "确定退出登录？": "Se déconnecter ?",
     "批量补全作者、简介和封面。": "Complétez les auteurs, résumés et couvertures manquants.",
     "批量补全歌手、专辑、封面和歌词。": "Complétez les artistes, albums, couvertures et paroles manquants.",
     "为这个目录补全歌曲信息。": "Complétez les informations des morceaux de ce dossier.",
@@ -2192,6 +2202,8 @@ const croonMessages = {
     "{0} 分钟": "{0} min",
   },
   "pt": {
+    "系统设置": "Configurações do sistema",
+    "确定退出登录？": "Sair?",
     "批量补全作者、简介和封面。": "Preencha autores, sinopses e capas que faltam.",
     "批量补全歌手、专辑、封面和歌词。": "Preencha artistas, álbuns, capas e letras que faltam.",
     "为这个目录补全歌曲信息。": "Preencha os detalhes das músicas desta pasta.",
@@ -2619,6 +2631,8 @@ const croonMessages = {
     "{0} 分钟": "{0} min",
   },
   "ru": {
+    "系统设置": "Системные настройки",
+    "确定退出登录？": "Выйти из аккаунта?",
     "批量补全作者、简介和封面。": "Дополните недостающих авторов, описания и обложки.",
     "批量补全歌手、专辑、封面和歌词。": "Дополните недостающих исполнителей, альбомы, обложки и тексты.",
     "为这个目录补全歌曲信息。": "Дополните сведения о песнях в этой папке.",
@@ -3046,6 +3060,8 @@ const croonMessages = {
     "{0} 分钟": "{0} мин",
   },
   "ja": {
+    "系统设置": "システム設定",
+    "确定退出登录？": "ログアウトしますか？",
     "批量补全作者、简介和封面。": "不足している著者・あらすじ・カバーを補完します。",
     "批量补全歌手、专辑、封面和歌词。": "不足しているアーティスト・アルバム・カバー・歌詞を補完します。",
     "为这个目录补全歌曲信息。": "このフォルダーの曲情報を補完します。",
@@ -3473,6 +3489,8 @@ const croonMessages = {
     "{0} 分钟": "{0}分",
   },
   "de": {
+    "系统设置": "Systemeinstellungen",
+    "确定退出登录？": "Abmelden?",
     "批量补全作者、简介和封面。": "Fehlende Autoren, Zusammenfassungen und Cover ergänzen.",
     "批量补全歌手、专辑、封面和歌词。": "Fehlende Künstler, Alben, Cover und Liedtexte ergänzen.",
     "为这个目录补全歌曲信息。": "Songdetails für diesen Ordner ergänzen.",
@@ -3900,6 +3918,8 @@ const croonMessages = {
     "{0} 分钟": "{0} Min.",
   },
   "zh-Hant": {
+    "系统设置": "系統設定",
+    "确定退出登录？": "確定登出？",
     "无法保存部分刮削失败记录": "無法儲存部分刮削失敗記錄",
     "服务端停止，批量刮削中断": "伺服器停止，批次刮削中斷",
     "只重试失败和未匹配的项目": "只重試失敗和未配對的項目",

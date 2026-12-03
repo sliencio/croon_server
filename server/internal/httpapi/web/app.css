@@ -1281,9 +1281,21 @@ main {
 .more-list button.active { color: var(--accent); }
 .more-list button.danger { color: var(--danger); }
 .more-sheet-head {
-  margin: 4px 12px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 36px;
+  margin: 2px 12px 10px;
   font-size: 13px;
   color: var(--muted);
+}
+/* 退出放在右上角，和列表项拉开距离，不容易点错。 */
+.more-sheet-head .ghost {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 10px;
+  font-size: 12.5px;
 }
 
 /* 扫描进度行的文字标签，行内已附带布局样式，这里只管字号 */
