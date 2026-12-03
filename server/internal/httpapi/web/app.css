@@ -1155,7 +1155,7 @@ main {
    窄屏
    ========================================================================== */
 
-@media (max-width: 760px) {
+@media (max-width: 900px) {
   #shell { grid-template-columns: 1fr; }
 
   .sidebar {
@@ -1213,32 +1213,41 @@ main {
 .scan-label { font-size: 12px; }
 
 /* 网页端设计 */
-:root { --sidebar-w: 220px; --player-h: 90px; }
-#shell { min-height: 100vh; }
-.sidebar { padding: 24px 14px; border-inline-end: 0; }
-.brand { padding: 0 10px 25px; letter-spacing: .07em; }
-.brand img { width: 38px; height: 38px; border-radius: 10px; }
-#nav { gap: 5px; }
-#nav button { height: 44px; gap: 12px; font-size: 14px; }
-#nav button[data-view="playlists"] { margin-top: 40px; }
-#nav button[data-view="admin"] { margin-top: 8px; }
-main { padding: 0 40px calc(var(--player-h) + 38px); }
-.topbar { position: sticky; top: 0; z-index: 14; background: var(--bg); min-height: 72px; padding: 16px 0; }
+/* 桌面两栏布局只在宽窗口生效；窄窗口用下面的顶栏布局，
+   否则这里的规则会把窄屏的侧栏、内边距和吸顶全部覆盖掉。 */
+@media (min-width: 901px) {
+  :root { --sidebar-w: 220px; --player-h: 90px; }
+  #shell { min-height: 100vh; }
+  .sidebar { padding: 24px 14px; border-inline-end: 0; }
+  .brand { padding: 0 10px 25px; letter-spacing: .07em; }
+  .brand img { width: 38px; height: 38px; border-radius: 10px; }
+  #nav { gap: 5px; }
+  #nav button { height: 44px; gap: 12px; font-size: 14px; }
+  #nav button[data-view="playlists"] { margin-top: 40px; }
+  #nav button[data-view="admin"] { margin-top: 8px; }
+  main { padding: 0 40px calc(var(--player-h) + 38px); }
+  .topbar { position: sticky; top: 0; z-index: 14; background: var(--bg); min-height: 72px; padding: 15px 0; }
+  .topbar input { border-radius: 12px; height: 42px; }
+}
 .topbar:has(input[hidden]) { display: none; }
-.topbar input { border-radius: 12px; height: 42px; }
 .view { max-width: 1200px; }
-/* 标题和视图切换按钮跟搜索栏一起吸顶，滚动列表时不跟着走。 */
 .page-heading {
-  position: sticky;
-  top: 72px;
-  z-index: 13;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 24px;
   margin: 0 0 36px;
   padding: 17px 0 10px;
-  background: var(--bg);
+}
+/* 标题和视图切换按钮跟搜索栏一起吸顶；没有搜索栏的页面贴到最顶部。 */
+@media (min-width: 901px) {
+  .page-heading {
+    position: sticky;
+    top: 72px;
+    z-index: 13;
+    background: var(--bg);
+  }
+  body.no-topbar .page-heading { top: 0; }
 }
 .page-heading h1 { margin: 0 0 6px; font-size: clamp(24px, 3vw, 30px); letter-spacing: -.03em; }
 .page-heading p { margin: 0; }
@@ -1588,6 +1597,6 @@ main { padding: 0 40px calc(var(--player-h) + 38px); }
   margin: 0;
   padding-inline: var(--settings-card-inset);
 }
-@media (max-width: 760px) {
+@media (max-width: 900px) {
   #view-admin { --settings-card-inset: 15px; }
 }

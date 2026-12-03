@@ -296,6 +296,8 @@ function showView(name, params = {}) {
   const search = $('#search');
   const searchable = !['library', 'plugins', 'admin', 'logs', 'diagnostics'].includes(name);
   search.hidden = !searchable;
+  // 没有搜索栏的页面，吸顶标题要贴到最顶部，否则会留一条缝让内容钻出来。
+  document.body.classList.toggle('no-topbar', !searchable);
   if (!searchable && document.activeElement === search) search.blur();
 
   $$('#nav button').forEach(b => b.classList.toggle('active', b.dataset.view === name));
