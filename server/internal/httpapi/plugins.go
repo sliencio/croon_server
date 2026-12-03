@@ -416,12 +416,13 @@ func (s *Server) applyWorkScrape(ctx context.Context, work catalog.Work, body sc
 		patch.Summary = &body.Summary
 	}
 	if body.CoverURL != "" {
-		path, err := s.storeScrapeCover(ctx, fmt.Sprint(work.ID), body.CoverURL)
+		path, hash, err := s.storeScrapeCover(ctx, fmt.Sprint(work.ID), body.CoverURL)
 		if err != nil {
 			s.logger.Warn("应用封面失败", "category", "plugin", "work_id", work.ID, "title", work.Title, "error", err.Error())
 			return catalog.Work{}, &scrapeCoverError{err}
 		}
 		patch.CoverPath = &path
+		patch.CoverHash = &hash
 	}
 	updated, err := s.catalog.UpdateWork(ctx, work.ID, patch)
 	if err != nil {
@@ -432,51 +433,51 @@ func (s *Server) applyWorkScrape(ctx context.Context, work catalog.Work, body sc
 	return updated, nil
 }
 
-func (s *Server) storeScrapeCover(ctx context.Context, key, raw string) (string, error) {
+func (s *Server) storeScrapeCover(ctx context.Context, key, raw string) (string, string, error) {
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return "", fmt.Errorf("invalid URL")
+		return "", "", fmt.Errorf("invalid URL")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	client := &http.Client{Timeout: 15 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return "", fmt.Errorf("HTTP %d", resp.StatusCode)
+		return "", "", fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxCoverBytes+1))
 	if err != nil || len(data) > maxCoverBytes {
-		return "", fmt.Errorf("invalid image size")
+		return "", "", fmt.Errorf("invalid image size")
 	}
 	ext := map[string]string{"image/jpeg": ".jpg", "image/png": ".png", "image/gif": ".gif", "image/webp": ".webp"}[http.DetectContentType(data)]
 	if ext == "" {
-		return "", fmt.Errorf("unsupported image")
+		return "", "", fmt.Errorf("unsupported image")
 	}
 	dir := filepath.Join(s.dataDir, "covers")
 	if err := os.MkdirAll(dir, 0755); err != nil {
-		return "", err
+		return "", "", err
 	}
 	f, err := os.CreateTemp(dir, ".scrape-*")
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	defer os.Remove(f.Name())
 	if _, err = f.Write(data); err != nil {
 		f.Close()
-		return "", err
+		return "", "", err
 	}
 	if err = f.Close(); err != nil {
-		return "", err
+		return "", "", err
 	}
 	name := key + ext
 	if err = os.Rename(f.Name(), filepath.Join(dir, name)); err != nil {
-		return "", err
+		return "", "", err
 	}
-	return "covers/" + name, nil
+	return "covers/" + name, coverHash(data), nil
 }

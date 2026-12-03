@@ -75,6 +75,7 @@ type Work struct {
 	Summary       string
 	ContentType   string
 	CoverPath     *string
+	CoverHash     string
 	Accent        *string
 	CollectionID  *int64
 	TrackCount    int
@@ -315,14 +316,14 @@ func (r *Repo) ReplaceTracks(ctx context.Context, workID int64, tracks []Track) 
 }
 
 const workColumns = `id, source_id, rel_path, title, author, narrator, summary,
-                     content_type, cover_path, accent, collection_id, track_count, total_ms`
+                     content_type, cover_path, cover_hash, accent, collection_id, track_count, total_ms`
 
 func scanWork(row interface{ Scan(...any) error }) (Work, error) {
 	var w Work
 	var cover, accent sql.NullString
 	var collection sql.NullInt64
 	err := row.Scan(&w.ID, &w.SourceID, &w.RelPath, &w.Title, &w.Author, &w.Narrator,
-		&w.Summary, &w.ContentType, &cover, &accent, &collection, &w.TrackCount, &w.TotalMS)
+		&w.Summary, &w.ContentType, &cover, &w.CoverHash, &accent, &collection, &w.TrackCount, &w.TotalMS)
 	if err != nil {
 		return Work{}, err
 	}

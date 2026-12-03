@@ -2,6 +2,7 @@ package scanner
 
 import (
 	"context"
+	"crypto/md5"
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
@@ -204,9 +205,10 @@ func (s *Scanner) importLocalBook(ctx context.Context, id int64, dir, audio stri
 			}
 		}
 	}
-	var cover string
+	var cover, coverHash string
 	if ext := imageExtension(image); ext != "" {
 		cover = fmt.Sprintf("covers/local-%d%s", id, ext)
+		coverHash = fmt.Sprintf("%x", md5.Sum(image))
 		dest := filepath.Join(s.dataDir, filepath.FromSlash(cover))
 		if err := os.MkdirAll(filepath.Dir(dest), 0755); err != nil {
 			return err
@@ -231,7 +233,7 @@ func (s *Scanner) importLocalBook(ctx context.Context, id int64, dir, audio stri
 	if author == "" && narrator == "" && summary == "" && cover == "" {
 		return nil
 	}
-	return s.repo.FillLocalBook(ctx, id, author, narrator, summary, cover)
+	return s.repo.FillLocalBook(ctx, id, author, narrator, summary, cover, coverHash)
 }
 
 func imageExtension(data []byte) string {

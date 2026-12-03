@@ -113,6 +113,17 @@ func main() {
 	hooks := webhook.NewDispatcher(catRepo, logger)
 	hooks.Start(dispatchCtx)
 
+	// 老库的封面没有内容指纹，启动时补一遍。补不完不影响使用，
+	// 接口会退回短缓存，下次启动接着补。
+	go func() {
+		n, err := catRepo.BackfillCoverHashes(dispatchCtx, cfg.DataDir)
+		if err != nil {
+			logger.Warn("补封面指纹失败", "err", err)
+		} else if n > 0 {
+			logger.Info("已补充封面指纹", "count", n)
+		}
+	}()
+
 	// 备份恢复要在运行中请求进程退出，统一走这个信号通道。
 	stopCh := make(chan os.Signal, 1)
 	signal.Notify(stopCh, os.Interrupt, syscall.SIGTERM)

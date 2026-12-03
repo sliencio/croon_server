@@ -194,6 +194,7 @@ type WorkPatch struct {
 	Collection     *int64
 	ClearColl      bool
 	CoverPath      *string
+	CoverHash      *string
 	ClearCover     bool
 	ManualMetadata bool
 	ContentType    *string
@@ -250,8 +251,15 @@ func (r *Repo) UpdateWork(ctx context.Context, id int64, p WorkPatch) (Work, err
 	switch {
 	case p.ClearCover:
 		add("cover_path = ?", sql.NullString{})
+		add("cover_hash = ?", "")
 	case p.CoverPath != nil:
 		add("cover_path = ?", *p.CoverPath)
+		// 换了封面就换指纹；没给指纹时清空，避免旧指纹配新图。
+		if p.CoverHash != nil {
+			add("cover_hash = ?", *p.CoverHash)
+		} else {
+			add("cover_hash = ?", "")
+		}
 	}
 
 	if len(sets) == 0 {
