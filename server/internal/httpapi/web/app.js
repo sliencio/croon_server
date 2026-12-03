@@ -366,6 +366,7 @@ window.addEventListener('popstate', event => {
   if (!state.member) return;
   cancelGlobalSearch();
   pendingRoute = event.state || { croon: { view: 'home', type: state.contentType } };
+  if (!event.state?.musicQueue && nowMusicQueue.open) nowMusicQueue.close();
   if (!event.state?.playing && nowPlaying.open) nowPlaying.close();
   routeReplay = routeReplay.catch(() => {}).then(async () => {
     if (!pendingRoute) return;
@@ -373,8 +374,10 @@ window.addEventListener('popstate', event => {
     pendingRoute = null;
     await restoreRoute(croon || { view: 'home', type: state.contentType });
     if (!pendingRoute && playing && history.state?.playing) {
-      if (state.playback) openNowPlaying();
-      else history.replaceState({ croon: currentRoute }, '');
+      if (state.playback) {
+        openNowPlaying();
+        if (history.state?.musicQueue) showNowMusicQueue();
+      } else history.replaceState({ croon: currentRoute }, '');
     }
   });
 });
@@ -2129,13 +2132,16 @@ $('#p-mode').addEventListener('click', () => {
 $('#p-queue').addEventListener('click', () => {
   const playback = state.playback;
   if (!playback) return;
-  const queue = state.playQueue || playback.tracks.map((track) => ({ ...track, work_id: playback.work.id, artist: playback.work.author, album_title: playback.work.title }));
-  showModal(`<div class="queue-panel"><h2>${htmlText("播放队列")}</h2><p class="muted">${htmlText("{0} 首 / 章", (queue.length))}</p><div class="queue-list">${queue.map((track, i) => `<button data-queue="${i}"><span>${esc(playback.work.content_type === 'music' ? track.title : chapterText(chapterNo(track, i)))}</span><small>${fmtDur(track.duration_ms)}</small></button>`).join('')}</div></div>`, (modal) => {
+  if (playback.work.content_type === 'music') {
+    openNowMusicQueue();
+    return;
+  }
+  const queue = playback.tracks;
+  showModal(`<div class="queue-panel"><h2>${htmlText("播放队列")}</h2><p class="muted">${htmlText("{0} 首 / 章", (queue.length))}</p><div class="queue-list">${queue.map((track, i) => `<button data-queue="${i}"><span>${esc(chapterText(chapterNo(track, i)))}</span><small>${fmtDur(track.duration_ms)}</small></button>`).join('')}</div></div>`, (modal) => {
     $$('[data-queue]', modal).forEach((el) => el.addEventListener('click', () => {
       const index = Number(el.dataset.queue);
       modal.remove();
-      if (state.playQueue) playSong(queue[index], queue, { resume: true });
-      else startPlayback(index, 0, true);
+      startPlayback(index, 0, true);
     }));
   });
 });
@@ -2209,11 +2215,76 @@ $('#p-rate').addEventListener('change', () => {
 const nowPlaying = $('#now-playing');
 const compactNowPlaying = window.matchMedia('(width < 720px)');
 const nowQueueButton = $('#now-queue-button');
+const nowMusicQueue = $('#now-music-queue');
+const nowMusicQueueList = $('#now-music-queue-list');
 const nowContent = $('#now-content');
 const nowVolumeButton = $('#now-volume-button');
 const nowVolumePop = $('#now-volume-pop');
 const nowVolume = $('#now-volume');
 let nowTab, nowTrackID, nowLyrics = [], nowQueue, nowQueueIndex;
+let nowQueueOpener;
+
+function openNowMusicQueue() {
+  if (state.playback?.work.content_type !== 'music' || nowMusicQueue.open) return;
+  nowQueueOpener = document.activeElement;
+  history.pushState({ croon: currentRoute, playing: true, musicQueue: true }, '');
+  openNowPlaying();
+  showNowMusicQueue();
+}
+
+function showNowMusicQueue() {
+  if (state.playback?.work.content_type !== 'music' || !nowPlaying.open || nowMusicQueue.open) return;
+  nowMusicQueue.showModal();
+  nowPlaying.classList.add('now-queue-open');
+  syncNowQueueButton();
+  renderNowMusicQueue();
+}
+
+function closeNowMusicQueue() {
+  if (!nowMusicQueue.open) return;
+  nowMusicQueue.close();
+  if (history.state?.musicQueue) history.back();
+}
+
+$('#now-music-queue-close').onclick = closeNowMusicQueue;
+nowMusicQueue.addEventListener('cancel', event => {
+  event.preventDefault();
+  closeNowMusicQueue();
+});
+nowMusicQueue.addEventListener('close', () => {
+  nowPlaying.classList.remove('now-queue-open');
+  syncNowQueueButton();
+  if (nowPlaying.open) {
+    const fallback = compactNowPlaying.matches ? nowQueueButton : $('#now-tabs [data-now-tab="queue"]');
+    const opener = nowQueueOpener && nowPlaying.contains(nowQueueOpener) && nowQueueOpener.getClientRects().length
+      ? nowQueueOpener : fallback;
+    opener?.focus({preventScroll: true});
+  }
+  nowQueueOpener = null;
+});
+
+function syncNowQueueButton() {
+  if (state.playback?.work.content_type !== 'music') return;
+  nowQueueButton.setAttribute('aria-expanded', String(nowMusicQueue.open));
+  $('#now-tabs [data-now-tab="queue"]')?.setAttribute('aria-expanded', String(nowMusicQueue.open));
+}
+
+function renderNowMusicQueue() {
+  const playback = state.playback;
+  const queue = state.playQueue || playback.tracks;
+  const current = state.playQueue ? state.queueIndex : playback.index;
+  nowMusicQueueList.innerHTML = queue.map((item, i) => `<button type="button" class="now-row" data-music-queue-index="${i}" ${i === current ? 'aria-current="true"' : ''}><span>${i + 1}</span><strong>${esc(item.title)}</strong><small>${fmtDur(item.duration_ms)}</small></button>`).join('');
+  const active = nowMusicQueueList.querySelector('[aria-current]');
+  if (active) nowMusicQueueList.scrollTop = active.offsetTop - nowMusicQueueList.clientHeight / 3;
+}
+
+nowMusicQueueList.onclick = event => {
+  const button = event.target.closest('[data-music-queue-index]');
+  if (!button || !state.playback) return;
+  const index = Number(button.dataset.musicQueueIndex);
+  if (state.playQueue) playSong(state.playQueue[index], state.playQueue, { resume: true });
+  else startPlayback(index, 0, true);
+};
 
 function openNowPlaying() {
   if (!state.playback || nowPlaying.open) return;
@@ -2252,7 +2323,7 @@ nowPlaying.addEventListener('keydown', event => {
 });
 nowPlaying.addEventListener('cancel', event => {
   event.preventDefault();
-  if (!dismissNowOverlay()) closeNowPlaying();
+  if (event.target === nowPlaying && !dismissNowOverlay()) closeNowPlaying();
 });
 $$('[data-player-control]', nowPlaying).forEach(button => {
   button.onclick = () => $('#' + button.dataset.playerControl).click();
@@ -2261,7 +2332,10 @@ $('#now-rate').onchange = e => {
   $('#p-rate').value = e.target.value;
   $('#p-rate').dispatchEvent(new Event('change'));
 };
-nowQueueButton.onclick = () => selectNowPanel(nowQueueButton.dataset.nowTab);
+nowQueueButton.onclick = () => {
+  if (state.playback?.work.content_type === 'music') openNowMusicQueue();
+  else selectNowPanel(nowQueueButton.dataset.nowTab);
+};
 
 /* ---------- 音量 ---------- */
 // 有的桌面端接显示器输出，系统音量键管不到网页，播放条上得有滑杆。
@@ -2332,6 +2406,7 @@ $('#now-seek').onchange = e => {
   savePosition();
 };
 nowPlaying.addEventListener('close', () => {
+  if (nowMusicQueue.open) nowMusicQueue.close();
   state.seeking = false;
   setNowVolumeOpen(false);
 });
@@ -2410,21 +2485,25 @@ function updateNowPlaying() {
   const queueChanged = nowQueue !== state.playQueue || nowQueueIndex !== queueIndex;
   nowQueue = state.playQueue;
   nowQueueIndex = queueIndex;
-  if (nowTrackID !== track.id || !nowTab) {
+  const trackChanged = nowTrackID !== track.id;
+  if (trackChanged || !nowTab) {
     nowTrackID = track.id;
-    if (music ? !['lyrics', 'queue'].includes(nowTab) : !['chapters', 'about'].includes(nowTab)) {
+    if (music ? nowTab !== 'lyrics' : !['chapters', 'about'].includes(nowTab)) {
       nowTab = music ? 'lyrics' : 'chapters';
     }
     renderNowPlaying();
-  } else if (queueChanged && nowTab === 'queue') {
-    renderNowPlaying();
+  }
+  if (nowMusicQueue.open) {
+    if (!music) nowMusicQueue.close();
+    else if (trackChanged || queueChanged) renderNowMusicQueue();
   }
   syncNowControls();
   syncNowProgress();
 }
 
 function nowQueueIsOpen() {
-  return compactNowPlaying.matches && nowQueueButton.getAttribute('aria-expanded') === 'true';
+  return state.playback?.work.content_type !== 'music' &&
+    compactNowPlaying.matches && nowQueueButton.getAttribute('aria-expanded') === 'true';
 }
 
 function closeNowQueue() {
@@ -2463,10 +2542,18 @@ function renderNowPlaying() {
   nowQueueButton.dataset.nowTab = queueTab;
   nowQueueButton.title = queueLabel;
   nowQueueButton.setAttribute('aria-label', queueLabel);
-  nowQueueButton.setAttribute('aria-expanded', String(panelVisible && nowTab === queueTab));
-  $('#now-tabs').innerHTML = tabs.map(([id, label]) => `<button data-now-tab="${id}" aria-controls="now-content" aria-pressed="${panelVisible && nowTab === id}">${label}</button>`).join('');
+  nowQueueButton.setAttribute('aria-controls', music ? 'now-music-queue' : 'now-content');
+  nowQueueButton.setAttribute('aria-haspopup', music ? 'dialog' : 'false');
+  nowQueueButton.setAttribute('aria-expanded', String(music ? nowMusicQueue.open : panelVisible && nowTab === queueTab));
+  $('#now-tabs').innerHTML = tabs.map(([id, label]) => id === 'queue'
+    ? `<button data-now-tab="queue" aria-haspopup="dialog" aria-controls="now-music-queue" aria-expanded="${nowMusicQueue.open}">${label}</button>`
+    : `<button data-now-tab="${id}" aria-controls="now-content" aria-pressed="${panelVisible && nowTab === id}">${label}</button>`).join('');
   $$('#now-tabs [data-now-tab]').forEach(button => {
     button.onclick = () => {
+      if (button.dataset.nowTab === 'queue') {
+        openNowMusicQueue();
+        return;
+      }
       selectNowPanel(button.dataset.nowTab);
       $('#now-tabs [data-now-tab="' + nowTab + '"]')?.focus({preventScroll: true});
     };
@@ -2482,13 +2569,9 @@ function renderNowPlaying() {
   } else if (!music && playback.embedded?.id === track.id && playback.embedded.chapters.length) {
     bindEmbeddedChapterRows(content, playback.embedded.chapters);
   } else {
-    const queue = music && state.playQueue ? state.playQueue : playback.tracks;
-    const current = music && state.playQueue ? state.queueIndex : playback.index;
-    content.innerHTML = queue.map((item, i) => `<button class="now-row" data-now-index="${i}" ${i === current ? 'aria-current="true"' : ''}><span>${i + 1}</span><strong>${esc(music ? item.title : chapterText(chapterNo(item, i)))}</strong><small>${fmtDur(item.duration_ms)}</small></button>`).join('');
+    content.innerHTML = playback.tracks.map((item, i) => `<button class="now-row" data-now-index="${i}" ${i === playback.index ? 'aria-current="true"' : ''}><span>${i + 1}</span><strong>${esc(chapterText(chapterNo(item, i)))}</strong><small>${fmtDur(item.duration_ms)}</small></button>`).join('');
     $$('[data-now-index]', content).forEach(button => button.onclick = () => {
-      const index = Number(button.dataset.nowIndex);
-      if (music && state.playQueue) playSong(queue[index], queue, { resume: true });
-      else startPlayback(index, 0, true);
+      startPlayback(Number(button.dataset.nowIndex), 0, true);
     });
     const row = content.querySelector('[aria-current]');
     if (row) content.scrollTop = row.offsetTop - 48;
