@@ -14,14 +14,34 @@
 
 服务端首次启动时会在「刮削插件」中注册「LRCLIB 歌曲」，初始状态为停用。管理员可以手动启用后再发起歌词刮削。其他在线来源可作为独立插件上传。「刮削插件」也支持停用、删除和替换 WASM，已有插件及其设置在升级后保留。
 
-### 本地
+### 本地（Windows / macOS）
+
+日常调试不需要打包，也不用动版本号——`version` 默认为 `dev`，只有正式打包时才注入。
+
+```powershell
+# Windows，仓库根目录执行
+powershell -ExecutionPolicy Bypass -File scripts/dev.ps1
+powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 -Port 5000
+```
+
+```bash
+# macOS / Linux
+./scripts/dev.sh
+CROON_PORT=5000 ./scripts/dev.sh
+```
+
+打开 <http://127.0.0.1:4966>，默认管理员 `admin / admin123`。**登录后立刻改密码。**
+
+数据存在仓库根的 `data/`（已在 `.gitignore` 里），JWT 密钥首次启动生成后复用，重启不会掉登录。
+`--no-build` / `-NoBuild` 跳过编译直接启动上次的产物，改完代码去掉即可。
+时长探测和转码需要 `ffmpeg`、`ffprobe` 在 PATH 里（macOS 可 `brew install ffmpeg`）；没有也能跑，只是时长为 0、不能转码。
+
+也可以不分平台地直接跑：
 
 ```bash
 cd server
 go run ./cmd/reader
 ```
-
-打开 <http://localhost:4966>，默认管理员 `admin / admin123`。**登录后立刻改密码。**
 
 ### Docker
 
