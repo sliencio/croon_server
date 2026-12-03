@@ -1354,7 +1354,7 @@ main {
   }
   body.no-topbar .page-heading { top: 0; }
 }
-.page-heading h1 { margin: 0 0 6px; font-size: clamp(24px, 3vw, 30px); letter-spacing: -.03em; }
+.page-heading h1 { margin: 0 0 6px; font-size: clamp(24px, 3vw, 30px); letter-spacing: -.03em; cursor: pointer; user-select: none; }
 .page-heading p { margin: 0; }
 .mode-switch { display: flex; padding: 4px; border-radius: 12px; background: var(--panel-2); flex-shrink: 0; }
 .mode-switch button { min-width: 112px; height: 34px; border: 0; background: transparent; color: var(--muted); }
