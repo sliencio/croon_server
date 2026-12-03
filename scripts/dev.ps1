@@ -25,7 +25,7 @@ if (-not (Test-Path $secretFile) -or -not (Get-Content $secretFile -Raw).Trim())
     ($bytes | ForEach-Object { $_.ToString('x2') }) -join '' | Set-Content -NoNewline -Encoding ascii $secretFile
 }
 
-$env:CROON_ADDR = "127.0.0.1:$Port"
+$env:CROON_ADDR = if ($env:CROON_ADDR) { $env:CROON_ADDR } else { "127.0.0.1:$Port" }
 $env:CROON_DATA_DIR = $data
 $env:CROON_JWT_SECRET = (Get-Content $secretFile -Raw).Trim()
 
