@@ -143,9 +143,10 @@ type DeletedWork struct {
 // DeleteWork 只删库里的记录，磁盘上的音频原样保留。
 func (r *Repo) DeleteWork(ctx context.Context, id int64) (DeletedWork, error) {
 	var d DeletedWork
+	var hash string
 	err := r.db.QueryRowContext(ctx,
-		`SELECT source_id, rel_path FROM works WHERE id = ?`, id,
-	).Scan(&d.SourceID, &d.RelPath)
+		`SELECT source_id, rel_path, cover_hash FROM works WHERE id = ?`, id,
+	).Scan(&d.SourceID, &d.RelPath, &hash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return DeletedWork{}, ErrNotFound
 	}
@@ -155,6 +156,13 @@ func (r *Repo) DeleteWork(ctx context.Context, id int64) (DeletedWork, error) {
 
 	if _, err := r.db.ExecContext(ctx, `DELETE FROM works WHERE id = ?`, id); err != nil {
 		return DeletedWork{}, fmt.Errorf("delete work: %w", err)
+	}
+	// 删掉也要留痕，客户端才知道该清掉这本的封面和离线文件。
+	if err := writeChange(ctx, r.db, Change{
+		Entity: "work", EntityID: id, WorkID: id, SourceID: d.SourceID,
+		Kind: ChangeDelete, CoverHash: hash,
+	}); err != nil {
+		return DeletedWork{}, fmt.Errorf("record delete: %w", err)
 	}
 	return d, nil
 }

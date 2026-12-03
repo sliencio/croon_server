@@ -145,6 +145,7 @@ func New(opts Options) http.Handler {
 
 	// --- 作品 ---
 	mux.HandleFunc("GET /works", s.requireAuth(s.listWorks))
+	mux.HandleFunc("GET /changes", s.requireAuth(s.listChanges))
 	mux.HandleFunc("GET /works/{id}", s.requireAuth(s.getWorkDetail))
 	mux.HandleFunc("PATCH /works/{id}", s.requireAuth(requireAdmin(s.patchWork)))
 	mux.HandleFunc("DELETE /works/{id}", s.requireAuth(requireAdmin(s.deleteWork)))

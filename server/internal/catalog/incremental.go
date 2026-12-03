@@ -81,6 +81,10 @@ func (r *Repo) SyncTracks(ctx context.Context, workID int64, tracks []Track) err
 	defer tx.Rollback()
 
 	existing := map[string]existingTrack{}
+	var sourceID int64
+	if err := tx.QueryRowContext(ctx, `SELECT source_id FROM works WHERE id = ?`, workID).Scan(&sourceID); err != nil {
+		return fmt.Errorf("load work source: %w", err)
+	}
 	rows, err := tx.QueryContext(ctx,
 		`SELECT id, file_path, byte_size, source_mtime, probe_state
 		 FROM tracks WHERE work_id = ?`, workID)
@@ -114,6 +118,11 @@ func (r *Repo) SyncTracks(ctx context.Context, workID int64, tracks []Track) err
 		if _, err := tx.ExecContext(ctx, `DELETE FROM tracks WHERE id = ?`, ex.id); err != nil {
 			return fmt.Errorf("delete track %q: %w", path, err)
 		}
+		if err := writeChange(ctx, tx, Change{
+			Entity: "track", EntityID: ex.id, WorkID: workID, SourceID: sourceID, Kind: ChangeDelete,
+		}); err != nil {
+			return fmt.Errorf("record track delete %q: %w", path, err)
+		}
 		delete(existing, path)
 	}
 
@@ -136,12 +145,20 @@ func (r *Repo) SyncTracks(ctx context.Context, workID int64, tracks []Track) err
 
 		ex, exists := existing[t.FilePath]
 		if !exists {
-			if _, err := tx.ExecContext(ctx,
+			res, err := tx.ExecContext(ctx,
 				`INSERT INTO tracks (work_id, ordinal, title, file_path, byte_size, duration_ms, source_mtime, probe_state)
 				 VALUES (?, ?, ?, ?, ?, 0, ?, ?)`,
 				workID, t.Ordinal, t.Title, t.FilePath, t.ByteSize, t.SourceMTime, state,
-			); err != nil {
+			)
+			if err != nil {
 				return fmt.Errorf("insert track %q: %w", t.FilePath, err)
+			}
+			if id, err := res.LastInsertId(); err == nil {
+				if err := writeChange(ctx, tx, Change{
+					Entity: "track", EntityID: id, WorkID: workID, SourceID: sourceID, Kind: ChangeUpsert,
+				}); err != nil {
+					return fmt.Errorf("record track %q: %w", t.FilePath, err)
+				}
 			}
 			continue
 		}
@@ -166,6 +183,12 @@ func (r *Repo) SyncTracks(ctx context.Context, workID int64, tracks []Track) err
 			t.Ordinal, t.Title, t.ByteSize, t.SourceMTime, state, ex.id,
 		); err != nil {
 			return fmt.Errorf("update track %q: %w", t.FilePath, err)
+		}
+		// 音频文件被替换过，客户端缓存的这一条也应该重新取。
+		if err := writeChange(ctx, tx, Change{
+			Entity: "track", EntityID: ex.id, WorkID: workID, SourceID: sourceID, Kind: ChangeUpsert,
+		}); err != nil {
+			return fmt.Errorf("record track %q: %w", t.FilePath, err)
 		}
 	}
 
@@ -193,20 +216,25 @@ func (r *Repo) DeleteStaleWorks(ctx context.Context, sourceID int64, keep []stri
 	}
 
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT rel_path FROM works WHERE source_id = ?`, sourceID)
+		`SELECT id, rel_path, cover_hash FROM works WHERE source_id = ?`, sourceID)
 	if err != nil {
 		return err
 	}
 
-	stale := []string{}
+	type staleWork struct {
+		id   int64
+		hash string
+	}
+	var stale []staleWork
 	for rows.Next() {
 		var rel string
-		if err := rows.Scan(&rel); err != nil {
+		var item staleWork
+		if err := rows.Scan(&item.id, &rel, &item.hash); err != nil {
 			rows.Close()
 			return err
 		}
 		if !keepSet[rel] {
-			stale = append(stale, rel)
+			stale = append(stale, item)
 		}
 	}
 	rows.Close()
@@ -214,10 +242,16 @@ func (r *Repo) DeleteStaleWorks(ctx context.Context, sourceID int64, keep []stri
 		return err
 	}
 
-	for _, rel := range stale {
+	for _, item := range stale {
 		if _, err := r.db.ExecContext(ctx,
-			`DELETE FROM works WHERE source_id = ? AND rel_path = ?`, sourceID, rel); err != nil {
-			return fmt.Errorf("delete stale work %q: %w", rel, err)
+			`DELETE FROM works WHERE id = ?`, item.id); err != nil {
+			return fmt.Errorf("delete stale work %d: %w", item.id, err)
+		}
+		if err := writeChange(ctx, r.db, Change{
+			Entity: "work", EntityID: item.id, WorkID: item.id, SourceID: sourceID,
+			Kind: ChangeDelete, CoverHash: item.hash,
+		}); err != nil {
+			return fmt.Errorf("record stale work %d: %w", item.id, err)
 		}
 	}
 	return nil
