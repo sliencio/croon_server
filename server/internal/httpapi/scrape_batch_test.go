@@ -37,18 +37,17 @@ func TestScrapeBatchRetriesPersistedFailuresByTypeAndAlbum(t *testing.T) {
 
 	var ready atomic.Bool
 	unblock := make(chan struct{})
+	releaseBooks := sync.OnceFunc(func() { close(unblock) })
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var q plugin.Query
 		if err := json.NewDecoder(r.Body).Decode(&q); err != nil {
 			http.Error(w, "invalid query", 400)
 			return
 		}
-		if !ready.Load() && q.ContentType == catalog.ContentAudiobook {
+		if !ready.Load() && q.Title == "三体" {
 			select {
 			case <-unblock:
 			case <-r.Context().Done():
-				return
-			case <-time.After(5 * time.Second):
 				return
 			}
 		}
@@ -63,6 +62,7 @@ func TestScrapeBatchRetriesPersistedFailuresByTypeAndAlbum(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"candidates": results})
 	}))
 	defer provider.Close()
+	defer releaseBooks()
 
 	ctx := t.Context()
 	books, err := h.cat.CreatePlugin(ctx, "books", provider.URL, "", nil)
@@ -134,18 +134,13 @@ func TestScrapeBatchRetriesPersistedFailuresByTypeAndAlbum(t *testing.T) {
 	}
 
 	start(request("audiobook", books.ID, false, 0))
-	if resp := h.doJSON(t, "POST", "/scrape/batch", request("music", music.ID, false, 0), token); resp.StatusCode != http.StatusConflict {
-		t.Fatalf("second simultaneous batch: %d", resp.StatusCode)
-	}
-	close(unblock)
-	if job := wait("audiobook"); job.Done != 1 || job.Missed != 1 || job.Error != "" {
-		t.Fatalf("audiobook batch: %+v", job)
-	}
 	start(request("music", music.ID, false, 0))
 	if job := wait("music"); job.Done != 3 || job.Matched != 1 || job.Missed != 1 || job.Failed != 1 || job.Error != "" {
 		t.Fatalf("music batch: %+v", job)
 	}
-
+	if resp := h.doJSON(t, "POST", "/scrape/batch", request("audiobook", books.ID, false, 0), token); resp.StatusCode != http.StatusConflict {
+		t.Fatalf("second audiobook batch: %d", resp.StatusCode)
+	}
 	download := h.doJSON(t, "GET", "/logs/download?category=plugin", nil, token)
 	raw, err := io.ReadAll(download.Body)
 	if err != nil {
@@ -157,6 +152,11 @@ func TestScrapeBatchRetriesPersistedFailuresByTypeAndAlbum(t *testing.T) {
 		!strings.Contains(logText[last:], `"file":"Singer - Error.mp3"`) ||
 		strings.Contains(logText[last:], "Singer - Good.mp3") {
 		t.Fatalf("invalid final failure list: %s", logText)
+	}
+
+	releaseBooks()
+	if job := wait("audiobook"); job.Done != 1 || job.Missed != 1 || job.Error != "" {
+		t.Fatalf("audiobook batch: %+v", job)
 	}
 
 	// Recreating the HTTP server drops its job state but leaves pending failures in the database.

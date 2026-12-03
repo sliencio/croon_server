@@ -172,11 +172,9 @@ func (s *Server) startScrapeBatch(w http.ResponseWriter, r *http.Request) {
 	}
 	s.scrapeMu.Lock()
 	defer s.scrapeMu.Unlock()
-	for _, batch := range s.scrapeBatches {
-		if batch.snapshot().Running {
-			writeError(w, 409, "scrape_running", "已有刮削正在进行")
-			return
-		}
+	if batch := s.scrapeBatches[contentType]; batch != nil && batch.snapshot().Running {
+		writeError(w, 409, "scrape_running", "已有刮削正在进行")
+		return
 	}
 	targets, err := s.catalog.ScrapeTargets(ctx, contentType, req.WorkID, req.FailedOnly)
 	if err != nil {
