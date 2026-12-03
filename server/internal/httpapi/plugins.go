@@ -313,6 +313,18 @@ func (s *Server) scrapeWorkCandidates(ctx context.Context, work catalog.Work, so
 		if key := scrapeTitleKey(work.Title); key != "" && !strings.EqualFold(key, strings.TrimSpace(work.Title)) {
 			queries = append(queries, key)
 		}
+		if series := scrapeSeriesQuery(work.Title); series != "" {
+			seen := false
+			for _, q := range queries {
+				if strings.EqualFold(strings.TrimSpace(q), series) {
+					seen = true
+					break
+				}
+			}
+			if !seen {
+				queries = append(queries, series)
+			}
+		}
 		var matched []plugin.Candidate
 		for _, title := range queries {
 			items, err := s.plugins.ScrapeSource(ctx, src, plugin.Query{Title: title, Author: work.Author})
