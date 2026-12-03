@@ -1222,15 +1222,20 @@ main {
   .row .grow { min-width: 100%; }
 
   .player {
-    grid-template-columns: 1fr auto;
-    grid-template-areas: "meta controls" "seek seek";
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      "meta controls queue"
+      "seek seek seek";
     height: auto;
     padding: 10px 14px 14px;
     gap: 8px;
   }
-  .player-meta { grid-area: meta; }
+  .player-meta { grid-area: meta; min-width: 0; }
   .player-controls { grid-area: controls; }
   .player-seek { grid-area: seek; }
+  /* 播放队列按钮必须给个明确的格子，否则会被自动排到新行撑成一大块。 */
+  #p-queue { grid-area: queue; }
+  #p-queue span { display: none; }
   #p-rate { display: none; }
   :root { --player-h: 112px; }
 }
@@ -1444,7 +1449,11 @@ main {
 .playlist-editor form { gap: 14px; }
 .playlist-editor h2, .playlist-editor p { margin: 0; overflow-wrap: anywhere; }
 .playlist-editor .playlist-error { color: var(--danger); }
-.player { grid-template-columns: minmax(165px,1fr) auto minmax(150px,1.2fr) auto auto; }
+/* 五列是桌面排版；窄屏是两行布局，这条规则会把列数改回去，
+   让 seek 只占两列、剩下自动排出来的元素撑成一大块。 */
+@media (min-width: 901px) {
+  .player { grid-template-columns: minmax(165px,1fr) auto minmax(150px,1.2fr) auto auto; }
+}
 .player-controls button[id$="15"] { width: 44px; font-size: 12px; }
 #p-queue { white-space: nowrap; font-size: 12px; }
 .queue-panel { width: min(560px, 85vw); }
@@ -1477,8 +1486,6 @@ main {
   .home-continue { gap: 12px; }
   .home-play { width: 42px; height: 42px; flex-basis: 42px; }
   .home-continue-body h2 { font-size: 18px; }
-  .player { grid-template-columns: 1fr auto auto; }
-  .player-seek { grid-column: 1 / -1; }
   #p-rate { display: none; }
 }
 .queue-panel { width: 100%; }
