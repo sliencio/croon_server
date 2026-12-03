@@ -38,5 +38,20 @@ func (r *Repo) SaveMusicMetadata(ctx context.Context, id int64, m MusicMetadata)
 		cover_path = COALESCE(excluded.cover_path, music_metadata.cover_path),
 		cover_hash = CASE WHEN excluded.cover_path IS NOT NULL THEN excluded.cover_hash ELSE music_metadata.cover_hash END`,
 		id, m.Artist, m.AlbumTitle, m.AlbumArtist, m.AlbumKey, m.Lyrics, m.CoverPath, m.CoverHash)
-	return err
+	if err != nil {
+		return err
+	}
+	// 换过封面才记一条，客户端据此丢掉旧图缓存。
+	if m.CoverHash != "" {
+		var workID, sourceID int64
+		if err := r.db.QueryRowContext(ctx,
+			`SELECT t.work_id, w.source_id FROM tracks t JOIN works w ON w.id = t.work_id WHERE t.id = ?`, id,
+		).Scan(&workID, &sourceID); err == nil {
+			return writeChange(ctx, r.db, Change{
+				Entity: "track", EntityID: id, WorkID: workID, SourceID: sourceID,
+				Kind: ChangeUpsert, CoverHash: m.CoverHash,
+			})
+		}
+	}
+	return nil
 }

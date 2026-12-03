@@ -428,6 +428,11 @@ func (s *Server) applyWorkScrape(ctx context.Context, work catalog.Work, body sc
 	if err != nil {
 		return catalog.Work{}, fmt.Errorf("could not apply metadata: %w", err)
 	}
+	if patch.CoverPath != nil {
+		if err := s.catalog.RecordWorkUpsert(ctx, updated, updated.CoverHash); err != nil {
+			s.logger.Warn("记录封面变更失败", "category", "plugin", "work_id", work.ID, "error", err.Error())
+		}
+	}
 	s.logger.Info("刮削结果已应用", "category", "plugin", "work_id", work.ID, "title", work.Title, "cover", body.CoverURL != "")
 	s.emit(ctx, "work.updated", map[string]any{"work_id": work.ID})
 	return updated, nil

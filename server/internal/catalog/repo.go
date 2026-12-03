@@ -261,6 +261,10 @@ func (r *Repo) UpsertWork(ctx context.Context, sourceID int64, relPath, title st
 
 func (r *Repo) UpsertWorkTyped(ctx context.Context, sourceID int64, relPath, title, contentType string) (int64, error) {
 	ts := nowISO()
+	var existing int64
+	created := errors.Is(r.db.QueryRowContext(ctx,
+		`SELECT id FROM works WHERE source_id = ? AND rel_path = ?`, sourceID, relPath).Scan(&existing), sql.ErrNoRows)
+
 	_, err := r.db.ExecContext(ctx,
 		`INSERT INTO works (source_id, rel_path, title, content_type, created_at, updated_at)
 		 VALUES (?, ?, ?, COALESCE(NULLIF(?,''), (SELECT content_type FROM sources WHERE id = ?)), ?, ?)
@@ -275,7 +279,18 @@ func (r *Repo) UpsertWorkTyped(ctx context.Context, sourceID int64, relPath, tit
 	err = r.db.QueryRowContext(ctx,
 		`SELECT id FROM works WHERE source_id = ? AND rel_path = ?`,
 		sourceID, relPath).Scan(&id)
-	return id, err
+	if err != nil {
+		return 0, err
+	}
+	// 只有新建的作品才写变更记录；重复扫描不该刷一堆无意义的 upsert。
+	if created {
+		if err := writeChange(ctx, r.db, Change{
+			Entity: "work", EntityID: id, WorkID: id, SourceID: sourceID, Kind: ChangeUpsert,
+		}); err != nil {
+			return id, err
+		}
+	}
+	return id, nil
 }
 
 // ReplaceTracks 用新的音轨列表整体替换某作品下的音轨，并回写统计字段。

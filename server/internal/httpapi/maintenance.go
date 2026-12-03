@@ -195,6 +195,11 @@ func (s *Server) runMaintenanceJob(ctx context.Context, job maintenanceJob) erro
 	result, err := s.scanner.ScanSourceContext(ctx, id)
 	if err == nil {
 		s.emit(ctx, "library.scanned", map[string]any{"source_id": id, "works": result.Works, "tracks": result.Tracks})
+		if s.catalog != nil {
+			if pruneErr := s.catalog.PruneChanges(ctx); pruneErr != nil {
+				s.logger.Warn("清理媒体库变更日志失败", "category", "library", "error", pruneErr.Error())
+			}
+		}
 	}
 	return err
 }
