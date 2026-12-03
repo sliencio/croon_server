@@ -2472,8 +2472,13 @@ async function loadLibrary({ silent = false } = {}) {
           <option value="book">${htmlText("按书目录")}</option>
           <option value="dir">${htmlText("按音频目录")}</option>
         </select></label>
-        <label class="source-target">${htmlText("地址")}<input id="new-source-target" list="root-options"
-          name="croon-source-path" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+        <label class="source-target">${htmlText("地址")}
+          <span class="input-row">
+            <input id="new-source-target" list="root-options"
+              name="croon-source-path" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+            <button type="button" id="new-source-browse" class="ghost">${htmlText("浏览…")}</button>
+          </span>
+        </label>
       </div>
       <div class="row" id="webdav-extra" hidden>
         <input id="new-source-user" placeholder="${htmlText("用户名（可选）")}" style="width:150px"
@@ -2561,6 +2566,8 @@ async function loadLibrary({ silent = false } = {}) {
     layoutSelect.disabled = music;
 
     $('#webdav-extra').hidden = !isRemote;
+    // WebDAV 是远程地址，没有可浏览的服务端目录。
+    $('#new-source-browse').hidden = isRemote;
     $('#new-source-target').placeholder = isRemote
       ? 'https://dav.example.com/books'
       : (music ? tr("/path/to/music/专辑目录") : '/path/to/audiobooks');
@@ -2576,6 +2583,18 @@ async function loadLibrary({ silent = false } = {}) {
   kindSelect.addEventListener('change', syncSourceForm);
   layoutSelect.addEventListener('change', syncSourceForm);
   syncSourceForm();
+
+  $('#new-source-browse').addEventListener('click', () => {
+    openFolderPicker($('#new-source-target').value.trim(), (picked) => {
+      $('#new-source-target').value = picked;
+      // 名称还空着就用目录名顶上，省一次输入。
+      const title = $('#new-source-title');
+      if (!title.value.trim()) {
+        const name = picked.replace(/[\\/]+$/, '').split(/[\\/]/).pop();
+        if (name) title.value = name;
+      }
+    });
+  });
 
   $('#add-source').addEventListener('click', async () => {
     const kind = kindSelect.value;
