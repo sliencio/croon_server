@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>沐声 · 你的声音空间</title>
 <link rel="icon" type="image/png" sizes="192x192" href="icon.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -136,6 +136,7 @@
     <div class="now-artwork"></div>
     <div class="now-info">
       <h1 id="now-title"></h1>
+      <p id="now-subtitle"></p>
       <div id="now-tabs" aria-label="播放详情内容"></div>
       <div id="now-content"></div>
     </div>
@@ -143,7 +144,7 @@
   <footer class="now-controls">
     <input id="now-seek" type="range" min="0" max="1000" step="1" value="0" aria-label="播放进度">
     <div class="now-control-row">
-      <span id="now-time">0:00 / 0:00</span>
+      <span id="now-time"><span id="now-elapsed">0:00</span><span id="now-duration">0:00</span></span>
       <div class="now-transport">
         <button data-player-control="p-back15" aria-label="后退十五秒">↶ 15</button>
         <button data-player-control="p-prev" aria-label="上一项">⏮</button>
