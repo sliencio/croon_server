@@ -68,7 +68,23 @@
 
     <div id="toast" class="toast" hidden></div>
   </main>
+
+  <nav id="mobile-nav" aria-label="主导航">
+    <button type="button" data-nav="home" class="active" aria-label="首页">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v9.5h13V10"/></svg><span>首页</span>
+    </button>
+    <button type="button" data-nav="shelf" aria-label="媒体库">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v16M10 4v16"/><path d="m14.5 5.5 4.2 14.3"/></svg><span>媒体库</span>
+    </button>
+    <button type="button" data-nav="more" aria-label="设置">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></svg><span>设置</span>
+    </button>
+  </nav>
 </div>
+
+<dialog id="more-sheet" class="more-sheet" aria-label="更多">
+  <div id="more-list" class="more-list"></div>
+</dialog>
 
 <div id="player" class="player" hidden>
   <button type="button" id="p-details" class="player-meta" aria-haspopup="dialog" title="打开播放详情">
