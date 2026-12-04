@@ -179,13 +179,9 @@ jobs:
           TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('v{0}', inputs.version || '0.0.0-dev') }}
         run: |
           set -euo pipefail
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release ${TAG} 已存在，覆盖上传产物"
-            gh release upload "$TAG" dist/*.fpk --clobber
-          else
-            # tag 推送时标签已经存在；手动触发时由 gh 在默认分支上创建。
-            gh release create "$TAG" dist/*.fpk \
-              --title "$TAG" \
-              --generate-notes
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            # 飞牛与 OpenWrt 可能同时发布，另一边先创建时继续上传本平台资产。
+            gh release create "$TAG" --title "$TAG" --generate-notes || gh release view "$TAG" >/dev/null
           fi
+          gh release upload "$TAG" dist/*.fpk --clobber
           gh release view "$TAG" --json tagName,url --jq '"Release: \(.url)"'
