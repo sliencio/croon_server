@@ -13,7 +13,6 @@ define Package/croon-server
   TITLE:=Croon audio library server
   URL:=https://github.com/sliencio/croon_server
   USERID:=croon:croon
-  EXTRA_DEPENDS:=ca-bundle
 endef
 
 define Package/croon-server/conffiles

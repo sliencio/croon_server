@@ -82,7 +82,7 @@ apk add --allow-untrusted /tmp/croon-server_<版本>_openwrt-25.12_<架构>.apk
 
 安装包通过 `procd` 以 `croon` 用户运行，默认只监听路由器本机的 `127.0.0.1:4966`。可从电脑用 `ssh -L 4966:127.0.0.1:4966 root@路由器地址` 打开网页，先修改默认管理员密码，再在 `/etc/config/croon` 把 `listen` 改成路由器的局域网地址和端口。改配置后运行 `/etc/init.d/croon restart`。
 
-默认数据目录为 `/srv/croon`。长期使用可把 `data_dir` 改为已挂载的外置盘子目录，并让 `croon` 用户有写权限。媒体目录至少需要读取权限。OpenWrt 包通过系统提供 `ffmpeg` 和 `ffprobe`，需要探测或转码时按固件架构安装，再到「设置 → 运维 → 开发者测试」验证。日志可用 `logread -e croon` 查看。
+默认数据目录为 `/srv/croon`。长期使用可把 `data_dir` 改为已挂载的外置盘子目录，并让 `croon` 用户有写权限。媒体目录至少需要读取权限。裁剪版固件若没有系统 CA 证书，使用 HTTPS 音源和刮削器前请安装 `ca-bundle`。需要时长探测或转码时，按固件架构安装 `ffprobe` 或 `ffmpeg`，再到「设置 → 运维 → 开发者测试」验证。日志可用 `logread -e croon` 查看。
 
 ## 环境变量
 
