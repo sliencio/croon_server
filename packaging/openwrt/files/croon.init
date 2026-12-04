@@ -1,0 +1,46 @@
+#!/bin/sh /etc/rc.common
+
+START=98
+USE_PROCD=1
+
+start_service() {
+	local enabled listen data_dir scan_workers secret_file secret first second
+	config_load croon
+	config_get_bool enabled main enabled 1
+	[ "$enabled" = 1 ] || return 0
+	config_get listen main listen '127.0.0.1:4966'
+	config_get data_dir main data_dir '/srv/croon'
+	config_get scan_workers main scan_workers '1'
+	case "$data_dir" in
+		/*) ;;
+		*) logger -t croon '数据目录必须使用绝对路径'; return 1 ;;
+	esac
+	if [ ! -d "$data_dir" ]; then
+		mkdir -p -m 0750 "$data_dir" && chown croon:croon "$data_dir" || return 1
+	fi
+
+	secret_file=/etc/croon/jwt-secret
+	if [ ! -s "$secret_file" ]; then
+		mkdir -p -m 0700 /etc/croon || return 1
+		read -r first < /proc/sys/kernel/random/uuid || return 1
+		read -r second < /proc/sys/kernel/random/uuid || return 1
+		(umask 077; printf '%s%s\n' "$first" "$second" > "$secret_file") || return 1
+	fi
+	read -r secret < "$secret_file" || return 1
+	[ -n "$secret" ] || return 1
+
+	procd_open_instance
+	procd_set_param command /usr/bin/croon-server
+	procd_set_param user croon
+	procd_set_param group croon
+	procd_set_param env "CROON_ADDR=$listen" "CROON_DATA_DIR=$data_dir" \
+		"CROON_SCAN_WORKERS=$scan_workers" "CROON_JWT_SECRET=$secret"
+	procd_set_param respawn
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_close_instance
+}
+
+service_triggers() {
+	procd_add_reload_trigger croon
+}

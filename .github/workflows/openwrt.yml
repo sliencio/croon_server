@@ -1,0 +1,141 @@
+name: OpenWrt
+
+on:
+  push:
+    branches: [main]
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+    paths:
+      - '.github/workflows/openwrt.yml'
+      - 'packaging/openwrt/**'
+      - 'scripts/package_openwrt.sh'
+      - 'server/go.mod'
+      - 'server/go.sum'
+  pull_request:
+    paths:
+      - '.github/workflows/openwrt.yml'
+      - 'packaging/openwrt/**'
+      - 'scripts/package_openwrt.sh'
+      - 'server/go.mod'
+      - 'server/go.sum'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - openwrt: '24.10.7'
+            target: x86/64
+            goarch: amd64
+            arch: x86_64
+            gcc: 13.3.0
+            format: ipk
+            checksum: 996d71f9eab7df2e8acb0bb2c9726426f05c10d419e5f9600d59b14d871f2acb
+          - openwrt: '24.10.7'
+            target: armsr/armv8
+            goarch: arm64
+            arch: aarch64_generic
+            gcc: 13.3.0
+            format: ipk
+            checksum: 2604c08802c54cbc6f7751312fd350603e4dd3a87a1db72faadbff5103c190c6
+          - openwrt: '25.12.6'
+            target: x86/64
+            goarch: amd64
+            arch: x86_64
+            gcc: 14.3.0
+            format: apk
+            checksum: 1864152619092e781fa36a401960c8e9ae42d6a364c44ee5f0b197ca5f3c0fcc
+          - openwrt: '25.12.6'
+            target: armsr/armv8
+            goarch: arm64
+            arch: aarch64_generic
+            gcc: 14.3.0
+            format: apk
+            checksum: cbf3343bc3d6dc6180fc84077b966c13596a79904adaadbfe68409d563b0b596
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+
+      - name: Install OpenWrt SDK prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gawk gettext libncurses-dev rsync unzip zstd
+
+      - name: Build server and native package
+        env:
+          OPENWRT: ${{ matrix.openwrt }}
+          TARGET: ${{ matrix.target }}
+          GCC: ${{ matrix.gcc }}
+          CHECKSUM: ${{ matrix.checksum }}
+          GOARCH: ${{ matrix.goarch }}
+          ARCH: ${{ matrix.arch }}
+          FORMAT: ${{ matrix.format }}
+        run: |
+          set -euo pipefail
+          version=0.0.0
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            version=${GITHUB_REF_NAME#v}
+          fi
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+
+          binary="$RUNNER_TEMP/croon-server"
+          CGO_ENABLED=0 GOOS=linux go -C server build -trimpath \
+            -ldflags="-s -w -X main.version=$version" -o "$binary" ./cmd/reader
+          file "$binary"
+          if [[ "$GOARCH" = amd64 ]]; then
+            test "$("$binary" -version)" = "$version"
+          fi
+          sh -n packaging/openwrt/files/croon.init
+
+          archive="openwrt-sdk-$OPENWRT-${TARGET/\//-}_gcc-${GCC}_musl.Linux-x86_64.tar.zst"
+          curl --fail --location --retry 3 \
+            "https://downloads.openwrt.org/releases/$OPENWRT/targets/$TARGET/$archive" \
+            --output "$RUNNER_TEMP/$archive"
+          echo "$CHECKSUM  $RUNNER_TEMP/$archive" | sha256sum --check --strict
+          mkdir "$RUNNER_TEMP/openwrt-sdk"
+          tar --zstd -xf "$RUNNER_TEMP/$archive" --strip-components=1 -C "$RUNNER_TEMP/openwrt-sdk"
+
+          bash scripts/package_openwrt.sh "$RUNNER_TEMP/openwrt-sdk" "$binary" "$version" "$RUNNER_TEMP/openwrt-package"
+          mkdir -p dist
+          mv "$RUNNER_TEMP/openwrt-package/"*."$FORMAT" "dist/croon-server_${version}_openwrt-${OPENWRT%.*}_$ARCH.$FORMAT"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: openwrt-${{ matrix.openwrt }}-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    needs: package
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: openwrt-*
+          path: dist
+          merge-multiple: true
+
+      - name: Upload OpenWrt packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes || gh release view "$TAG" >/dev/null
+          fi
+          gh release upload "$TAG" dist/*.ipk dist/*.apk --clobber

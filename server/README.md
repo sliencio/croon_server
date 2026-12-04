@@ -68,6 +68,22 @@ scripts\build_fnos_x86.bat 0.1.20
 
 脚本使用 Windows 原生工具交叉编译 Linux x86_64 服务端，无需 WSL 或 Docker。首次运行会缓存官方 fnpack 和 Release 中的 Linux ffprobe。Go 版本过旧时会下载符合 `server/go.mod` 要求的 Windows SDK，也可用 `CROON_GO` 指定自己的 `go.exe`。下载私有 Release 资产时使用 GitHub 登录凭据，也可通过环境变量 `GH_TOKEN` 提供拥有该仓库读取权限的令牌。
 
+### OpenWrt
+
+正式版本的 GitHub Release 包含 `x86_64` 和 `aarch64_generic` 的 OpenWrt 安装包。24.10 选择 `.ipk`，25.12 选择 `.apk`。ARM64 设备请确认包架构是 `aarch64_generic`。在 Actions 中手动运行「OpenWrt」可下载测试产物。
+
+```sh
+# OpenWrt 24.10
+opkg install /tmp/croon-server_<版本>_openwrt-24.10_<架构>.ipk
+
+# OpenWrt 25.12
+apk add --allow-untrusted /tmp/croon-server_<版本>_openwrt-25.12_<架构>.apk
+```
+
+安装包通过 `procd` 以 `croon` 用户运行，默认只监听路由器本机的 `127.0.0.1:4966`。可从电脑用 `ssh -L 4966:127.0.0.1:4966 root@路由器地址` 打开网页，先修改默认管理员密码，再在 `/etc/config/croon` 把 `listen` 改成路由器的局域网地址和端口。改配置后运行 `/etc/init.d/croon restart`。
+
+默认数据目录为 `/srv/croon`。长期使用可把 `data_dir` 改为已挂载的外置盘子目录，并让 `croon` 用户有写权限。媒体目录至少需要读取权限。OpenWrt 包通过系统提供 `ffmpeg` 和 `ffprobe`，需要探测或转码时按固件架构安装，再到「设置 → 运维 → 开发者测试」验证。日志可用 `logread -e croon` 查看。
+
 ## 环境变量
 
 | 变量 | 默认值 | 说明 |
