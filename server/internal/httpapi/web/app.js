@@ -638,7 +638,7 @@ async function loadMusicLibrary(tab = state.musicTab || 'songs', artist = null, 
   const request = ++musicLibraryRequest;
   const root = $('#view-shelf');
   const q = state.musicQuery || '';
-  const sources = search || tab === 'playlists' ? [] : (await api('/library/sources')).sources
+  const sources = search ? [] : (await api('/library/sources')).sources
     .filter(source => source.content_type === 'music');
   if (request !== musicLibraryRequest || state.contentType !== 'music') return;
   if (!search && tab !== 'playlists' && !sources.some(source => String(source.id) === state.musicSource)) {
@@ -662,8 +662,8 @@ async function loadMusicLibrary(tab = state.musicTab || 'songs', artist = null, 
   if (search && (!search.isConnected || root.hidden || search.value.trim() !== q)) return;
 
   const names = { songs: "歌曲", albums: "专辑", artists: "歌手", playlists: "歌单" };
-  const headings = { albums: "全部专辑", artists: "全部歌手", playlists: "全部歌单" };
-  const counts = { songs: "{0} 首歌曲", albums: "{0} 张专辑", artists: "{0} 位歌手", playlists: "{0} 个歌单" };
+  const headings = { albums: "全部专辑", artists: "全部歌手" };
+  const counts = { songs: "{0} 首歌曲", albums: "{0} 张专辑", artists: "{0} 位歌手" };
   const activeTab = artist === null ? tab : 'artists';
   const heading = artist === null ? headings[tab] && tr(headings[tab]) : artist || tr("未知歌手");
   const searchHint = tab === 'playlists' ? tr("歌单名称") : tr("搜索歌曲、专辑或歌手");
@@ -674,17 +674,19 @@ async function loadMusicLibrary(tab = state.musicTab || 'songs', artist = null, 
     playlists: () => `<div class="music-list">${data.map(pl => `<button class="music-playlist-row" data-list="${pl.id}"><strong>${esc(pl.title)}</strong><span class="muted">${htmlText("{0} 首歌曲", pl.item_count)}</span><span aria-hidden="true">›</span></button>`).join('')}</div>`,
   };
   const resultsHTML = `${heading ? `<div class="section-heading"><h2>${esc(heading)}</h2><span class="muted">${htmlText(counts[tab], data.length)}</span></div>` : ''}
-    <div id="music-content">${data.length ? content[tab]() : `<p class="empty compact-empty">${htmlText("暂无内容")}</p>`}</div>`;
+    <div id="music-content">
+      ${tab === 'playlists' ? `<div class="music-playlist-actions"><button id="create-music-playlist" type="button" class="ghost"><span aria-hidden="true">＋</span>${htmlText("新建歌单")}</button></div>` : ''}
+      ${data.length ? content[tab]() : `<p class="empty${tab === 'playlists' ? ' music-playlist-empty' : ' compact-empty'}">${htmlText("暂无内容")}</p>`}
+    </div>`;
   if (search) {
     $('#music-results', root).innerHTML = resultsHTML;
   } else {
     root.innerHTML = `${libraryHeading()}
       <div class="music-tabs music-library-toolbar" role="group" aria-label="${htmlText("音乐库")}">
-        ${sources.length ? `<select id="music-source" aria-label="${htmlText("媒体源")}"><option value="">${htmlText("全部")}</option>${sources.map(item => `<option value="${item.id}"${String(item.id) === source ? ' selected' : ''}>${esc(item.title)}</option>`).join('')}</select>` : ''}
+        ${sources.length ? `<select id="music-source" aria-label="${htmlText("媒体源")}"${tab === 'playlists' ? ' disabled' : ''}><option value="">${htmlText("全部")}</option>${sources.map(item => `<option value="${item.id}"${tab !== 'playlists' && String(item.id) === source ? ' selected' : ''}>${esc(item.title)}</option>`).join('')}</select>` : ''}
         ${Object.entries(names).map(([key, label]) =>
         `<button data-tab="${key}" class="${activeTab === key ? 'active' : ''}" aria-pressed="${activeTab === key}">${htmlText(label)}</button>`).join('')}
         ${librarySearchButton(q)}
-        ${tab === 'playlists' ? `<button id="create-music-playlist" class="primary">${htmlText("新建歌单")}</button>` : ''}
       </div>
       ${librarySearchDialog(q, searchHint)}
       <div id="music-results">${resultsHTML}</div>`;
@@ -704,10 +706,10 @@ async function loadMusicLibrary(tab = state.musicTab || 'songs', artist = null, 
       cancelSearch();
       loadMusicLibrary(el.dataset.tab).catch(ex => toast(ex.message));
     }));
-    $('#create-music-playlist', root)?.addEventListener('click', () => openPlaylistEditor('music', {
-      afterCreate: () => loadMusicLibrary('playlists'),
-    }).catch(ex => toast(ex.message)));
   }
+  $('#create-music-playlist', root)?.addEventListener('click', () => openPlaylistEditor('music', {
+    afterCreate: () => loadMusicLibrary('playlists'),
+  }).catch(ex => toast(ex.message)));
   if (tab === 'songs') bindSongs(root, data);
   $$('[data-music-album]', root).forEach(el => el.addEventListener('click', () => {
     openMusicAlbum(data[Number(el.dataset.musicAlbum)].songs[0]).catch(ex => toast(ex.message));
@@ -804,7 +806,7 @@ function songsHTML(songs, { showAlbum = true } = {}) {
     <button type="button" class="ghost" data-play-all>${htmlText("▶　播放全部")}</button>
     <span class="song-action-divider" aria-hidden="true"></span>
     <button type="button" data-song-select-all hidden>${htmlText("全选")}</button>
-    <button type="button" data-song-select aria-pressed="false">${htmlText("选择")}</button>
+    <button type="button" class="ghost" data-song-select aria-pressed="false">${htmlText("选择")}</button>
     <button type="button" class="primary" data-add-selected hidden disabled>${htmlText("添加到歌单")}</button>
   </div><div class="music-list song-list${showAlbum ? '' : ' album-songs'}"><div class="song-row song-head">
     <span>${htmlText("歌曲")}</span><span class="song-artist">${htmlText("歌手")}</span>

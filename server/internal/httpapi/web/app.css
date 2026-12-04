@@ -1455,7 +1455,7 @@ main {
 .music-tabs button.active { color: var(--text); box-shadow: inset 0 -3px 0 var(--accent); font-weight: 700; }
 .music-library-toolbar { align-items: center; gap: 4px 8px; }
 .music-library-toolbar button[data-tab] { min-width: 60px; min-height: 32px; padding: 4px 9px; border-radius: 16px; }
-.music-library-toolbar button[data-tab].active { background: var(--category-fill); color: var(--category-ink); box-shadow: none; font-weight: 600; }
+.music-library-toolbar button[data-tab].active { background: var(--category-fill); color: var(--category-ink); box-shadow: none; font-weight: 500; }
 #music-source, .book-library-toolbar #shelf-source {
   max-width: min(35%, 136px);
   min-width: 0;
@@ -1483,6 +1483,9 @@ main {
 .library-search-dialog::backdrop { background: #0004; }
 .library-search-dialog input { width: 100%; min-height: 48px; border: 0; background: transparent; }
 #music-results { margin-top: 12px; }
+.music-playlist-actions { margin-bottom: 8px; }
+.music-playlist-actions button { padding-inline: 4px; }
+.music-playlist-empty { padding: 18px 0; }
 
 .album-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 158px), 1fr)); gap: 16px; }
 .album-card {
