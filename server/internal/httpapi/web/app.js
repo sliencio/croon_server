@@ -986,11 +986,30 @@ function bindRecentRows(root, items) {
 
 async function resumeItem(item) {
   if (item.song) return playSong(item.song, [item.song], { resume: true });
-  await openWork(item.work.id);
+  if (await openWork(item.work.id)) await resumeCurrentWork(item.work.id);
+}
 
-  const pos = item.position || {};
-  const next = pickResume(pos.track_id, pos.offset_ms || 0, pos.finished);
-  startPlayback(next.index, next.offset);
+async function resumeCurrentWork(workId) {
+  const request = ++playbackRequest;
+  const route = currentRoute;
+  showPendingPlayback(request, state.current.title);
+  try {
+    await savePosition();
+    const pos = await api('/works/' + workId + '/position');
+    if (request !== playbackRequest || currentRoute !== route || state.current?.id !== workId) return;
+    state.position = pos;
+    const next = pickResume(pos.track_id, pos.offset_ms || 0, pos.finished);
+    await startPlayback(next.index, next.offset, false, null, true, request);
+  } catch (ex) {
+    if (request === playbackRequest) toast(ex.message);
+  } finally {
+    if (pendingPlayback === request) {
+      clearPendingPlayback();
+      setPlayerLoading(false);
+      if (state.playback) renderPlayerDetails(state.playback);
+      else $('#player').hidden = true;
+    }
+  }
 }
 
 // pickResume 决定「继续收听」从哪一章开始。
@@ -1510,9 +1529,11 @@ async function openWork(id) {
     renderDetail(detail, collections);
     showView('detail', { id });
     if (state.member.admin && detail.work.content_type === 'music') void refreshScrapeBatches();
+    return true;
   } catch (ex) {
     if (restoringRoute) throw ex;
     toast(ex.message);
+    return false;
   }
 }
 
@@ -1590,11 +1611,7 @@ function renderDetail(detail, collections = state.detailCollections || []) {
 
   const resumeBtn = $('#play-resume');
   if (resumeBtn) {
-    resumeBtn.addEventListener('click', () => {
-      const pos = state.position || {};
-      const next = pickResume(pos.track_id, pos.offset_ms || 0, pos.finished);
-      startPlayback(next.index, next.offset);
-    });
+    resumeBtn.addEventListener('click', () => resumeCurrentWork(w.id));
   }
 
   $('#toggle-fav').addEventListener('click', async () => {
@@ -2127,7 +2144,9 @@ function highlightCurrentSong(root = document) {
 
 function startSaving() {
   stopSaving();
-  state.saveTimer = setInterval(savePosition, 5000);
+  state.saveTimer = setInterval(() => {
+    if (!audio.paused) void savePosition();
+  }, 5000);
 }
 
 function stopSaving() {
@@ -2137,9 +2156,9 @@ function stopSaving() {
   }
 }
 
-async function savePosition(finished = false) {
+async function savePosition(finished = false, keepalive = false) {
   const playback = state.playback;
-  if (!playback) return;
+  if (!playback || audio.readyState === HTMLMediaElement.HAVE_NOTHING) return state.saveChain;
   const track = playback.tracks[playback.index];
   if (!track) return;
   const ended = finished || audio.ended;
@@ -2152,6 +2171,7 @@ async function savePosition(finished = false) {
   try {
     const res = await fetch(`works/${playback.work.id}/position`, {
       method: 'PUT',
+      keepalive,
       headers: { Authorization: 'Bearer ' + state.token, 'Content-Type': 'application/json', 'Accept-Language': croonLanguage },
       body: JSON.stringify({ track_id: (next || track).id, offset_ms: offset, revision: playback.position ? playback.position.revision : 0, finished, client_type: 'croon', ...(isIPad ? { platform: 'iPad' } : {}) }),
     });
@@ -2670,10 +2690,8 @@ compactNowPlaying.addEventListener('change', () => {
   if (nowPlaying.open && state.playback) renderNowPlaying();
 });
 
-window.addEventListener('beforeunload', () => {
-  if (state.playback) navigator.sendBeacon
-    ? savePosition()
-    : null;
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') void savePosition(false, true);
 });
 
 /* ---------- 搜索 ---------- */
