@@ -51,6 +51,9 @@ func (s *Server) getMusicMetadata(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "internal_error", "could not load song metadata")
 		return
 	}
+	if lyrics := readLocalLyrics(track.FilePath); lyrics != "" {
+		metadata.Lyrics = lyrics
+	}
 	writeJSON(w, 200, metadata)
 }
 
