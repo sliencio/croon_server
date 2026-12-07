@@ -941,6 +941,26 @@ main {
 .row:last-child { border-bottom: 0; }
 .row .grow { flex: 1; min-width: 140px; }
 
+.plugin-upload-file { margin-block-start: 14px; }
+.plugin-drop-zone {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  height: auto;
+  min-height: 64px;
+  padding: 14px 12px;
+  border-style: dashed;
+  border-radius: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.plugin-drop-zone > span { pointer-events: none; }
+.plugin-drop-zone > span:empty { display: none; }
+.plugin-drop-zone > span + span { color: var(--text); }
+.plugin-drop-zone:hover { border-color: var(--accent); }
+.plugin-drop-zone.is-dragging { border-color: var(--accent); background: var(--accent-soft); }
+
 /* 每个媒体源一块：行本身不画分隔线，由外层统一画，进度条紧贴在该行下面 */
 .management-group { margin-block: 24px; }
 .management-group h2 { margin: 0 0 10px; font-size: 16px; }
