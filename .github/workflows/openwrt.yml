@@ -121,4 +121,10 @@ jobs:
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes || gh release view "$TAG" >/dev/null
           fi
-          gh release upload "$TAG" dist/*.ipk dist/*.apk --clobber
+          shopt -s nullglob
+          files=(dist/*.ipk dist/*.apk)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "::error::没有生成 OpenWrt 安装包"
+            exit 1
+          fi
+          gh release upload "$TAG" "${files[@]}" --clobber
