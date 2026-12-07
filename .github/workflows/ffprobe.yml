@@ -18,7 +18,7 @@ on:
         default: false
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -128,38 +128,20 @@ jobs:
           sudo chown "$(id -u):$(id -g)" dist/*
           ls -lh dist/
 
-      - uses: actions/upload-artifact@v7
-        with:
-          name: ffprobe-min-${{ matrix.suffix }}
-          path: dist/*
-          if-no-files-found: error
-
-  publish:
-    needs: build
-    if: inputs.publish
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - name: Download builds
-        uses: actions/download-artifact@v8
-        with:
-          path: dist
-          merge-multiple: true
-
       - name: Publish to release
+        if: inputs.publish
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ffprobe-musl-${{ inputs.ffmpeg_version }}
+          NOTES: 精简版 ffprobe（musl 静态，仅音频 demuxer），供 .fpk 打包复用
         run: |
           set -euo pipefail
           ls -lh dist/
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/* --clobber
-          else
-            gh release create "$TAG" dist/* \
-              --title "$TAG" --latest=false \
-              --notes "精简版 ffprobe（musl 静态，仅音频 demuxer），供 .fpk 打包复用"
-          fi
+          for attempt in 1 2 3 4; do
+            if gh release view "$TAG" >/dev/null 2>&1; then break; fi
+            if gh release create "$TAG" --title "$TAG" --latest=false --notes "$NOTES"; then break; fi
+            sleep 5
+          done
+          gh release upload "$TAG" dist/* --clobber
           gh release view "$TAG" --json url --jq .url
