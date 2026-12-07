@@ -16,6 +16,7 @@ RUN set -eu; \
     if [ -f ".plugin-unpackers/croon-unpacker-${TARGETARCH}.so" ]; then \
       apk add --no-cache build-base; \
       cp ".plugin-unpackers/croon-unpacker-${TARGETARCH}.so" /out/croon-unpacker.so; \
+      cp ".plugin-unpackers/croon-unpacker-${TARGETARCH}.so.OPENSSL-LICENSE.txt" /out/OPENSSL-LICENSE.txt; \
       cgo=1; \
     fi; \
     CGO_ENABLED="$cgo" GOOS=linux go build \
