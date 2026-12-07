@@ -942,6 +942,7 @@ main {
 .row .grow { flex: 1; min-width: 140px; }
 
 .plugin-upload-file { margin-block-start: 14px; }
+.plugin-badge { display: inline-block; margin-inline-start: 8px; padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px; font-size: 12px; font-weight: normal; color: var(--muted); vertical-align: middle; }
 .plugin-drop-zone {
   display: grid;
   justify-items: center;
