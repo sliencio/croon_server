@@ -3226,8 +3226,11 @@ async function loadPlugins() {
       <div class="row plugin-upload-file">
         <input id="new-wasm-file" type="file" accept=".wasm,.croonplugin,application/wasm" hidden>
         <button type="button" id="wasm-drop-zone" class="plugin-drop-zone grow">
-          <span>${htmlText("拖入 .wasm 或 .croonplugin 文件，或点击选择")}</span>
-          <span id="new-wasm-file-label" aria-live="polite"></span>
+          <span id="new-wasm-selection" class="plugin-file-selection" aria-live="polite" hidden>
+            <span id="new-wasm-file-state" class="plugin-file-state">${htmlText("已选文件")}</span>
+            <strong id="new-wasm-file-label"></strong>
+          </span>
+          <span class="plugin-drop-hint">${htmlText("拖入 .wasm 或 .croonplugin 文件即上传，或点击选择")}</span>
         </button>
       </div>
       <div class="row">
@@ -3313,6 +3316,8 @@ async function loadPlugins() {
   const wasmName = $('#new-wasm-name', root);
   const wasmInput = $('#new-wasm-file', root);
   const wasmDropZone = $('#wasm-drop-zone', root);
+  const wasmSelection = $('#new-wasm-selection', root);
+  const wasmFileState = $('#new-wasm-file-state', root);
   const wasmFileLabel = $('#new-wasm-file-label', root);
   const wasmExtension = /\.(?:wasm|croonplugin)$/i;
   let selectedWasm = null;
@@ -3321,15 +3326,18 @@ async function loadPlugins() {
     useFileName = !wasmName.value.trim();
   });
   const selectWasm = (files) => {
-    if (installWasm.disabled || !files.length) return;
+    if (installWasm.disabled || !files.length) return false;
     const file = files[0];
     if (files.length !== 1 || !wasmExtension.test(file.name)) {
       toast(tr("每次请选择一个 .wasm 或 .croonplugin 文件"));
-      return;
+      return false;
     }
     selectedWasm = file;
     wasmFileLabel.textContent = file.name;
+    wasmSelection.hidden = false;
+    wasmDropZone.classList.add('has-file');
     if (useFileName) wasmName.value = file.name.replace(wasmExtension, '').trim();
+    return true;
   };
 
   wasmDropZone.addEventListener('click', () => wasmInput.click());
@@ -3347,10 +3355,12 @@ async function loadPlugins() {
   wasmDropZone.addEventListener('drop', (event) => {
     event.preventDefault();
     wasmDropZone.classList.remove('is-dragging');
-    if (event.dataTransfer) selectWasm(event.dataTransfer.files);
+    if (event.dataTransfer && selectWasm(event.dataTransfer.files)) void uploadWasm();
   });
 
-  installWasm.addEventListener('click', async () => {
+  installWasm.addEventListener('click', uploadWasm);
+  async function uploadWasm() {
+    if (installWasm.disabled) return;
     const name = wasmName.value.trim();
     if (!name || !selectedWasm) {
       toast(tr("填个名称并选择 .wasm 或 .croonplugin 文件"));
@@ -3365,6 +3375,7 @@ async function loadPlugins() {
 
     installWasm.disabled = true;
     wasmDropZone.disabled = true;
+    wasmFileState.textContent = tr("上传中…");
     try {
       await api('/plugins/wasm', { method: 'POST', body: form });
       toast(tr("插件已安装"));
@@ -3374,8 +3385,9 @@ async function loadPlugins() {
     } finally {
       installWasm.disabled = false;
       wasmDropZone.disabled = false;
+      wasmFileState.textContent = tr("已选文件");
     }
-  });
+  }
 
   const installHTTP = $('#install-http', root);
   if (installHTTP) installHTTP.addEventListener('click', async () => {
