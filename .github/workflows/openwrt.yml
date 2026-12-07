@@ -20,7 +20,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   package:
@@ -110,26 +110,8 @@ jobs:
           mkdir -p dist
           mv "$RUNNER_TEMP/openwrt-package/"*."$FORMAT" "dist/croon-server_${version}_openwrt-${OPENWRT%.*}_$ARCH.$FORMAT"
 
-      - uses: actions/upload-artifact@v7
-        with:
-          name: openwrt-${{ matrix.openwrt }}-${{ matrix.arch }}
-          path: dist/*
-          if-no-files-found: error
-
-  release:
-    needs: package
-    if: github.event_name == 'push' && github.ref_type == 'tag'
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: openwrt-*
-          path: dist
-          merge-multiple: true
-
       - name: Upload OpenWrt packages
+        if: github.event_name == 'push' && github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
