@@ -2,6 +2,16 @@
 const croonMessages = {
   "en": {
     "静音": "Mute",
+    "官方插件": "Official plugins",
+    "从官方 Release 直接下载安装；服务端需要能访问 GitHub。": "Install directly from the official release. The server needs to be able to reach GitHub.",
+    "无法读取官方插件列表": "Could not load official plugins",
+    "没有可用的官方插件": "No official plugins available",
+    "在 GitHub 上查看": "View on GitHub",
+    "安装": "Install",
+    "更新": "Update",
+    "重新安装": "Reinstall",
+    "已安装": "Installed",
+    "官方插件已安装": "Official plugin installed",
     "取消静音": "Unmute",
     "系统设置": "System settings",
     "确定退出登录？": "Sign out?",

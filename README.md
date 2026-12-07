@@ -97,6 +97,7 @@ apk add --allow-untrusted /tmp/croon-server_<版本>_openwrt-25.12_<架构>.apk
 | `CROON_JWT_SECRET` | 随机生成 | 不配则每次启动随机，重启后登录全失效 |
 | `CROON_SCAN_WORKERS` | `4` | 扫描并发探测数 |
 | `CROON_ALLOW_SIGNUP` | `0` | `1` 允许自助注册 |
+| `CROON_OFFICIAL_PLUGIN_REPO` | `sliencio/croon_scraper_releases` | 官方插件 Release 仓库（`owner/name`），管理后台可直接下载安装 |
 | `CROON_GATEWAY_PREFIX` | 空 | fnOS 网关前缀（如 `/app/croon-server`）；非空时服务端先剥掉再路由，并给页面注入 `<base>` |
 | `CROON_FFMPEG` | 自动查找 | 转码用的 ffmpeg，发布包**不再内置** |
 | `CROON_FFPROBE` | 自动查找 | 时长探测用的 ffprobe，发布包内置 |

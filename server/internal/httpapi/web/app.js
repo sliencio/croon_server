@@ -3186,7 +3186,10 @@ async function loadPlugins() {
   const root = $('#view-plugins');
   root.innerHTML = "<p class=\"empty\">" + htmlText("加载中…") + "</p>";
 
-  const plugins = await api('/plugins');
+  const [plugins, official] = await Promise.all([
+    api('/plugins'),
+    api('/plugins/official').catch(() => null),
+  ]);
   const pluginRows = plugins.plugins.map((p) => {
     const detail = p.kind === 'wasm'
       ? `WASM · ${Math.max(1, Math.round(p.wasm_size / 1024))} KB`
@@ -3218,6 +3221,29 @@ async function loadPlugins() {
       </article>`;
   }).join('');
 
+  const officialInstalled = new Map(plugins.plugins.filter((p) => p.official_id).map((p) => [p.official_id, p]));
+  const officialRepo = (official && official.repo) || 'sliencio/croon_scraper_releases';
+  let officialRows = `<p class="muted">${htmlText("无法读取官方插件列表")}</p>`;
+  if (official) {
+    officialRows = official.releases.flatMap((release) => release.assets.map((asset) => {
+      const existing = officialInstalled.get(asset.id);
+      const upToDate = existing && existing.official_version === release.tag;
+      const label = existing ? (upToDate ? "重新安装" : "更新") : "安装";
+      const size = Math.max(1, Math.round(asset.size / 1024));
+      return `<article class="management-card">
+        <div class="management-card-main">
+          <div class="management-card-info"><strong>${esc(asset.id)}</strong>
+            ${existing ? `<span class="plugin-badge">${htmlText("已安装")}${existing.official_version ? ` · ${htmlText(existing.official_version)}` : ''}</span>` : ''}
+            <div class="management-path muted">${esc(release.tag)} · ${size} KB</div>
+          </div>
+          <div class="management-actions">
+            <button data-install-official="${esc(release.tag)}" data-official-asset="${esc(asset.name)}"${existing ? ` data-official-replace="${existing.id}"` : ''} class="${existing ? '' : 'primary'}">${htmlText(label)}</button>
+          </div>
+        </div>
+      </article>`;
+    })).join('') || `<p class="empty">${htmlText("没有可用的官方插件")}</p>`;
+  }
+
   root.innerHTML = `
     <div class="panel">
       <h2>${htmlText("刮削插件 {0}", (pluginHelpHTML()))}</h2>
@@ -3226,6 +3252,11 @@ async function loadPlugins() {
       ${scrapeProgressHTML('audiobook')}
       ${scrapeProgressHTML('music')}
       <div class="management-list">${pluginRows || "<p class=\"empty\">" + htmlText("还没有安装插件") + "</p>"}</div>
+
+      <h3>${htmlText("官方插件")}</h3>
+      <p class="muted">${htmlText("从官方 Release 直接下载安装；服务端需要能访问 GitHub。")}</p>
+      <div class="management-list">${officialRows}</div>
+      <p class="muted"><a href="https://github.com/${esc(officialRepo)}/releases" target="_blank" rel="noopener">${htmlText("在 GitHub 上查看")}</a></p>
 
       <div class="row plugin-upload-file">
         <input id="new-wasm-file" type="file" accept=".wasm,.croonplugin,application/wasm" hidden>
@@ -3263,6 +3294,27 @@ async function loadPlugins() {
   }));
   $$('[data-scrape-all]', root).forEach(button => {
     button.onclick = () => openBatchScrape(button.dataset.scrapeAll);
+  });
+  $$('[data-install-official]', root).forEach((button) => {
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      try {
+        const replaceId = Number(button.dataset.officialReplace || 0);
+        await api('/plugins/official/install', {
+          method: 'POST',
+          body: {
+            tag: button.dataset.installOfficial,
+            asset: button.dataset.officialAsset,
+            replace_id: replaceId || undefined,
+          },
+        });
+        toast(tr("官方插件已安装"));
+        await loadPlugins();
+      } catch (ex) {
+        toast(ex.message);
+        button.disabled = false;
+      }
+    });
   });
   renderScrapeProgress();
   void refreshScrapeBatches();
