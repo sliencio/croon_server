@@ -148,6 +148,8 @@ func main() {
 		DataDir:     cfg.DataDir,
 		AllowSignup: cfg.AllowSignup,
 		Version:     version,
+		// 官方插件默认从公开 Release 仓库读取，可用环境变量覆盖。
+		OfficialPluginRepo: cfg.OfficialPluginRepo,
 		// fnOS 网关转发会带上 /app/<名字> 前缀，交给 httpapi 统一剥掉。
 		GatewayPrefix: cfg.GatewayPrefix,
 		Shutdown: func() {

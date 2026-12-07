@@ -1,0 +1,259 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"croon/server/internal/catalog"
+)
+
+const (
+	// defaultOfficialPluginRepo 是官方插件 Release 所在的公开仓库。
+	defaultOfficialPluginRepo = "sliencio/croon_scraper_releases"
+	defaultOfficialPluginAPI  = "https://api.github.com"
+	officialReleaseCacheTTL   = 5 * time.Minute
+)
+
+// officialPluginAsset 是 Release 里一个可安装的 .croonplugin。
+// ID 由文件名去掉扩展名得到，和插件清单里的 official_id 一致。
+type officialPluginAsset struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Size  int64  `json:"size"`
+	asset int64
+}
+
+type officialPluginRelease struct {
+	Tag    string                `json:"tag"`
+	Name   string                `json:"name"`
+	Assets []officialPluginAsset `json:"assets"`
+}
+
+type githubRelease struct {
+	TagName string `json:"tag_name"`
+	Name    string `json:"name"`
+	Assets  []struct {
+		ID   int64  `json:"id"`
+		Name string `json:"name"`
+		Size int64  `json:"size"`
+	} `json:"assets"`
+}
+
+// listOfficialPlugins 列出官方 Release 仓库里可安装的插件包。
+func (s *Server) listOfficialPlugins(w http.ResponseWriter, r *http.Request) {
+	releases, err := s.officialPlugins(r.Context())
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "official_plugins_unavailable",
+			"could not load official plugins: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"repo": s.officialRepo, "releases": releases})
+}
+
+// installOfficialPlugin 下载指定的官方插件包并安装；replace_id 非零时按同一标识升级。
+func (s *Server) installOfficialPlugin(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Tag       string `json:"tag"`
+		Asset     string `json:"asset"`
+		ReplaceID int64  `json:"replace_id"`
+	}
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	body.Tag = strings.TrimSpace(body.Tag)
+	body.Asset = strings.TrimSpace(body.Asset)
+	if body.Tag == "" || body.Asset == "" {
+		writeError(w, http.StatusBadRequest, "bad_request", "tag and asset are required")
+		return
+	}
+
+	releases, err := s.officialPlugins(r.Context())
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "official_plugins_unavailable",
+			"could not load official plugins: "+err.Error())
+		return
+	}
+	var asset *officialPluginAsset
+	for _, release := range releases {
+		if release.Tag != body.Tag {
+			continue
+		}
+		for i := range release.Assets {
+			if release.Assets[i].Name == body.Asset {
+				asset = &release.Assets[i]
+				break
+			}
+		}
+	}
+	if asset == nil {
+		writeError(w, http.StatusNotFound, "not_found", "official plugin asset is not available")
+		return
+	}
+
+	binary, err := s.downloadOfficialAsset(r.Context(), asset.asset)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "official_plugins_unavailable",
+			"could not download official plugin: "+err.Error())
+		return
+	}
+	manifest, ok := s.validatePluginUpload(w, r, binary)
+	if !ok {
+		return
+	}
+
+	if body.ReplaceID > 0 {
+		existing, err := s.catalog.GetPlugin(r.Context(), body.ReplaceID)
+		if errors.Is(err, catalog.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "not_found", "plugin does not exist")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "internal_error", "could not load plugin")
+			return
+		}
+		if existing.OfficialID == "" || existing.OfficialID != manifest.ID {
+			writeError(w, http.StatusConflict, "official_plugin_identity",
+				"官方插件只能用相同标识的官方包更新")
+			return
+		}
+		if err := s.catalog.ReplaceOfficialPlugin(r.Context(), body.ReplaceID, binary, manifest.ID, manifest.Version); err != nil {
+			writeOfficialPluginError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "updated": true, "wasm_size": len(binary)})
+		return
+	}
+
+	name := strings.TrimSuffix(asset.Name, ".croonplugin")
+	var plugin catalog.Plugin
+	if manifest.ID == "" {
+		plugin, err = s.catalog.CreateWasmPlugin(r.Context(), name, binary, "{}")
+	} else {
+		plugin, err = s.catalog.CreateOfficialPlugin(r.Context(), name, binary, "{}",
+			manifest.ContentType, manifest.ID, manifest.Version)
+	}
+	if err != nil {
+		writeOfficialPluginError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, viewPlugin(plugin))
+}
+
+func writeOfficialPluginError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, catalog.ErrInvalidWasm):
+		writeError(w, http.StatusBadRequest, "invalid_wasm", "file is not a wasm module")
+	case errors.Is(err, catalog.ErrOfficialPluginIdentity) || strings.Contains(err.Error(), "plugin_wasm.official_id"):
+		writeError(w, http.StatusConflict, "official_plugin_exists", "该官方插件已经安装，请替换现有插件文件")
+	case strings.Contains(err.Error(), "UNIQUE"):
+		writeError(w, http.StatusConflict, "name_taken", "a plugin with this name already exists")
+	default:
+		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+	}
+}
+
+// officialPlugins 返回缓存的 Release 列表；上游失败时优先用旧缓存。
+func (s *Server) officialPlugins(ctx context.Context) ([]officialPluginRelease, error) {
+	s.officialMu.Lock()
+	if len(s.officialCache) > 0 && time.Since(s.officialAt) < officialReleaseCacheTTL {
+		cached := s.officialCache
+		s.officialMu.Unlock()
+		return cached, nil
+	}
+	s.officialMu.Unlock()
+
+	releases, err := s.fetchOfficialPlugins(ctx)
+	if err != nil {
+		s.officialMu.Lock()
+		cached := s.officialCache
+		s.officialMu.Unlock()
+		if len(cached) > 0 {
+			s.logger.Warn("could not refresh official plugin releases", "err", err)
+			return cached, nil
+		}
+		return nil, err
+	}
+	s.officialMu.Lock()
+	s.officialCache, s.officialAt = releases, time.Now()
+	s.officialMu.Unlock()
+	return releases, nil
+}
+
+func (s *Server) fetchOfficialPlugins(ctx context.Context) ([]officialPluginRelease, error) {
+	endpoint := strings.TrimRight(s.officialAPI, "/") + "/repos/" + s.officialRepo + "/releases?per_page=20"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "croon-server")
+	resp, err := s.officialHTTP.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		message, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return nil, fmt.Errorf("GitHub 返回 %d：%s", resp.StatusCode, strings.TrimSpace(string(message)))
+	}
+	var raw []githubRelease
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&raw); err != nil {
+		return nil, fmt.Errorf("无法解析 Release 列表：%w", err)
+	}
+	releases := make([]officialPluginRelease, 0, len(raw))
+	for _, release := range raw {
+		var assets []officialPluginAsset
+		for _, asset := range release.Assets {
+			if !strings.HasSuffix(asset.Name, ".croonplugin") || asset.Size <= 0 || asset.Size > int64(maxPluginUpload) {
+				continue
+			}
+			assets = append(assets, officialPluginAsset{
+				ID:    strings.TrimSuffix(asset.Name, ".croonplugin"),
+				Name:  asset.Name,
+				Size:  asset.Size,
+				asset: asset.ID,
+			})
+		}
+		if len(assets) == 0 {
+			continue
+		}
+		releases = append(releases, officialPluginRelease{Tag: release.TagName, Name: release.Name, Assets: assets})
+	}
+	return releases, nil
+}
+
+func (s *Server) downloadOfficialAsset(ctx context.Context, id int64) ([]byte, error) {
+	if id <= 0 {
+		return nil, errors.New("unknown asset")
+	}
+	endpoint := fmt.Sprintf("%s/repos/%s/releases/assets/%d",
+		strings.TrimRight(s.officialAPI, "/"), s.officialRepo, id)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/octet-stream")
+	req.Header.Set("User-Agent", "croon-server")
+	resp, err := s.officialHTTP.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("GitHub 返回 %d", resp.StatusCode)
+	}
+	binary, err := io.ReadAll(io.LimitReader(resp.Body, int64(maxPluginUpload)+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(binary) > maxPluginUpload {
+		return nil, errors.New("官方插件包过大")
+	}
+	return binary, nil
+}

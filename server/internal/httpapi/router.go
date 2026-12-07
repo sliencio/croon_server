@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"runtime"
 	"sync"
+	"time"
 
 	"croon/server/internal/account"
 	"croon/server/internal/auth"
@@ -37,6 +38,10 @@ type Options struct {
 	Version string
 	// GatewayPrefix 是 fnOS 网关转发时带的路径前缀（如 /app/croon-server），空表示直连。
 	GatewayPrefix string
+	// OfficialPluginRepo 是官方插件 Release 所在仓库（owner/name），空表示内置默认。
+	OfficialPluginRepo string
+	// OfficialPluginAPI 是 GitHub API 根地址，空表示 https://api.github.com。
+	OfficialPluginAPI string
 	// Shutdown 由进程入口注入：备份恢复要重启才能换掉数据库，这里只负责通知。
 	Shutdown func()
 }
@@ -60,6 +65,12 @@ type Server struct {
 	transcodeTest sync.Mutex
 	plugins       *plugin.Client
 	official      officialplugin.Decoder
+	officialRepo  string
+	officialAPI   string
+	officialHTTP  *http.Client
+	officialMu    sync.Mutex
+	officialCache []officialPluginRelease
+	officialAt    time.Time
 	vaultKey      []byte
 	dataDir       string
 	allowSignup   bool
@@ -94,6 +105,9 @@ func New(opts Options) http.Handler {
 		logger:        opts.Logger,
 		plugins:       plugin.NewClient(),
 		official:      officialplugin.NewDecoder(),
+		officialRepo:  opts.OfficialPluginRepo,
+		officialAPI:   opts.OfficialPluginAPI,
+		officialHTTP:  &http.Client{Timeout: 60 * time.Second},
 		vaultKey:      opts.VaultKey,
 		dataDir:       opts.DataDir,
 		allowSignup:   opts.AllowSignup,
@@ -106,6 +120,12 @@ func New(opts Options) http.Handler {
 	}
 	if s.logger == nil {
 		s.logger = slog.Default()
+	}
+	if s.officialRepo == "" {
+		s.officialRepo = defaultOfficialPluginRepo
+	}
+	if s.officialAPI == "" {
+		s.officialAPI = defaultOfficialPluginAPI
 	}
 
 	_ = s.db.QueryRow("SELECT id FROM server_identity").Scan(&s.serverID)
@@ -271,6 +291,8 @@ func New(opts Options) http.Handler {
 	mux.HandleFunc("GET /plugins", s.requireAuth(requireAdmin(s.listPlugins)))
 	mux.HandleFunc("POST /plugins", s.requireAuth(requireAdmin(s.createPlugin)))
 	mux.HandleFunc("POST /plugins/wasm", s.requireAuth(requireAdmin(s.createWasmPlugin)))
+	mux.HandleFunc("GET /plugins/official", s.requireAuth(requireAdmin(s.listOfficialPlugins)))
+	mux.HandleFunc("POST /plugins/official/install", s.requireAuth(requireAdmin(s.installOfficialPlugin)))
 	mux.HandleFunc("PATCH /plugins/{id}", s.requireAuth(requireAdmin(s.patchPlugin)))
 	mux.HandleFunc("PUT /plugins/{id}/wasm", s.requireAuth(requireAdmin(s.replacePluginWasm)))
 	mux.HandleFunc("DELETE /plugins/{id}", s.requireAuth(requireAdmin(s.deletePlugin)))

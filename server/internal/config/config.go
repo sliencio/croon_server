@@ -18,6 +18,8 @@ type Config struct {
 	JWTSecret     string
 	ScanWorkers   int
 	AllowSignup   bool
+	// OfficialPluginRepo 是官方插件 Release 仓库（owner/name），空表示内置默认仓库。
+	OfficialPluginRepo string
 }
 
 func FromEnv() Config {
@@ -31,6 +33,7 @@ func FromEnv() Config {
 		ScanWorkers: 4,
 		AllowSignup: os.Getenv("CROON_ALLOW_SIGNUP") == "1" ||
 			os.Getenv("CROON_ALLOW_SIGNUP") == "true",
+		OfficialPluginRepo: env("CROON_OFFICIAL_PLUGIN_REPO", ""),
 	}
 	if v := os.Getenv("CROON_SCAN_WORKERS"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 && n <= 64 {

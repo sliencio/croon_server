@@ -33,6 +33,13 @@ func newHarness(t *testing.T) *harness {
 
 func newHarnessWith(t *testing.T, allowSignup bool) *harness {
 	t.Helper()
+	return newHarnessConfigured(t, func(opts *httpapi.Options) {
+		opts.AllowSignup = allowSignup
+	})
+}
+
+func newHarnessConfigured(t *testing.T, configure func(*httpapi.Options)) *harness {
+	t.Helper()
 
 	db, err := store.Open(t.TempDir())
 	if err != nil {
@@ -41,14 +48,17 @@ func newHarnessWith(t *testing.T, allowSignup bool) *harness {
 	cat := catalog.NewRepo(db)
 	sc := scanner.New(cat, scanner.NoopProber{}, 2, nil)
 	tok := auth.NewTokenizer([]byte("test-secret"), time.Hour)
-	srv := httptest.NewServer(httpapi.New(httpapi.Options{
-		DB:          db,
-		Tokens:      tok,
-		Scanner:     sc,
-		VaultKey:    bytes.Repeat([]byte{7}, 32),
-		DataDir:     t.TempDir(),
-		AllowSignup: allowSignup,
-	}))
+	opts := httpapi.Options{
+		DB:       db,
+		Tokens:   tok,
+		Scanner:  sc,
+		VaultKey: bytes.Repeat([]byte{7}, 32),
+		DataDir:  t.TempDir(),
+	}
+	if configure != nil {
+		configure(&opts)
+	}
+	srv := httptest.NewServer(httpapi.New(opts))
 	t.Cleanup(func() {
 		srv.Close()
 		db.Close()
