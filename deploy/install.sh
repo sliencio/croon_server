@@ -28,12 +28,13 @@ fi
 chown -R croon:croon "$DATA_DIR"
 
 if [[ ! -f /etc/croon/croon.env ]]; then
-  cat > /etc/croon/croon.env <<'ENV'
-# 生产环境务必改掉，否则每次重启所有登录都会失效
-CROON_JWT_SECRET=change_me_in_production
+  secret="$(openssl rand -hex 32 2>/dev/null || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+  cat > /etc/croon/croon.env <<ENV
+# 本机随机生成的 JWT 签名密钥，改掉它等于让所有已登录会话失效
+CROON_JWT_SECRET=${secret}
 ENV
   chmod 600 /etc/croon/croon.env
-  echo "已生成 /etc/croon/croon.env，记得改 JWT 密钥"
+  echo "已生成 /etc/croon/croon.env（JWT 密钥为随机值）"
 fi
 
 install -Dm644 "$UNIT_SRC" /etc/systemd/system/croon-server.service
@@ -43,6 +44,6 @@ systemctl enable --now croon-server
 echo
 echo "安装完成。"
 echo "  访问： http://<本机IP>:4966"
-echo "  账号： admin / admin123   （登录后立刻改密码）"
+echo "  账号： croon / croon123   （登录后立刻改密码）"
 echo "  日志： journalctl -u croon-server -f"
 echo "  媒体目录：在「管理 → 媒体源」里填写服务器上的有声书路径"

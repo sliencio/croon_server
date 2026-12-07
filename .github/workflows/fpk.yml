@@ -76,7 +76,7 @@ jobs:
       - name: 获取固定版本的官方插件解包器
         if: vars.CROON_UNPACKER_TAG != ''
         env:
-          GH_TOKEN: ${{ secrets.CROON_UNPACKER_READ_TOKEN }}
+          GH_TOKEN: ${{ secrets.CROON_UNPACKER_READ_TOKEN || github.token }}
           CROON_UNPACKER_TAG: ${{ vars.CROON_UNPACKER_TAG }}
           TARGET_ARCH: ${{ matrix.goarch }}
         run: |
@@ -138,7 +138,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$RELEASE_BUILD" == true && ! -s packaging/fpk/app/server/croon-unpacker.so ]]; then
-            echo "::error::正式飞牛安装包缺少解包器，请配置 CROON_UNPACKER_TAG 并确认私有产物可下载"
+            echo "::error::正式飞牛安装包缺少解包器，请配置 CROON_UNPACKER_TAG 并确认刮削器仓库的 Release 资产可下载"
             exit 1
           fi
           chmod +x packaging/fpk/app/server/croon-server packaging/fpk/cmd/*

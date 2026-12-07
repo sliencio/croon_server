@@ -13,8 +13,9 @@ services:
     environment:
       CROON_ADDR: 0.0.0.0:4966
       CROON_DATA_DIR: /app/data
-      # 生产环境务必改掉，否则重启后 token 全部失效
-      CROON_JWT_SECRET: change_me_in_production
+      # 不填则每次启动随机生成，重启后所有会话失效。
+      # 固定下来：CROON_JWT_SECRET=openssl rand -hex 32 的结果
+      CROON_JWT_SECRET: ${CROON_JWT_SECRET:-}
       # 1 = 允许自助注册，0 = 只能由管理员建号
       CROON_ALLOW_SIGNUP: "0"
       CROON_SCAN_WORKERS: "4"

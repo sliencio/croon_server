@@ -31,7 +31,10 @@ import (
 	"croon/server/internal/webhook"
 )
 
-const defaultAdminSecret = "admin123"
+const (
+	defaultAdminHandle = "croon"
+	defaultAdminSecret = "croon123"
+)
 
 var version = "dev"
 
@@ -320,7 +323,12 @@ var restorePreservedDirs = map[string]bool{
 
 // resolveJWTSecret 优先用环境变量；没配就每次启动随机生成。
 // 随机密钥意味着重启后旧 token 全部失效，这对单实例部署可以接受。
+// 旧的占位值必须拒绝：公开仓库里的默认值等于把签名密钥告诉所有人。
 func resolveJWTSecret(configured string, logger *slog.Logger) ([]byte, error) {
+	configured = strings.TrimSpace(configured)
+	if configured == "change_me_in_production" {
+		return nil, errors.New("CROON_JWT_SECRET 仍是占位值 change_me_in_production，请改成随机字符串（例如 openssl rand -hex 32）")
+	}
 	if configured != "" {
 		return []byte(configured), nil
 	}
@@ -349,12 +357,12 @@ func bootstrapAdmin(db *store.DB, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	if _, err := repo.Create(ctx, "admin", hash, "Administrator", true); err != nil {
+	if _, err := repo.Create(ctx, defaultAdminHandle, hash, "Administrator", true); err != nil {
 		return err
 	}
 
 	logger.Warn("created bootstrap administrator",
-		"handle", "admin",
+		"handle", defaultAdminHandle,
 		"default_secret", defaultAdminSecret,
 		"action_required", "change this secret immediately after first login",
 	)
