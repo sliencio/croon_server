@@ -112,8 +112,10 @@ jobs:
           set -euo pipefail
           mkdir -p src-offer
           sudo tar -xJf /tmp/ffmpeg.tar.xz -C src-offer
-          sudo cp "/opt/alpine/build/ffmpeg-${FFMPEG_VERSION}/config.h" \
-            "/opt/alpine/build/ffmpeg-${FFMPEG_VERSION}/config.mak" \
+          src="/opt/alpine/build/ffmpeg-${FFMPEG_VERSION}"
+          config_mak="$src/ffbuild/config.mak"
+          [ -f "$config_mak" ] || config_mak="$src/config.mak"
+          sudo cp "$src/config.h" "$config_mak" \
             "src-offer/ffmpeg-${FFMPEG_VERSION}/"
           sudo cp scripts/build-ffprobe-musl.sh "src-offer/ffmpeg-${FFMPEG_VERSION}/build.sh"
           sudo tar -czf "dist/ffmpeg-${FFMPEG_VERSION}-src-ffprobe-${SUFFIX}.tar.gz" \
