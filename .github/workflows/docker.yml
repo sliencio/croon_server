@@ -51,6 +51,17 @@ jobs:
               "server/.plugin-unpackers/croon-unpacker-$arch.so"
           done
 
+      - name: 检查正式发行镜像已包含解包器
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          set -euo pipefail
+          for arch in amd64 arm64; do
+            if [ ! -s "server/.plugin-unpackers/croon-unpacker-$arch.so" ]; then
+              echo "::error::正式 Docker 镜像缺少 $arch 解包器，请配置 CROON_UNPACKER_TAG 并确认私有产物可下载"
+              exit 1
+            fi
+          done
+
       - uses: docker/build-push-action@v6
         with:
           context: ./server

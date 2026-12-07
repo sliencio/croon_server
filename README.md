@@ -14,7 +14,9 @@
 
 服务端首次启动时会在「刮削插件」中注册「LRCLIB 歌曲」，初始状态为停用。管理员可以手动启用后再发起歌词刮削。其他在线来源可作为独立插件上传。「刮削插件」也支持停用、删除和替换 WASM，已有插件及其设置在升级后保留。
 
-管理员可以上传官方 `.croonplugin` 和自定义 `.wasm`。手动部署时，将对应平台的官方解包器命名为 `croon-unpacker.so`、`croon-unpacker.dll` 或 `croon-unpacker.dylib`，放在服务端可执行文件旁，也可以用 `CROON_PLUGIN_UNPACKER` 指定路径。Linux 服务端需用 `CGO_ENABLED=1` 构建才支持加载官方解包器。自定义 `.wasm` 可继续用于纯 Go 构建。
+使用支持官方插件的 Croon Server 发行包时，解包组件随服务端一起安装。管理员从[刮削器下载页](https://github.com/sliencio/croon_scraper_releases/releases)下载所需的 `.croonplugin`，再到「刮削插件」上传。自定义插件可以直接上传 `.wasm`。
+
+自行构建服务端时，Linux 需要用 `CGO_ENABLED=1` 构建才能加载官方解包器。发行构建将动态库放在服务端可执行文件旁，也可通过 `CROON_PLUGIN_UNPACKER` 指定路径。自定义 `.wasm` 可继续用于纯 Go 构建。
 
 ### 本地（Windows / macOS）
 

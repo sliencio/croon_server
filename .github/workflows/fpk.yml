@@ -133,8 +133,14 @@ jobs:
           du -sh "$GITHUB_WORKSPACE"/packaging/fpk/app/server/bin
 
       - name: Assemble package
+        env:
+          RELEASE_BUILD: ${{ startsWith(github.ref, 'refs/tags/v') || inputs.release == true }}
         run: |
           set -euo pipefail
+          if [[ "$RELEASE_BUILD" == true && ! -s packaging/fpk/app/server/croon-unpacker.so ]]; then
+            echo "::error::正式飞牛安装包缺少解包器，请配置 CROON_UNPACKER_TAG 并确认私有产物可下载"
+            exit 1
+          fi
           chmod +x packaging/fpk/app/server/croon-server packaging/fpk/cmd/*
           sed -i "s/^version[[:space:]]*=.*/version = ${VERSION}/" packaging/fpk/manifest
           sed -i "s/^arch[[:space:]]*=.*/arch = ${{ matrix.fpk_arch }}/" packaging/fpk/manifest
