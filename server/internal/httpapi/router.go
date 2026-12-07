@@ -13,6 +13,7 @@ import (
 	"croon/server/internal/events"
 	"croon/server/internal/hls"
 	"croon/server/internal/logbuf"
+	"croon/server/internal/officialplugin"
 	"croon/server/internal/plugin"
 	"croon/server/internal/scanner"
 	"croon/server/internal/store"
@@ -58,6 +59,7 @@ type Server struct {
 	logger        *slog.Logger
 	transcodeTest sync.Mutex
 	plugins       *plugin.Client
+	official      officialplugin.Decoder
 	vaultKey      []byte
 	dataDir       string
 	allowSignup   bool
@@ -91,6 +93,7 @@ func New(opts Options) http.Handler {
 		logs:          opts.Logs,
 		logger:        opts.Logger,
 		plugins:       plugin.NewClient(),
+		official:      officialplugin.NewDecoder(),
 		vaultKey:      opts.VaultKey,
 		dataDir:       opts.DataDir,
 		allowSignup:   opts.AllowSignup,

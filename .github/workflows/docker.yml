@@ -39,6 +39,18 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
             type=raw,value=latest,enable={{is_default_branch}}
 
+      - name: 获取固定版本的官方插件解包器
+        if: vars.CROON_UNPACKER_TAG != ''
+        env:
+          GH_TOKEN: ${{ secrets.CROON_UNPACKER_READ_TOKEN }}
+          CROON_UNPACKER_TAG: ${{ vars.CROON_UNPACKER_TAG }}
+        run: |
+          set -euo pipefail
+          for arch in amd64 arm64; do
+            sh scripts/fetch_plugin_unpacker.sh "$CROON_UNPACKER_TAG" "linux-$arch-musl" \
+              "server/.plugin-unpackers/croon-unpacker-$arch.so"
+          done
+
       - uses: docker/build-push-action@v6
         with:
           context: ./server

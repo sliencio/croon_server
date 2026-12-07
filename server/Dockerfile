@@ -9,9 +9,18 @@ RUN go mod download
 
 COPY . .
 ARG CROON_VERSION=dev
-RUN CGO_ENABLED=0 GOOS=linux go build \
-    -trimpath -ldflags="-s -w -X main.version=${CROON_VERSION#v}" \
-    -o /out/croon-server ./cmd/reader
+ARG TARGETARCH
+RUN set -eu; \
+    mkdir -p /out; \
+    cgo=0; \
+    if [ -f ".plugin-unpackers/croon-unpacker-${TARGETARCH}.so" ]; then \
+      apk add --no-cache build-base; \
+      cp ".plugin-unpackers/croon-unpacker-${TARGETARCH}.so" /out/croon-unpacker.so; \
+      cgo=1; \
+    fi; \
+    CGO_ENABLED="$cgo" GOOS=linux go build \
+      -trimpath -ldflags="-s -w -X main.version=${CROON_VERSION#v}" \
+      -o /out/croon-server ./cmd/reader
 
 # --- 运行阶段 ---
 FROM alpine:3.21
@@ -20,7 +29,7 @@ FROM alpine:3.21
 RUN apk add --no-cache ffmpeg ca-certificates tzdata
 
 WORKDIR /app
-COPY --from=build /out/croon-server /app/croon-server
+COPY --from=build /out/ /app/
 
 ENV CROON_ADDR=0.0.0.0:4966 \
     CROON_DATA_DIR=/app/data

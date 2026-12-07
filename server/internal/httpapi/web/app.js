@@ -3225,7 +3225,7 @@ async function loadPlugins() {
 
       <div class="row" style="margin-top:14px">
         <input id="new-wasm-name" placeholder="${htmlText("插件名称")}" style="width:150px">
-        <input id="new-wasm-file" type="file" accept=".wasm,application/wasm" class="grow">
+        <input id="new-wasm-file" type="file" accept=".wasm,.croonplugin,application/wasm" class="grow">
         <button id="install-wasm" class="primary">${htmlText("上传 WASM 插件")}</button>
       </div>
       <div class="row">
@@ -3278,13 +3278,13 @@ async function loadPlugins() {
     btn.addEventListener('click', () => {
       const input = document.createElement('input');
       input.type = 'file';
-      input.accept = '.wasm,application/wasm';
+      input.accept = '.wasm,.croonplugin,application/wasm';
       input.addEventListener('change', async () => {
         const file = input.files[0];
         if (!file) return;
         try {
           await apiRaw('/plugins/' + btn.dataset.replacePlugin + '/wasm',
-            'PUT', file, 'application/wasm');
+            'PUT', file, 'application/octet-stream');
           toast(tr("插件文件已更新"));
           await loadPlugins();
         } catch (ex) { toast(ex.message); }
@@ -3308,7 +3308,7 @@ async function loadPlugins() {
     const name = $('#new-wasm-name').value.trim();
     const file = $('#new-wasm-file').files[0];
     if (!name || !file) {
-      toast(tr("填个名称并选择 .wasm 文件"));
+      toast(tr("填个名称并选择 .wasm 或 .croonplugin 文件"));
       return;
     }
 
