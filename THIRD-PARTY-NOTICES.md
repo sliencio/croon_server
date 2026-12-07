@@ -16,9 +16,9 @@ Croon Server 本体以 MIT 协议发布，但发行包和 Docker 镜像里包含
   `croon-unpacker-*.so.OPENSSL-LICENSE.txt`
 
 LGPL 要求：静态链接分发时，需要让接收方有能力用修改过的 FFmpeg 重新链接本程序。
-因此每个 Release 都会附带一份与镜像内二进制对应的 `ffmpeg-src.tar.gz`
-（含 `config.h`、`config.mak` 和构建脚本）。如果某次发布漏了，可以在对应 Release
-下提 issue 索取。
+因此 `ffmpeg-musl-*`、`ffprobe-musl-*` 这类构建产物所在 Release 里会同时上传
+`ffmpeg-<版本>-src-<架构>.tar.gz`（含 `config.h`、`config.mak` 和实际使用的构建脚本），
+与二进制一一对应。如果某次发布漏了，可以在对应 Release 下提 issue 索取。
 
 ## Go 依赖
 

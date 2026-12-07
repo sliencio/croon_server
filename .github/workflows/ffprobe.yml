@@ -103,6 +103,24 @@ jobs:
           ls -lh dist/
           cat dist/*.sha256
 
+      # LGPL 的重新链接要求：附带与二进制完全对应的源码和实际生效的 config.mak。
+      - name: Package source offer
+        env:
+          FFMPEG_VERSION: ${{ inputs.ffmpeg_version }}
+          SUFFIX: ${{ matrix.suffix }}
+        run: |
+          set -euo pipefail
+          mkdir -p src-offer
+          sudo tar -xJf /tmp/ffmpeg.tar.xz -C src-offer
+          sudo cp "/opt/alpine/build/ffmpeg-${FFMPEG_VERSION}/config.h" \
+            "/opt/alpine/build/ffmpeg-${FFMPEG_VERSION}/config.mak" \
+            "src-offer/ffmpeg-${FFMPEG_VERSION}/"
+          sudo cp scripts/build-ffprobe-musl.sh "src-offer/ffmpeg-${FFMPEG_VERSION}/build.sh"
+          sudo tar -czf "dist/ffmpeg-${FFMPEG_VERSION}-src-ffprobe-${SUFFIX}.tar.gz" \
+            -C src-offer "ffmpeg-${FFMPEG_VERSION}"
+          sudo chown "$(id -u):$(id -g)" dist/*
+          ls -lh dist/
+
       - uses: actions/upload-artifact@v7
         with:
           name: ffprobe-min-${{ matrix.suffix }}
