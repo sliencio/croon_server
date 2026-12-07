@@ -12,11 +12,11 @@
 
 ## 快速开始
 
-服务端首次启动时会在「刮削插件」中注册「LRCLIB 歌曲」，初始状态为停用。管理员可以手动启用后再发起歌词刮削。其他在线来源可作为独立插件上传。「刮削插件」也支持停用、删除和替换 WASM，已有插件及其设置在升级后保留。
+服务端不自带任何刮削插件。管理员可以在「刮削插件」上传自定义 `.wasm`，也可以上传已签名的官方 `.croonplugin`。「刮削插件」支持停用、删除和替换 WASM，已有插件及其设置在升级后保留。
 
 使用支持官方插件的 Croon Server 发行包时，解包组件随服务端一起安装。管理员从[刮削器下载页](https://github.com/sliencio/croon_scraper_releases/releases)下载所需的 `.croonplugin`，再到「刮削插件」上传。自定义插件可以直接上传 `.wasm`。
 
-自行构建服务端时，Linux 需要用 `CGO_ENABLED=1` 构建才能加载官方解包器。发行构建将动态库放在服务端可执行文件旁，也可通过 `CROON_PLUGIN_UNPACKER` 指定路径。自定义 `.wasm` 可继续用于纯 Go 构建。
+自行构建服务端时，Linux 需要用 `CGO_ENABLED=1` 构建才能加载官方解包器。发行构建将动态库放在服务端可执行文件旁，也可通过 `CROON_PLUGIN_UNPACKER` 指定路径。自定义 `.wasm` 可继续用于纯 Go 构建。正式发行构建通过仓库变量 `CROON_UNPACKER_REPO` 和 `CROON_UNPACKER_TAG` 从公开 Release 下载解包器；不配置时产物不含官方插件支持。
 
 ### 本地（Windows / macOS）
 
@@ -70,7 +70,7 @@ scripts\build_fnos_x86.bat 0.1.20
 
 省略版本时，脚本取当前提交可达的最新正式标签，将补丁版本加一。产物为 `dist/croon-server_<版本>_x86_64.fpk`，可在飞牛应用中心手动安装。
 
-脚本使用 Windows 原生工具交叉编译 Linux x86_64 服务端，无需 WSL 或 Docker。首次运行会缓存官方 fnpack 和 Release 中的 Linux ffprobe。Go 版本过旧时会下载符合 `server/go.mod` 要求的 Windows SDK，也可用 `CROON_GO` 指定自己的 `go.exe`。下载私有 Release 资产时使用 GitHub 登录凭据，也可通过环境变量 `GH_TOKEN` 提供拥有该仓库读取权限的令牌。
+脚本使用 Windows 原生工具交叉编译 Linux x86_64 服务端，无需 WSL 或 Docker。首次运行会缓存官方 fnpack 和 Release 中的 Linux ffprobe。Go 版本过旧时会下载符合 `server/go.mod` 要求的 Windows SDK，也可用 `CROON_GO` 指定自己的 `go.exe`。下载 Release 资产时使用 GitHub 登录凭据，也可通过环境变量 `GH_TOKEN` 提供令牌。
 
 ### OpenWrt
 
