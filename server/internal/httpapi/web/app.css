@@ -956,8 +956,24 @@ main {
   white-space: normal;
 }
 .plugin-drop-zone > span { pointer-events: none; }
-.plugin-drop-zone > span:empty { display: none; }
-.plugin-drop-zone > span + span { color: var(--text); }
+.plugin-drop-zone.has-file { border-color: var(--accent); background: var(--accent-soft); }
+.plugin-drop-zone.has-file .plugin-drop-hint { font-size: 12px; }
+.plugin-file-selection:not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+  color: var(--text);
+}
+.plugin-file-state {
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 12px;
+}
 .plugin-drop-zone:hover { border-color: var(--accent); }
 .plugin-drop-zone.is-dragging { border-color: var(--accent); background: var(--accent-soft); }
 
