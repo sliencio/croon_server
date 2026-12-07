@@ -62,26 +62,34 @@ jobs:
         working-directory: server
         env:
           CROON_UNPACKER_TAG: ${{ vars.CROON_UNPACKER_TAG }}
+          CROON_UNPACKER_REPO: ${{ vars.CROON_UNPACKER_REPO }}
         run: |
           set -euo pipefail
           out="$GITHUB_WORKSPACE/packaging/fpk/app/server"
           mkdir -p "$out"
           cgo=0
-          if [ -n "$CROON_UNPACKER_TAG" ]; then cgo=1; fi
+          if [ -n "$CROON_UNPACKER_TAG" ] && [ -n "$CROON_UNPACKER_REPO" ]; then cgo=1; fi
           CGO_ENABLED="$cgo" GOOS=linux GOARCH=${{ matrix.goarch }} \
             go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" \
             -o "$out/croon-server" ./cmd/reader
           file "$out/croon-server"
 
       - name: 获取固定版本的官方插件解包器
-        if: vars.CROON_UNPACKER_TAG != ''
+        if: vars.CROON_UNPACKER_TAG != '' && vars.CROON_UNPACKER_REPO != ''
         env:
-          GH_TOKEN: ${{ secrets.CROON_UNPACKER_READ_TOKEN || github.token }}
+          GH_TOKEN: ${{ github.token }}
+          CROON_UNPACKER_REPO: ${{ vars.CROON_UNPACKER_REPO }}
           CROON_UNPACKER_TAG: ${{ vars.CROON_UNPACKER_TAG }}
           TARGET_ARCH: ${{ matrix.goarch }}
         run: |
-          sh scripts/fetch_plugin_unpacker.sh "$CROON_UNPACKER_TAG" "linux-$TARGET_ARCH" \
-            packaging/fpk/app/server/croon-unpacker.so
+          set -euo pipefail
+          name="croon-unpacker-linux-$TARGET_ARCH.so"
+          tmp="$(mktemp -d)"
+          gh release download "$CROON_UNPACKER_TAG" --repo "$CROON_UNPACKER_REPO" --dir "$tmp" \
+            --pattern "$name" --pattern "$name.sha256"
+          (cd "$tmp" && sha256sum --check "$name.sha256")
+          install -m 0644 "$tmp/$name" packaging/fpk/app/server/croon-unpacker.so
+          rm -rf "$tmp"
 
       - name: Fetch bundled ffprobe
         env:
@@ -138,7 +146,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$RELEASE_BUILD" == true && ! -s packaging/fpk/app/server/croon-unpacker.so ]]; then
-            echo "::error::正式飞牛安装包缺少解包器，请配置 CROON_UNPACKER_TAG 并确认刮削器仓库的 Release 资产可下载"
+            echo "::error::正式飞牛安装包缺少解包器，请配置 CROON_UNPACKER_REPO / CROON_UNPACKER_TAG 并确认公开 Release 资产可下载"
             exit 1
           fi
           chmod +x packaging/fpk/app/server/croon-server packaging/fpk/cmd/*

@@ -40,15 +40,24 @@ jobs:
             type=raw,value=latest,enable={{is_default_branch}}
 
       - name: 获取固定版本的官方插件解包器
-        if: vars.CROON_UNPACKER_TAG != ''
+        if: vars.CROON_UNPACKER_TAG != '' && vars.CROON_UNPACKER_REPO != ''
         env:
-          GH_TOKEN: ${{ secrets.CROON_UNPACKER_READ_TOKEN || github.token }}
+          GH_TOKEN: ${{ github.token }}
+          CROON_UNPACKER_REPO: ${{ vars.CROON_UNPACKER_REPO }}
           CROON_UNPACKER_TAG: ${{ vars.CROON_UNPACKER_TAG }}
         run: |
           set -euo pipefail
+          mkdir -p server/.plugin-unpackers
           for arch in amd64 arm64; do
-            sh scripts/fetch_plugin_unpacker.sh "$CROON_UNPACKER_TAG" "linux-$arch-musl" \
-              "server/.plugin-unpackers/croon-unpacker-$arch.so"
+            name="croon-unpacker-linux-$arch-musl.so"
+            tmp="$(mktemp -d)"
+            gh release download "$CROON_UNPACKER_TAG" --repo "$CROON_UNPACKER_REPO" --dir "$tmp" \
+              --pattern "$name" --pattern "$name.sha256" --pattern "$name.OPENSSL-LICENSE.txt"
+            (cd "$tmp" && sha256sum --check "$name.sha256")
+            install -m 0644 "$tmp/$name" "server/.plugin-unpackers/croon-unpacker-$arch.so"
+            install -m 0644 "$tmp/$name.OPENSSL-LICENSE.txt" \
+              "server/.plugin-unpackers/croon-unpacker-$arch.so.OPENSSL-LICENSE.txt"
+            rm -rf "$tmp"
           done
 
       - name: 检查正式发行镜像已包含解包器
@@ -57,7 +66,7 @@ jobs:
           set -euo pipefail
           for arch in amd64 arm64; do
             if [ ! -s "server/.plugin-unpackers/croon-unpacker-$arch.so" ]; then
-              echo "::error::正式 Docker 镜像缺少 $arch 解包器，请配置 CROON_UNPACKER_TAG 并确认刮削器仓库的 Release 资产可下载"
+              echo "::error::正式 Docker 镜像缺少 $arch 解包器，请配置 CROON_UNPACKER_REPO / CROON_UNPACKER_TAG 并确认公开 Release 资产可下载"
               exit 1
             fi
           done

@@ -184,7 +184,7 @@ function Get-GitHubHeaders {
             if ($line) { $token = $line.Substring(9).Trim() }
         }
     }
-    if (-not $token) { throw '无法读取私有 Release。请先通过 Git 登录 GitHub，或设置 GH_TOKEN。' }
+    if (-not $token) { throw '无法读取 Release 资产。请先通过 Git 登录 GitHub，或设置 GH_TOKEN。' }
     return @{ Authorization = 'Bearer ' + $token; 'User-Agent' = 'Croon-fnOS-builder' }
 }
 
