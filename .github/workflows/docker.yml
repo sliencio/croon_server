@@ -42,7 +42,7 @@ jobs:
       - name: 获取固定版本的官方插件解包器
         if: vars.CROON_UNPACKER_TAG != ''
         env:
-          GH_TOKEN: ${{ secrets.CROON_UNPACKER_READ_TOKEN }}
+          GH_TOKEN: ${{ secrets.CROON_UNPACKER_READ_TOKEN || github.token }}
           CROON_UNPACKER_TAG: ${{ vars.CROON_UNPACKER_TAG }}
         run: |
           set -euo pipefail
@@ -57,7 +57,7 @@ jobs:
           set -euo pipefail
           for arch in amd64 arm64; do
             if [ ! -s "server/.plugin-unpackers/croon-unpacker-$arch.so" ]; then
-              echo "::error::正式 Docker 镜像缺少 $arch 解包器，请配置 CROON_UNPACKER_TAG 并确认私有产物可下载"
+              echo "::error::正式 Docker 镜像缺少 $arch 解包器，请配置 CROON_UNPACKER_TAG 并确认刮削器仓库的 Release 资产可下载"
               exit 1
             fi
           done

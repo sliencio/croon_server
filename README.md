@@ -34,7 +34,7 @@ powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 -Port 5000
 CROON_PORT=5000 ./scripts/dev.sh
 ```
 
-打开 <http://127.0.0.1:4966>，默认管理员 `admin / admin123`。**登录后立刻改密码。**
+打开 <http://127.0.0.1:4966>，默认管理员 `croon / croon123`。**登录后立刻改密码。**
 
 数据存在仓库根的 `data/`（已在 `.gitignore` 里），JWT 密钥首次启动生成后复用，重启不会掉登录。
 `--no-build` / `-NoBuild` 跳过编译直接启动上次的产物，改完代码去掉即可。
@@ -343,9 +343,15 @@ go test ./...
 
 - **不要给音频流设 `WriteTimeout`**，长连接会被掐断。
 - SQLite 开 WAL：读并发、写串行，不支持多实例共享同一库。
-- 生产必须设 `CROON_JWT_SECRET`。
+- 生产必须设 `CROON_JWT_SECRET`。留空也能启动，但每次重启都会随机生成，
+  所有登录失效；占位值 `change_me_in_production` 会被直接拒绝启动。
 - `secret.key` 丢失后，已存的 WebDAV 口令无法解密，需要重新填。
 - 转码缓存放在 `data/transcode` 和 `data/hls`，备份时自动跳过；可以随时清空。
+
+## 许可证
+
+MIT，见 [LICENSE](LICENSE)。发行包里附带的 ffmpeg / ffprobe / OpenSSL
+适用各自许可证，详见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
 
 ## 尚未实现
 
