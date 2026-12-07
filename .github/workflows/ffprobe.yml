@@ -113,9 +113,14 @@ jobs:
           mkdir -p src-offer
           sudo tar -xJf /tmp/ffmpeg.tar.xz -C src-offer
           src="/opt/alpine/build/ffmpeg-${FFMPEG_VERSION}"
-          config_mak="$src/ffbuild/config.mak"
-          [ -f "$config_mak" ] || config_mak="$src/config.mak"
-          sudo cp "$src/config.h" "$config_mak" \
+          config_mak="$(sudo find "$src" -name config.mak -type f | head -n 1)"
+          config_h="$(sudo find "$src" -maxdepth 1 -name config.h -type f | head -n 1)"
+          if [ -z "$config_mak" ] || [ -z "$config_h" ]; then
+            echo "源码目录缺少 config.h/config.mak："
+            sudo find "$src" -maxdepth 2 -name 'config*' -ls | head -20
+            exit 1
+          fi
+          sudo cp "$config_h" "$config_mak" \
             "src-offer/ffmpeg-${FFMPEG_VERSION}/"
           sudo cp scripts/build-ffprobe-musl.sh "src-offer/ffmpeg-${FFMPEG_VERSION}/build.sh"
           sudo tar -czf "dist/ffmpeg-${FFMPEG_VERSION}-src-ffprobe-${SUFFIX}.tar.gz" \
