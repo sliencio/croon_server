@@ -163,10 +163,10 @@ func (s *Server) scrapeMusic(ctx context.Context, track catalog.Track, work cata
 		}
 		src := plugin.Source{Plugin: p}
 		if p.Kind == catalog.PluginKindWasm {
-			src.Wasm, err = s.catalog.PluginWasm(ctx, p.ID)
+			src.Wasm, err = s.pluginWasm(ctx, p.ID)
 			if err != nil {
-				failures = append(failures, p.Name+": 无法读取插件文件")
-				logger.Warn("无法读取插件文件", "plugin", p.Name)
+				failures = append(failures, p.Name+": "+err.Error())
+				logger.Warn("无法读取插件文件", "plugin", p.Name, "err", err)
 				continue
 			}
 		}

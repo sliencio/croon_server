@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"croon/server/internal/catalog"
+	"croon/server/internal/officialplugin"
 	"croon/server/internal/plugin"
 )
 
@@ -80,11 +81,12 @@ func (s *Server) createPlugin(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, viewPlugin(p))
 }
 
-// createWasmPlugin 上传一个 WASM 插件：multipart/form-data，
-// 字段 name、config（可选，JSON 字符串）、file（.wasm 二进制）。
+const maxPluginUpload = catalog.MaxPluginWasm + officialplugin.MaxOverhead
+
+// createWasmPlugin 用表单上传自定义 WASM 或官方插件包。
 func (s *Server) createWasmPlugin(w http.ResponseWriter, r *http.Request) {
 	// 留 1MB 给表单其它字段，二进制本身由下面的 LimitReader 再卡一次。
-	r.Body = http.MaxBytesReader(baseResponseWriter(w), r.Body, catalog.MaxPluginWasm+(1<<20))
+	r.Body = http.MaxBytesReader(baseResponseWriter(w), r.Body, int64(maxPluginUpload)+(1<<20))
 	if err := r.ParseMultipartForm(8 << 20); err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request",
 			"expected multipart/form-data with a name and a file field")
@@ -105,25 +107,32 @@ func (s *Server) createWasmPlugin(w http.ResponseWriter, r *http.Request) {
 	}
 	defer file.Close()
 
-	binary, err := io.ReadAll(io.LimitReader(file, catalog.MaxPluginWasm+1))
+	binary, err := io.ReadAll(io.LimitReader(file, int64(maxPluginUpload)+1))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request", "could not read the uploaded file")
 		return
 	}
-	if len(binary) > catalog.MaxPluginWasm {
+	if len(binary) > maxPluginUpload {
 		writeError(w, http.StatusRequestEntityTooLarge, "too_large", "wasm module is too large")
 		return
 	}
-	if err := s.plugins.ValidateWasm(r.Context(), binary); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_wasm", err.Error())
+	manifest, ok := s.validatePluginUpload(w, r, binary)
+	if !ok {
 		return
 	}
 
-	p, err := s.catalog.CreateWasmPlugin(r.Context(), name, binary, config)
+	var p catalog.Plugin
+	if manifest.ID == "" {
+		p, err = s.catalog.CreateWasmPlugin(r.Context(), name, binary, config)
+	} else {
+		p, err = s.catalog.CreateOfficialPlugin(r.Context(), name, binary, config, manifest.ContentType, manifest.ID)
+	}
 	if err != nil {
 		switch {
 		case errors.Is(err, catalog.ErrInvalidWasm):
 			writeError(w, http.StatusBadRequest, "invalid_wasm", "file is not a wasm module")
+		case strings.Contains(err.Error(), "plugin_wasm.official_id"):
+			writeError(w, http.StatusConflict, "official_plugin_exists", "该官方插件已经安装，请替换现有插件文件")
 		case strings.Contains(err.Error(), "UNIQUE"):
 			writeError(w, http.StatusConflict, "name_taken", "a plugin with this name already exists")
 		default:
@@ -141,27 +150,35 @@ func (s *Server) replacePluginWasm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	r.Body = http.MaxBytesReader(baseResponseWriter(w), r.Body, catalog.MaxPluginWasm+1)
-	binary, err := io.ReadAll(io.LimitReader(r.Body, catalog.MaxPluginWasm+1))
+	r.Body = http.MaxBytesReader(baseResponseWriter(w), r.Body, int64(maxPluginUpload)+1)
+	binary, err := io.ReadAll(io.LimitReader(r.Body, int64(maxPluginUpload)+1))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request", "could not read the request body")
 		return
 	}
-	if len(binary) > catalog.MaxPluginWasm {
+	if len(binary) > maxPluginUpload {
 		writeError(w, http.StatusRequestEntityTooLarge, "too_large", "wasm module is too large")
 		return
 	}
-	if err := s.plugins.ValidateWasm(r.Context(), binary); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_wasm", err.Error())
+	manifest, ok := s.validatePluginUpload(w, r, binary)
+	if !ok {
 		return
 	}
 
-	err = s.catalog.ReplacePluginWasm(r.Context(), id, binary)
+	if manifest.ID == "" {
+		err = s.catalog.ReplacePluginWasm(r.Context(), id, binary)
+	} else {
+		err = s.catalog.ReplaceOfficialPlugin(r.Context(), id, binary, manifest.ID)
+	}
 	if errors.Is(err, catalog.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "not_found", "plugin does not exist")
 		return
 	}
 	if err != nil {
+		if errors.Is(err, catalog.ErrOfficialPluginIdentity) || strings.Contains(err.Error(), "plugin_wasm.official_id") {
+			writeError(w, http.StatusConflict, "official_plugin_identity", "官方插件只能用相同标识的官方包更新，且不能重复安装")
+			return
+		}
 		if errors.Is(err, catalog.ErrInvalidWasm) {
 			writeError(w, http.StatusBadRequest, "invalid_wasm", "file is not a wasm module")
 			return
@@ -170,6 +187,47 @@ func (s *Server) replacePluginWasm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "wasm_size": len(binary)})
+}
+
+func (s *Server) validatePluginUpload(w http.ResponseWriter, r *http.Request, binary []byte) (officialplugin.Manifest, bool) {
+	var manifest officialplugin.Manifest
+	wasm := binary
+	if officialplugin.IsPackage(binary) {
+		var err error
+		manifest, wasm, err = s.official.Open(binary, catalog.MaxPluginWasm)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_official_plugin", err.Error())
+			return manifest, false
+		}
+		defer clear(wasm)
+		if err := manifest.CheckServer(s.version); err != nil {
+			writeError(w, http.StatusBadRequest, "unsupported_official_plugin", err.Error())
+			return manifest, false
+		}
+	} else if len(binary) > catalog.MaxPluginWasm {
+		writeError(w, http.StatusRequestEntityTooLarge, "too_large", "wasm module is too large")
+		return manifest, false
+	}
+	if err := s.plugins.ValidateWasm(r.Context(), wasm); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_wasm", err.Error())
+		return manifest, false
+	}
+	return manifest, true
+}
+
+func (s *Server) pluginWasm(ctx context.Context, id int64) ([]byte, error) {
+	binary, err := s.catalog.PluginWasm(ctx, id)
+	if err != nil || !officialplugin.IsPackage(binary) {
+		return binary, err
+	}
+	manifest, wasm, err := s.official.Open(binary, catalog.MaxPluginWasm)
+	if err == nil {
+		if err := manifest.CheckServer(s.version); err != nil {
+			clear(wasm)
+			return nil, err
+		}
+	}
+	return wasm, err
 }
 
 // patchPlugin 改启用状态或配置。配置是插件自定义的 JSON，服务端不解释。
@@ -302,9 +360,9 @@ func (s *Server) scrapeWorkCandidates(ctx context.Context, work catalog.Work, so
 		}
 		src := plugin.Source{Plugin: p}
 		if p.Kind == catalog.PluginKindWasm {
-			bin, err := s.catalog.PluginWasm(ctx, p.ID)
+			bin, err := s.pluginWasm(ctx, p.ID)
 			if err != nil {
-				failures = append(failures, p.Name+": wasm binary is missing")
+				failures = append(failures, p.Name+": "+err.Error())
 				continue
 			}
 			src.Wasm = bin

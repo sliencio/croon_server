@@ -20,3 +20,4 @@ data/
 *.fpk
 
 /dist/
+/server/.plugin-unpackers/

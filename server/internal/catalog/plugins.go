@@ -20,6 +20,7 @@ const (
 
 // ErrInvalidWasm 表示上传的字节不是一个可执行的 wasm 模块。
 var ErrInvalidWasm = errors.New("invalid wasm module")
+var ErrOfficialPluginIdentity = errors.New("官方插件只能用相同标识的官方包更新")
 
 type Plugin struct {
 	ID            int64
@@ -148,12 +149,24 @@ func (r *Repo) CreatePlugin(ctx context.Context, name, baseURL, token string, ca
 // CreateWasmPlugin 注册一个 WASM 插件，并把二进制一起存进去。
 // 先校验魔数：真正的可执行性由 plugin 包负责，catalog 不引 wazero。
 func (r *Repo) CreateWasmPlugin(ctx context.Context, name string, binary []byte, config string) (Plugin, error) {
+	if err := checkWasmBytes(binary); err != nil {
+		return Plugin{}, err
+	}
+	return r.createWasmPlugin(ctx, name, binary, config, ContentAudiobook, "")
+}
+
+// CreateOfficialPlugin 保存已验签的加密包。
+func (r *Repo) CreateOfficialPlugin(ctx context.Context, name string, binary []byte, config, contentType, officialID string) (Plugin, error) {
+	if officialID == "" || (contentType != ContentAudiobook && contentType != ContentMusic) {
+		return Plugin{}, ErrOfficialPluginIdentity
+	}
+	return r.createWasmPlugin(ctx, name, binary, config, contentType, officialID)
+}
+
+func (r *Repo) createWasmPlugin(ctx context.Context, name string, binary []byte, config, contentType, officialID string) (Plugin, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return Plugin{}, errors.New("plugin name is required")
-	}
-	if err := checkWasmBytes(binary); err != nil {
-		return Plugin{}, err
 	}
 	config, err := normalizePluginConfig(config)
 	if err != nil {
@@ -167,10 +180,15 @@ func (r *Repo) CreateWasmPlugin(ctx context.Context, name string, binary []byte,
 	defer tx.Rollback()
 
 	id, err := insertWasmPlugin(ctx, tx, Plugin{
-		Name: name, Config: config, Enabled: true, ContentType: ContentAudiobook,
+		Name: name, Config: config, Enabled: true, ContentType: contentType,
 	}, binary)
 	if err != nil {
 		return Plugin{}, err
+	}
+	if officialID != "" {
+		if _, err := tx.ExecContext(ctx, `UPDATE plugin_wasm SET official_id = ? WHERE plugin_id = ?`, officialID, id); err != nil {
+			return Plugin{}, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return Plugin{}, err
@@ -178,7 +196,7 @@ func (r *Repo) CreateWasmPlugin(ctx context.Context, name string, binary []byte,
 
 	return Plugin{
 		ID: id, Name: name, Kind: PluginKindWasm, Config: config,
-		Capabilities: []string{"scrape"}, Enabled: true, WasmSize: int64(len(binary)),
+		Capabilities: []string{"scrape"}, Enabled: true, WasmSize: int64(len(binary)), ContentType: contentType,
 	}, nil
 }
 
@@ -206,6 +224,18 @@ func (r *Repo) ReplacePluginWasm(ctx context.Context, id int64, binary []byte) e
 	if err := checkWasmBytes(binary); err != nil {
 		return err
 	}
+	return r.replacePluginBinary(ctx, id, binary, "")
+}
+
+// ReplaceOfficialPlugin 保存已验签的更新包，兼容从旧版 WASM 迁移。
+func (r *Repo) ReplaceOfficialPlugin(ctx context.Context, id int64, binary []byte, officialID string) error {
+	if officialID == "" {
+		return ErrOfficialPluginIdentity
+	}
+	return r.replacePluginBinary(ctx, id, binary, officialID)
+}
+
+func (r *Repo) replacePluginBinary(ctx context.Context, id int64, binary []byte, officialID string) error {
 
 	p, err := r.GetPlugin(ctx, id)
 	if err != nil {
@@ -216,13 +246,21 @@ func (r *Repo) ReplacePluginWasm(ctx context.Context, id int64, binary []byte) e
 	}
 
 	res, err := r.db.ExecContext(ctx,
-		`UPDATE plugin_wasm SET binary = ?, size = ?, updated_at = ? WHERE plugin_id = ?`,
-		binary, len(binary), nowISO(), id)
+		`UPDATE plugin_wasm SET binary = ?, size = ?, updated_at = ?, official_id = NULLIF(?, '')
+		 WHERE plugin_id = ? AND (official_id IS NULL OR official_id = ?)`,
+		binary, len(binary), nowISO(), officialID, id, officialID)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrNotFound
+		var exists bool
+		if err := r.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM plugin_wasm WHERE plugin_id = ?)`, id).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			return ErrNotFound
+		}
+		return ErrOfficialPluginIdentity
 	}
 	return nil
 }
