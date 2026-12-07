@@ -49,7 +49,14 @@ func TestOfficialPluginNativeRoundTrip(t *testing.T) {
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("安装状态码 %d，%+v", resp.StatusCode, decode[map[string]any](t, resp))
 	}
-	plugin := decode[struct{ ID int64 }](t, resp)
+	plugin := decode[struct {
+		ID              int64
+		OfficialID      string `json:"official_id"`
+		OfficialVersion string `json:"official_version"`
+	}](t, resp)
+	if plugin.OfficialID != "croon-integration" || plugin.OfficialVersion != "v1.0.0" {
+		t.Fatalf("官方插件元数据异常：%+v", plugin)
+	}
 	if resp := uploadWasmPlugin(t, h, token, "重复包", "", pkg); resp.StatusCode != http.StatusConflict {
 		t.Fatalf("重复包状态码 %d", resp.StatusCode)
 	}
@@ -73,6 +80,24 @@ func TestOfficialPluginNativeRoundTrip(t *testing.T) {
 	replace(pack("another-plugin", "v1.0.0", "audiobook"), http.StatusConflict)
 	nextPkg := pack("croon-integration", "v1.1.0", "audiobook")
 	replace(nextPkg, http.StatusOK)
+	listed := decode[struct {
+		Plugins []struct {
+			ID              int64  `json:"id"`
+			OfficialVersion string `json:"official_version"`
+		} `json:"plugins"`
+	}](t, h.doJSON(t, http.MethodGet, "/plugins", nil, token))
+	var found bool
+	for _, item := range listed.Plugins {
+		if item.ID == plugin.ID {
+			found = true
+			if item.OfficialVersion != "v1.1.0" {
+				t.Fatalf("替换后官方版本异常：%q", item.OfficialVersion)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("插件列表里找不到官方插件")
+	}
 	stored, err := h.cat.PluginWasm(context.Background(), plugin.ID)
 	if err != nil || !bytes.Equal(stored, nextPkg) || bytes.Contains(stored, wasm) {
 		t.Fatalf("落盘内容不是加密包：%v", err)

@@ -21,6 +21,7 @@ const (
 // ErrInvalidWasm 表示上传的字节不是一个可执行的 wasm 模块。
 var ErrInvalidWasm = errors.New("invalid wasm module")
 var ErrOfficialPluginIdentity = errors.New("官方插件只能用相同标识的官方包更新")
+var ErrOfficialContentType = errors.New("官方插件的适用类型由插件包决定，不能修改")
 
 type Plugin struct {
 	ID            int64
@@ -33,6 +34,10 @@ type Plugin struct {
 	Enabled       bool
 	ContentType   string
 	ScrapeDefault bool
+	// OfficialID 非空表示这是官方加密包，来自包内清单；自建裸 WASM 为空。
+	// OfficialVersion 是清单里的插件版本，用于显示和升级排查。
+	OfficialID      string
+	OfficialVersion string
 	// WasmSize 是二进制大小，0 表示没有上传过（列表里只看这个，不读 BLOB）。
 	WasmSize  int64
 	LastSeen  *string
@@ -54,6 +59,7 @@ func scanPlugins(rows interface {
 		if err := rows.Scan(
 			&p.ID, &p.Name, &p.BaseURL, &p.Token, &caps, &enabled,
 			&lastSeen, &p.CreatedAt, &p.Kind, &p.Config, &wasmSize, &p.ContentType, &p.ScrapeDefault,
+			&p.OfficialID, &p.OfficialVersion,
 		); err != nil {
 			return nil, err
 		}
@@ -73,7 +79,9 @@ func scanPlugins(rows interface {
 }
 
 const pluginColumns = `id, name, base_url, token, capabilities, enabled, last_seen, created_at, kind, config,
-	COALESCE((SELECT size FROM plugin_wasm w WHERE w.plugin_id = plugins.id), 0), content_type, scrape_default`
+	COALESCE((SELECT size FROM plugin_wasm w WHERE w.plugin_id = plugins.id), 0), content_type, scrape_default,
+	COALESCE((SELECT official_id FROM plugin_wasm w WHERE w.plugin_id = plugins.id), ''),
+	COALESCE((SELECT official_version FROM plugin_wasm w WHERE w.plugin_id = plugins.id), '')`
 
 func (r *Repo) ListPlugins(ctx context.Context) ([]Plugin, error) {
 	rows, err := r.db.QueryContext(ctx,
@@ -152,18 +160,19 @@ func (r *Repo) CreateWasmPlugin(ctx context.Context, name string, binary []byte,
 	if err := checkWasmBytes(binary); err != nil {
 		return Plugin{}, err
 	}
-	return r.createWasmPlugin(ctx, name, binary, config, ContentAudiobook, "")
+	return r.createWasmPlugin(ctx, name, binary, config, ContentAudiobook, "", "")
 }
 
-// CreateOfficialPlugin 保存已验签的加密包。
-func (r *Repo) CreateOfficialPlugin(ctx context.Context, name string, binary []byte, config, contentType, officialID string) (Plugin, error) {
-	if officialID == "" || (contentType != ContentAudiobook && contentType != ContentMusic) {
+// CreateOfficialPlugin 保存已验签的加密包，并记录清单里的标识和版本。
+func (r *Repo) CreateOfficialPlugin(ctx context.Context, name string, binary []byte, config, contentType, officialID, officialVersion string) (Plugin, error) {
+	if officialID == "" || officialVersion == "" ||
+		(contentType != ContentAudiobook && contentType != ContentMusic) {
 		return Plugin{}, ErrOfficialPluginIdentity
 	}
-	return r.createWasmPlugin(ctx, name, binary, config, contentType, officialID)
+	return r.createWasmPlugin(ctx, name, binary, config, contentType, officialID, officialVersion)
 }
 
-func (r *Repo) createWasmPlugin(ctx context.Context, name string, binary []byte, config, contentType, officialID string) (Plugin, error) {
+func (r *Repo) createWasmPlugin(ctx context.Context, name string, binary []byte, config, contentType, officialID, officialVersion string) (Plugin, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return Plugin{}, errors.New("plugin name is required")
@@ -186,7 +195,9 @@ func (r *Repo) createWasmPlugin(ctx context.Context, name string, binary []byte,
 		return Plugin{}, err
 	}
 	if officialID != "" {
-		if _, err := tx.ExecContext(ctx, `UPDATE plugin_wasm SET official_id = ? WHERE plugin_id = ?`, officialID, id); err != nil {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE plugin_wasm SET official_id = ?, official_version = ? WHERE plugin_id = ?`,
+			officialID, officialVersion, id); err != nil {
 			return Plugin{}, err
 		}
 	}
@@ -197,6 +208,7 @@ func (r *Repo) createWasmPlugin(ctx context.Context, name string, binary []byte,
 	return Plugin{
 		ID: id, Name: name, Kind: PluginKindWasm, Config: config,
 		Capabilities: []string{"scrape"}, Enabled: true, WasmSize: int64(len(binary)), ContentType: contentType,
+		OfficialID: officialID, OfficialVersion: officialVersion,
 	}, nil
 }
 
@@ -224,18 +236,18 @@ func (r *Repo) ReplacePluginWasm(ctx context.Context, id int64, binary []byte) e
 	if err := checkWasmBytes(binary); err != nil {
 		return err
 	}
-	return r.replacePluginBinary(ctx, id, binary, "")
+	return r.replacePluginBinary(ctx, id, binary, "", "")
 }
 
 // ReplaceOfficialPlugin 保存已验签的更新包，兼容从旧版 WASM 迁移。
-func (r *Repo) ReplaceOfficialPlugin(ctx context.Context, id int64, binary []byte, officialID string) error {
-	if officialID == "" {
+func (r *Repo) ReplaceOfficialPlugin(ctx context.Context, id int64, binary []byte, officialID, officialVersion string) error {
+	if officialID == "" || officialVersion == "" {
 		return ErrOfficialPluginIdentity
 	}
-	return r.replacePluginBinary(ctx, id, binary, officialID)
+	return r.replacePluginBinary(ctx, id, binary, officialID, officialVersion)
 }
 
-func (r *Repo) replacePluginBinary(ctx context.Context, id int64, binary []byte, officialID string) error {
+func (r *Repo) replacePluginBinary(ctx context.Context, id int64, binary []byte, officialID, officialVersion string) error {
 
 	p, err := r.GetPlugin(ctx, id)
 	if err != nil {
@@ -246,9 +258,10 @@ func (r *Repo) replacePluginBinary(ctx context.Context, id int64, binary []byte,
 	}
 
 	res, err := r.db.ExecContext(ctx,
-		`UPDATE plugin_wasm SET binary = ?, size = ?, updated_at = ?, official_id = NULLIF(?, '')
+		`UPDATE plugin_wasm SET binary = ?, size = ?, updated_at = ?, official_id = NULLIF(?, ''),
+			official_version = NULLIF(?, '')
 		 WHERE plugin_id = ? AND (official_id IS NULL OR official_id = ?)`,
-		binary, len(binary), nowISO(), officialID, id, officialID)
+		binary, len(binary), nowISO(), officialID, officialVersion, id, officialID)
 	if err != nil {
 		return err
 	}
@@ -299,6 +312,10 @@ func (r *Repo) UpdatePlugin(ctx context.Context, id int64, patch PluginPatch) (P
 		}
 		ct := p.ContentType
 		if patch.ContentType != nil {
+			// 官方包的适用类型写在签名清单里，改库会和清单对不上。
+			if p.OfficialID != "" && *patch.ContentType != p.ContentType {
+				return Plugin{}, ErrOfficialContentType
+			}
 			ct = *patch.ContentType
 		}
 		if ct != ContentAudiobook && ct != ContentMusic {
