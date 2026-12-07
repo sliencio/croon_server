@@ -3191,15 +3191,19 @@ async function loadPlugins() {
     const detail = p.kind === 'wasm'
       ? `WASM · ${Math.max(1, Math.round(p.wasm_size / 1024))} KB`
       : `HTTP · ${esc(p.base_url)}`;
+    const official = p.official_id
+      ? `<span class="plugin-badge" title="${htmlText("官方加密包")}">${htmlText("官方")}${p.official_version ? ` · ${htmlText(p.official_version)}` : ''}</span>`
+      : '';
+    const typeLocked = p.official_id ? ' disabled' : '';
     return `
       <article class="management-card">
         <div class="management-card-main">
-          <div class="management-card-info"><strong>${esc(p.name)}</strong>
+          <div class="management-card-info"><strong>${esc(p.name)}</strong>${official}
             <div class="management-path muted">${detail}</div>
             <div class="management-meta muted">${p.enabled ? tr("已启用") : tr("已停用")}</div>
           </div>
           <div class="management-actions">
-            <select data-type-plugin="${p.id}" aria-label="${htmlText("插件适用类型")}"><option value="audiobook"${p.content_type === 'audiobook' ? ' selected' : ''}>${htmlText("有声书")}</option><option value="music"${p.content_type === 'music' ? ' selected' : ''}>${htmlText("音乐")}</option></select>
+            <select data-type-plugin="${p.id}"${typeLocked} aria-label="${htmlText("插件适用类型")}"><option value="audiobook"${p.content_type === 'audiobook' ? ' selected' : ''}>${htmlText("有声书")}</option><option value="music"${p.content_type === 'music' ? ' selected' : ''}>${htmlText("音乐")}</option></select>
             <label><input type="radio" name="default-${p.content_type}" data-default-plugin="${p.id}"${p.scrape_default ? ' checked' : ''}> ${htmlText("默认")}</label>
             <details class="row-actions"><summary>${htmlText("更多")}</summary>
               <div class="row-action-menu">
