@@ -19,17 +19,19 @@ import (
 )
 
 type pluginView struct {
-	ID            int64           `json:"id"`
-	Name          string          `json:"name"`
-	Kind          string          `json:"kind"`
-	BaseURL       string          `json:"base_url"`
-	Config        json.RawMessage `json:"config"`
-	Capabilities  []string        `json:"capabilities"`
-	Enabled       bool            `json:"enabled"`
-	ContentType   string          `json:"content_type"`
-	ScrapeDefault bool            `json:"scrape_default"`
-	WasmSize      int64           `json:"wasm_size"`
-	LastSeen      *string         `json:"last_seen"`
+	ID              int64           `json:"id"`
+	Name            string          `json:"name"`
+	Kind            string          `json:"kind"`
+	BaseURL         string          `json:"base_url"`
+	Config          json.RawMessage `json:"config"`
+	Capabilities    []string        `json:"capabilities"`
+	Enabled         bool            `json:"enabled"`
+	ContentType     string          `json:"content_type"`
+	ScrapeDefault   bool            `json:"scrape_default"`
+	OfficialID      string          `json:"official_id,omitempty"`
+	OfficialVersion string          `json:"official_version,omitempty"`
+	WasmSize        int64           `json:"wasm_size"`
+	LastSeen        *string         `json:"last_seen"`
 }
 
 func viewPlugin(p catalog.Plugin) pluginView {
@@ -45,6 +47,7 @@ func viewPlugin(p catalog.Plugin) pluginView {
 		ID: p.ID, Name: p.Name, Kind: kind, BaseURL: p.BaseURL,
 		Config: cfg, Capabilities: p.Capabilities, Enabled: p.Enabled,
 		WasmSize: p.WasmSize, LastSeen: p.LastSeen, ContentType: p.ContentType, ScrapeDefault: p.ScrapeDefault,
+		OfficialID: p.OfficialID, OfficialVersion: p.OfficialVersion,
 	}
 }
 
@@ -125,7 +128,7 @@ func (s *Server) createWasmPlugin(w http.ResponseWriter, r *http.Request) {
 	if manifest.ID == "" {
 		p, err = s.catalog.CreateWasmPlugin(r.Context(), name, binary, config)
 	} else {
-		p, err = s.catalog.CreateOfficialPlugin(r.Context(), name, binary, config, manifest.ContentType, manifest.ID)
+		p, err = s.catalog.CreateOfficialPlugin(r.Context(), name, binary, config, manifest.ContentType, manifest.ID, manifest.Version)
 	}
 	if err != nil {
 		switch {
@@ -168,7 +171,7 @@ func (s *Server) replacePluginWasm(w http.ResponseWriter, r *http.Request) {
 	if manifest.ID == "" {
 		err = s.catalog.ReplacePluginWasm(r.Context(), id, binary)
 	} else {
-		err = s.catalog.ReplaceOfficialPlugin(r.Context(), id, binary, manifest.ID)
+		err = s.catalog.ReplaceOfficialPlugin(r.Context(), id, binary, manifest.ID, manifest.Version)
 	}
 	if errors.Is(err, catalog.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "not_found", "plugin does not exist")
@@ -256,6 +259,10 @@ func (s *Server) patchPlugin(w http.ResponseWriter, r *http.Request) {
 	p, err := s.catalog.UpdatePlugin(r.Context(), id, patch)
 	if errors.Is(err, catalog.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "not_found", "plugin does not exist")
+		return
+	}
+	if errors.Is(err, catalog.ErrOfficialContentType) {
+		writeError(w, http.StatusConflict, "official_plugin_content_type", err.Error())
 		return
 	}
 	if err != nil {

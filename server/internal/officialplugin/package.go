@@ -20,6 +20,7 @@ const MaxOverhead = len(magic) + 4 + maxManifest + cryptoSize
 
 type Manifest struct {
 	ID          string `json:"id"`
+	Version     string `json:"version"`
 	ContentType string `json:"content_type"`
 	MinServer   string `json:"min_server"`
 }
