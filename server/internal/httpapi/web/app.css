@@ -1537,23 +1537,6 @@ main {
   background-color: var(--panel-3);
   text-overflow: ellipsis;
 }
-.library-search-open { min-width: 36px; }
-.library-search-open svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; }
-.library-search-open.search-filtered { color: var(--accent); }
-.library-search-dialog {
-  position: fixed;
-  inset: min(18vh, 140px) 0 auto;
-  width: min(440px, calc(100% - 32px));
-  margin: 0 auto;
-  padding: 0;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--panel);
-  background: color-mix(in srgb, var(--panel) 75%, transparent);
-  backdrop-filter: blur(18px);
-}
-.library-search-dialog::backdrop { background: #0004; }
-.library-search-dialog input { width: 100%; min-height: 48px; border: 0; background: transparent; }
 #music-results { margin-top: 12px; }
 .music-playlist-actions { margin-bottom: 8px; }
 .music-playlist-actions button { padding-inline: 4px; }
@@ -1672,10 +1655,13 @@ main {
 
 /* 书库筛选、最近收听和插件说明 */
 .library-heading { flex-direction: row; justify-content: space-between; align-items: center; }
-.library-mode { width: auto; max-width: 46%; background-color: transparent; }
+/* 窄屏上三个胶囊放不进一行，让标题和切换器各占一行。 */
+@media (max-width: 600px) {
+  .library-heading { flex-direction: column; align-items: stretch; }
+  .library-heading .mode-switch { width: 100%; }
+}
 .book-library-toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; }
 .book-library-toolbar #shelf-source { width: auto; }
-.book-library-toolbar .library-search-open { margin-inline-start: auto; }
 .library-book-grid .card-body { justify-items: center; grid-template-columns: minmax(0, 1fr); }
 .library-book-grid .card-title { width: 100%; text-align: center; font-weight: 500; }
 .library-book-grid .card-meta { display: none; }
