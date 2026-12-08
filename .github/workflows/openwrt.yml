@@ -1,23 +1,14 @@
 name: OpenWrt
 
 on:
+  # 只在打标签和手动触发时打包；日常提交和 PR 不跑，省 Actions 分钟数。
   push:
-    branches: [main]
     tags: ['v[0-9]+.[0-9]+.[0-9]+']
-    paths:
-      - '.github/workflows/openwrt.yml'
-      - 'packaging/openwrt/**'
-      - 'scripts/package_openwrt.sh'
-      - 'server/go.mod'
-      - 'server/go.sum'
-  pull_request:
-    paths:
-      - '.github/workflows/openwrt.yml'
-      - 'packaging/openwrt/**'
-      - 'scripts/package_openwrt.sh'
-      - 'server/go.mod'
-      - 'server/go.sum'
   workflow_dispatch:
+
+concurrency:
+  group: openwrt-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 permissions:
   contents: write

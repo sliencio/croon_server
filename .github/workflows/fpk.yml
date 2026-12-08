@@ -15,7 +15,8 @@ on:
 
 concurrency:
   group: fpk-${{ github.ref }}
-  cancel-in-progress: false
+  # 标签发布不能被后来的运行打断；手动触发可以互相覆盖。
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 permissions:
   contents: write
