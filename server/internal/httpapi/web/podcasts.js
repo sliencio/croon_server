@@ -2,6 +2,9 @@
 
 let podcastPlayback;
 let podcastPage;
+// 当前播客页的订阅和搜索词，顶栏搜索框切换回播客时要能还原。
+let podcastFeedID = 0;
+let podcastQuery = '';
 
 function closePodcastPlayback() {
   podcastPlayback?.close();
@@ -74,9 +77,11 @@ function playPodcast(episode, queue = []) {
   player.showModal();
 }
 
-async function loadPodcasts(feedID = 0, offset = 0) {
+async function loadPodcasts(feedID = 0, offset = 0, q = '') {
   const render = {};
   podcastPage = render;
+  podcastFeedID = feedID;
+  podcastQuery = q;
   const limit = 30;
   const queue = feedID === 'queue';
   const endpoint = queue ? '/podcast-queue' : feedID ? `/podcasts/${feedID}/episodes` : '/podcasts/episodes';
@@ -85,6 +90,11 @@ async function loadPodcasts(feedID = 0, offset = 0) {
     feedID === 0 && offset === 0 ? api('/podcasts/episodes?view=continue&limit=5') : null,
   ]);
   if (podcastPage !== render) return;
+  // 服务端没有节目搜索接口，这里按标题在当前这批节目里过滤。
+  const needle = q.toLocaleLowerCase();
+  const visible = needle
+    ? episodes.filter(ep => `${ep.title || ''} ${ep.feed_title || ''}`.toLocaleLowerCase().includes(needle))
+    : episodes;
   const root = $('#view-podcasts');
   const feed = feeds.find(item => item.id === feedID);
   root.innerHTML = `${libraryHeading("podcasts")}
@@ -119,7 +129,7 @@ async function loadPodcasts(feedID = 0, offset = 0) {
     </section>` : ''}
     <section class="panel">
       <h2>${htmlText(queue ? "播放队列" : feed ? "节目" : "最新节目")}</h2>
-      ${episodes.length ? episodes.map(ep => `<div class="row podcast-episode" data-episode="${ep.id}">
+      ${visible.length ? visible.map(ep => `<div class="row podcast-episode" data-episode="${ep.id}">
         <div class="grow"><strong>${esc(ep.title || tr("未命名节目"))}</strong>
           <p class="muted">${[!feed && ep.feed_title, ep.published && new Date(ep.published).toLocaleDateString(),
             ep.offset_seconds && !ep.finished && fmtDur(ep.offset_seconds * 1000)].filter(Boolean).map(esc).join(' · ')}</p></div>
@@ -131,10 +141,10 @@ async function loadPodcasts(feedID = 0, offset = 0) {
             <button data-queue>${htmlText(ep.queued_at ? "移出队列" : "加入队列")}</button>
           </div>
         </details>
-      </div>`).join('') : `<p class="muted">${htmlText(queue ? "队列为空" : "暂无节目")}</p>`}
+      </div>`).join('') : `<p class="muted">${htmlText(needle ? "没有匹配的节目" : queue ? "队列为空" : "暂无节目")}</p>`}
       <div class="row">
         ${offset > 0 ? `<button data-offset="${Math.max(0, offset - limit)}">${htmlText("上一页")}</button>` : ''}
-        ${episodes.length === limit ? `<button data-offset="${offset + limit}">${htmlText("下一页")}</button>` : ''}
+        ${!needle && episodes.length === limit ? `<button data-offset="${offset + limit}">${htmlText("下一页")}</button>` : ''}
       </div>
     </section>`;
   async function act(button, callback, nextFeed = feedID, nextOffset = offset) {
@@ -179,7 +189,7 @@ async function loadPodcasts(feedID = 0, offset = 0) {
     };
   }
   $$('[data-episode]', root).forEach((row, index) => {
-    const ep = episodes[index];
+    const ep = visible[index];
     const url = `/podcast-episodes/${ep.id}`;
     $('[data-play]', row)?.addEventListener('click', () => playPodcast(ep, queue ? episodes : []));
     $('[data-download]', row)?.addEventListener('click', e => act(e.currentTarget, () => api(url + '/download', {method: 'POST'})));

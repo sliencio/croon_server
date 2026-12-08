@@ -294,10 +294,16 @@ function showView(name, params = {}) {
   if (name !== 'logs') stopLogFollow();
 
   // 搜索只对内容页有意义：设置、管理、日志、诊断这些页面不该常驻一个搜索框。
-  // 播客保留搜索框，避免切换内容类型时顶栏高度变化造成页面跳动。
+  // 媒体库和播客都保留搜索框，切换内容类型时顶栏高度保持一致。
   const search = $('#search');
-  const searchable = !['shelf', 'library', 'plugins', 'admin', 'logs', 'diagnostics'].includes(name);
+  const searchable = !['library', 'plugins', 'admin', 'logs', 'diagnostics'].includes(name);
   search.hidden = !searchable;
+  // 回到媒体库时把输入框回填成当前内容类型正在用的搜索词。
+  if (name === 'shelf') {
+    search.value = (state.contentType === 'music' ? state.musicQuery : state.shelfQuery) || '';
+  } else if (name === 'podcasts') {
+    search.value = podcastQuery || '';
+  }
   // 没有搜索栏的页面，吸顶标题要贴到最顶部，否则会留一条缝让内容钻出来。
   document.body.classList.toggle('no-topbar', !searchable);
   if (!searchable && document.activeElement === search) search.blur();
@@ -482,8 +488,8 @@ function modeSwitch() {
 function libraryHeading(selected = state.contentType) {
   const types = [['audiobook', "有声书"], ['music', "音乐"], ['podcasts', "播客"]];
   return `<div class="page-heading library-heading"><h1>${htmlText("媒体库")}</h1>
-    <select class="library-mode" aria-label="${htmlText("内容类型")}">${types.map(([type, label]) =>
-      `<option value="${type}"${type === selected ? ' selected' : ''}>${htmlText(label)}</option>`).join('')}</select>
+    <div class="mode-switch" role="group" aria-label="${htmlText("内容类型")}">${types.map(([type, label]) =>
+      `<button type="button" data-mode="${type}" class="${type === selected ? 'active' : ''}" aria-pressed="${type === selected}">${htmlText(label)}</button>`).join('')}</div>
   </div>`;
 }
 
@@ -501,7 +507,6 @@ function bindMode(root, load) {
   $$('[data-mode]', root).forEach(button => button.addEventListener('click', () => {
     if (button.getAttribute('aria-pressed') !== 'true') selectMode(button.dataset.mode);
   }));
-  $('.library-mode', root)?.addEventListener('change', event => selectMode(event.target.value));
 }
 
 async function loadHome() {
@@ -600,48 +605,15 @@ function bindSearch(input, update, delay) {
   return cancel;
 }
 
-function librarySearchButton(query) {
-  return `<button type="button" class="library-search-open${query ? ' search-filtered' : ''}" aria-label="${htmlText("搜索")}" title="${htmlText("搜索")}" aria-haspopup="dialog"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg></button>`;
-}
-
-function librarySearchDialog(query, hint) {
-  return `<dialog class="library-search-dialog" aria-label="${htmlText("搜索")}">
-    <form><input type="search" value="${esc(query)}" placeholder="${esc(hint)}" aria-label="${esc(hint)}" autofocus></form>
-  </dialog>`;
-}
-
-function bindLibrarySearch(root, apply, { live = false } = {}) {
-  const dialog = $('.library-search-dialog', root);
-  const input = $('input', dialog);
-  const trigger = $('.library-search-open', root);
-  const run = value => {
-    trigger.classList.toggle('search-filtered', Boolean(value));
-    return apply(value, input);
-  };
-  const cancel = live ? bindSearch(input, run, 350) : () => {};
-  trigger.addEventListener('click', () => dialog.showModal());
-  dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close(); });
-  $('form', dialog).addEventListener('submit', event => {
-    event.preventDefault();
-    if (!live) Promise.resolve(run(input.value.trim())).catch(ex => toast(ex.message));
-    dialog.close();
-  });
-  if (live) dialog.addEventListener('close', () => {
-    cancel();
-    Promise.resolve(run(input.value.trim())).catch(ex => toast(ex.message));
-  });
-  return { input, cancel };
-}
-
-async function loadMusicLibrary(tab = state.musicTab || 'songs', artist = null, search = null) {
+async function loadMusicLibrary(tab = state.musicTab || 'songs', artist = null) {
   state.musicTab = tab;
   const request = ++musicLibraryRequest;
   const root = $('#view-shelf');
   const q = state.musicQuery || '';
-  const sources = search ? [] : (await api('/library/sources')).sources
+  const sources = (await api('/library/sources')).sources
     .filter(source => source.content_type === 'music');
   if (request !== musicLibraryRequest || state.contentType !== 'music') return;
-  if (!search && tab !== 'playlists' && !sources.some(source => String(source.id) === state.musicSource)) {
+  if (tab !== 'playlists' && !sources.some(source => String(source.id) === state.musicSource)) {
     state.musicSource = '';
   }
   const source = state.musicSource;
@@ -659,14 +631,12 @@ async function loadMusicLibrary(tab = state.musicTab || 'songs', artist = null, 
     data = playlists.filter(list => list.title.toLocaleLowerCase().includes(q.toLocaleLowerCase()));
   }
   if (state.contentType !== 'music' || request !== musicLibraryRequest) return;
-  if (search && (!search.isConnected || root.hidden || search.value.trim() !== q)) return;
 
   const names = { songs: "歌曲", albums: "专辑", artists: "歌手", playlists: "歌单" };
   const headings = { albums: "全部专辑", artists: "全部歌手" };
   const counts = { songs: "{0} 首歌曲", albums: "{0} 张专辑", artists: "{0} 位歌手" };
   const activeTab = artist === null ? tab : 'artists';
   const heading = artist === null ? headings[tab] && tr(headings[tab]) : artist || tr("未知歌手");
-  const searchHint = tab === 'playlists' ? tr("歌单名称") : tr("搜索歌曲、专辑或歌手");
   const content = {
     songs: () => songsHTML(data),
     albums: () => `<div class="album-grid">${data.map(albumCardHTML).join('')}</div>`,
@@ -678,35 +648,21 @@ async function loadMusicLibrary(tab = state.musicTab || 'songs', artist = null, 
       ${tab === 'playlists' ? `<div class="music-playlist-actions"><button id="create-music-playlist" type="button" class="ghost"><span aria-hidden="true">＋</span>${htmlText("新建歌单")}</button></div>` : ''}
       ${data.length ? content[tab]() : `<p class="empty${tab === 'playlists' ? ' music-playlist-empty' : ' compact-empty'}">${htmlText("暂无内容")}</p>`}
     </div>`;
-  if (search) {
-    $('#music-results', root).innerHTML = resultsHTML;
-  } else {
-    root.innerHTML = `${libraryHeading()}
+  root.innerHTML = `${libraryHeading()}
       <div class="music-tabs music-library-toolbar" role="group" aria-label="${htmlText("音乐库")}">
         ${sources.length ? `<select id="music-source" aria-label="${htmlText("媒体源")}"${tab === 'playlists' ? ' disabled' : ''}><option value="">${htmlText("全部")}</option>${sources.map(item => `<option value="${item.id}"${tab !== 'playlists' && String(item.id) === source ? ' selected' : ''}>${esc(item.title)}</option>`).join('')}</select>` : ''}
         ${Object.entries(names).map(([key, label]) =>
         `<button data-tab="${key}" class="${activeTab === key ? 'active' : ''}" aria-pressed="${activeTab === key}">${htmlText(label)}</button>`).join('')}
-        ${librarySearchButton(q)}
       </div>
-      ${librarySearchDialog(q, searchHint)}
       <div id="music-results">${resultsHTML}</div>`;
-    bindMode(root, loadShelf);
-    const { input, cancel: cancelSearch } = bindLibrarySearch(root, (value, input) => {
-      if (state.musicQuery === value) return;
-      state.musicQuery = value;
-      return loadMusicLibrary(tab, artist, input);
-    }, { live: true });
-    $('#music-source', root)?.addEventListener('change', event => {
-      cancelSearch();
-      state.musicSource = event.target.value;
-      state.musicQuery = input.value.trim();
-      loadMusicLibrary(tab, artist).catch(ex => toast(ex.message));
-    });
-    $$('[data-tab]', root).forEach(el => el.addEventListener('click', () => {
-      cancelSearch();
-      loadMusicLibrary(el.dataset.tab).catch(ex => toast(ex.message));
-    }));
-  }
+  bindMode(root, loadShelf);
+  $('#music-source', root)?.addEventListener('change', event => {
+    state.musicSource = event.target.value;
+    loadMusicLibrary(tab, artist).catch(ex => toast(ex.message));
+  });
+  $$('[data-tab]', root).forEach(el => el.addEventListener('click', () => {
+    loadMusicLibrary(el.dataset.tab).catch(ex => toast(ex.message));
+  }));
   $('#create-music-playlist', root)?.addEventListener('click', () => openPlaylistEditor('music', {
     afterCreate: () => loadMusicLibrary('playlists'),
   }).catch(ex => toast(ex.message)));
@@ -1157,9 +1113,7 @@ function renderShelf() {
     <div class="book-library-toolbar">
       <select id="shelf-source" aria-label="${htmlText("媒体源")}"><option value="">${htmlText("全部")}</option>${state.shelfSources.map(src => `<option value="${src.id}"${String(src.id) === state.shelfSource ? ' selected' : ''}>${esc(src.title)}</option>`).join('')}</select>
       ${state.member.admin ? `<button id="toggle-edit">${htmlText(state.editMode ? "完成" : "编辑")}</button>` : ''}
-      ${librarySearchButton(state.shelfQuery)}
     </div>
-    ${librarySearchDialog(state.shelfQuery, tr("搜索作品、作者、演播者"))}
     ${shelfBarHTML()}
     ${cards.length
       ? `<div class="grid library-book-grid">${cards.join('')}</div>`
@@ -1167,9 +1121,6 @@ function renderShelf() {
   `;
 
   bindMode(root);
-  bindLibrarySearch(root, q => {
-    if (q !== state.shelfQuery) return loadShelf({ q });
-  });
   $('#shelf-source', root).addEventListener('change', e => { state.shelfSource = e.target.value; state.selected.clear(); renderShelf();
     currentRoute = { ...currentRoute, source: state.shelfSource };
     history.replaceState({ croon: currentRoute }, ''); });
@@ -2697,6 +2648,9 @@ document.addEventListener('visibilitychange', () => {
 /* ---------- 搜索 ---------- */
 
 const cancelGlobalSearch = bindSearch($('#search'), async q => {
+  if (state.view === 'podcasts') {
+    return loadPodcasts(podcastFeedID, 0, q);
+  }
   if (state.contentType === 'music') {
     state.musicQuery = q;
     return loadMusicLibrary('songs');
