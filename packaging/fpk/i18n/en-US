@@ -13,7 +13,7 @@ stepTitle="Configuration"
 portLabel="Port"
 portRequired="Please enter a port"
 portPattern="Port must be numeric"
-storageHelpText="First login uses <b>admin</b> / <b>admin123</b> — change it right away.<br/>After installation, add your audiobook folder under Admin → Sources and run a scan."
+storageHelpText="First login uses <b>croon</b> / <b>croon123</b> — change it right away.<br/>After installation, add your audiobook folder under Admin → Sources and run a scan."
 
 [uninstall]
 stepTitle="Confirm uninstall"

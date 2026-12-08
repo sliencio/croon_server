@@ -13,7 +13,7 @@ stepTitle="应用配置"
 portLabel="访问端口"
 portRequired="请输入端口号"
 portPattern="端口号必须是数字"
-storageHelpText="首次登录使用管理员账号 <b>admin</b>，密码 <b>admin123</b>，登录后请立即修改。<br/>安装完成后，在应用的「管理 → 媒体源」里填写有声书所在目录，然后点扫描。"
+storageHelpText="首次登录使用管理员账号 <b>croon</b>，密码 <b>croon123</b>，登录后请立即修改。<br/>安装完成后，在应用的「管理 → 媒体源」里填写有声书所在目录，然后点扫描。"
 
 [uninstall]
 stepTitle="确认卸载"
