@@ -192,30 +192,49 @@ func (s *Server) replacePluginWasm(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "wasm_size": len(binary)})
 }
 
+// pluginUploadError 让上传校验既能直接写 HTTP 错误，也能在流式接口里当成一条进度行发出。
+type pluginUploadError struct {
+	status  int
+	code    string
+	message string
+}
+
+func (e *pluginUploadError) Error() string { return e.message }
+
 func (s *Server) validatePluginUpload(w http.ResponseWriter, r *http.Request, binary []byte) (officialplugin.Manifest, bool) {
+	manifest, err := s.validatePluginUploadErr(r, binary)
+	if err != nil {
+		var uploadErr *pluginUploadError
+		if errors.As(err, &uploadErr) {
+			writeError(w, uploadErr.status, uploadErr.code, uploadErr.message)
+		} else {
+			writeError(w, http.StatusBadRequest, "invalid_wasm", err.Error())
+		}
+		return manifest, false
+	}
+	return manifest, true
+}
+
+func (s *Server) validatePluginUploadErr(r *http.Request, binary []byte) (officialplugin.Manifest, error) {
 	var manifest officialplugin.Manifest
 	wasm := binary
 	if officialplugin.IsPackage(binary) {
 		var err error
 		manifest, wasm, err = s.official.Open(binary, catalog.MaxPluginWasm)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, "invalid_official_plugin", err.Error())
-			return manifest, false
+			return manifest, &pluginUploadError{http.StatusBadRequest, "invalid_official_plugin", err.Error()}
 		}
 		defer clear(wasm)
 		if err := manifest.CheckServer(s.version); err != nil {
-			writeError(w, http.StatusBadRequest, "unsupported_official_plugin", err.Error())
-			return manifest, false
+			return manifest, &pluginUploadError{http.StatusBadRequest, "unsupported_official_plugin", err.Error()}
 		}
 	} else if len(binary) > catalog.MaxPluginWasm {
-		writeError(w, http.StatusRequestEntityTooLarge, "too_large", "wasm module is too large")
-		return manifest, false
+		return manifest, &pluginUploadError{http.StatusRequestEntityTooLarge, "too_large", "wasm module is too large"}
 	}
 	if err := s.plugins.ValidateWasm(r.Context(), wasm); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_wasm", err.Error())
-		return manifest, false
+		return manifest, &pluginUploadError{http.StatusBadRequest, "invalid_wasm", err.Error()}
 	}
-	return manifest, true
+	return manifest, nil
 }
 
 func (s *Server) pluginWasm(ctx context.Context, id int64) ([]byte, error) {

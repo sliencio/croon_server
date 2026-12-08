@@ -293,6 +293,7 @@ func New(opts Options) http.Handler {
 	mux.HandleFunc("POST /plugins/wasm", s.requireAuth(requireAdmin(s.createWasmPlugin)))
 	mux.HandleFunc("GET /plugins/official", s.requireAuth(requireAdmin(s.listOfficialPlugins)))
 	mux.HandleFunc("POST /plugins/official/install", s.requireAuth(requireAdmin(s.installOfficialPlugin)))
+	mux.HandleFunc("POST /plugins/official/install/stream", s.requireAuth(requireAdmin(s.installOfficialPluginStream)))
 	mux.HandleFunc("PATCH /plugins/{id}", s.requireAuth(requireAdmin(s.patchPlugin)))
 	mux.HandleFunc("PUT /plugins/{id}/wasm", s.requireAuth(requireAdmin(s.replacePluginWasm)))
 	mux.HandleFunc("DELETE /plugins/{id}", s.requireAuth(requireAdmin(s.deletePlugin)))

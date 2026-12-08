@@ -1,9 +1,12 @@
 package httpapi_test
 
 import (
+	"bufio"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
+	"strings"
 	"testing"
 
 	"croon/server/internal/httpapi"
@@ -77,5 +80,112 @@ func TestOfficialPluginDownloadAndInstall(t *testing.T) {
 	reader := h.tokenFor(t, h.seed(t, "reader", "pw", false))
 	if resp := h.doJSON(t, http.MethodGet, "/plugins/official", nil, reader); resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("普通用户状态码 %d", resp.StatusCode)
+	}
+}
+
+// TestOfficialPluginInstallStream 验证流式安装接口把下载进度逐行发出来，并以后续事件表示安装完成。
+func TestOfficialPluginInstallStream(t *testing.T) {
+	wasm := wasmtest.Static(`{"candidates":[{"title":"三体","author":"刘慈欣"}]}`)
+	github := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/sliencio/croon_scraper_releases/releases":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode([]map[string]any{{
+				"tag_name": "v0.2.0",
+				"name":     "Croon 刮削器 v0.2.0",
+				"assets": []map[string]any{{
+					"id": 7, "name": "croon-audiobook-scraper.croonplugin", "size": len(wasm),
+				}},
+			}})
+		case "/repos/sliencio/croon_scraper_releases/releases/assets/7":
+			w.Header().Set("Content-Type", "application/octet-stream")
+			w.Header().Set("Content-Length", strconv.Itoa(len(wasm)))
+			_, _ = w.Write(wasm)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer github.Close()
+
+	h := newHarnessConfigured(t, func(opts *httpapi.Options) {
+		opts.OfficialPluginAPI = github.URL
+	})
+	token := h.tokenFor(t, h.seedAdmin(t, "admin", "pw"))
+
+	resp := h.doJSON(t, http.MethodPost, "/plugins/official/install/stream",
+		map[string]any{"tag": "v0.2.0", "asset": "croon-audiobook-scraper.croonplugin"}, token)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("流式安装状态码 %d", resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "application/x-ndjson" {
+		t.Fatalf("流式安装 Content-Type = %q", ct)
+	}
+
+	type event struct {
+		Stage    string `json:"stage"`
+		Received int64  `json:"received"`
+		Total    int64  `json:"total"`
+		Done     bool   `json:"done"`
+		Error    any    `json:"error"`
+	}
+	var events []event
+	scanner := bufio.NewScanner(resp.Body)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		var evt event
+		if err := json.Unmarshal([]byte(line), &evt); err != nil {
+			t.Fatalf("进度行不是合法 JSON：%q（%v）", line, err)
+		}
+		events = append(events, evt)
+	}
+	if err := scanner.Err(); err != nil {
+		t.Fatalf("读取进度流：%v", err)
+	}
+
+	var sawDownload, sawInstall, sawDone bool
+	for _, evt := range events {
+		if evt.Error != nil {
+			t.Fatalf("安装过程中报错：%v", evt.Error)
+		}
+		switch {
+		case evt.Stage == "download":
+			sawDownload = true
+			if evt.Total != int64(len(wasm)) && evt.Total != 0 {
+				t.Fatalf("下载总长 %d，期望 %d 或 0", evt.Total, len(wasm))
+			}
+			if evt.Received < 0 || evt.Received > int64(len(wasm)) {
+				t.Fatalf("下载字节数异常：%d", evt.Received)
+			}
+		case evt.Stage == "install":
+			sawInstall = true
+		}
+		if evt.Done {
+			sawDone = true
+		}
+	}
+	if !sawDownload || !sawInstall || !sawDone {
+		t.Fatalf("进度事件不完整：download=%v install=%v done=%v，事件：%+v",
+			sawDownload, sawInstall, sawDone, events)
+	}
+
+	// 最后一行的 done 之后应当能查到已安装的插件。wasmtest 产出的是普通 WASM，
+	// 走 CreateWasmPlugin，因此 official_id 为空、名字取自资产名。
+	plugins := decode[struct {
+		Plugins []struct {
+			OfficialID string `json:"official_id"`
+			Name       string `json:"name"`
+		} `json:"plugins"`
+	}](t, h.doJSON(t, http.MethodGet, "/plugins", nil, token))
+	if len(plugins.Plugins) != 1 || plugins.Plugins[0].Name != "croon-audiobook-scraper" {
+		t.Fatalf("流式安装后插件列表异常：%+v", plugins)
+	}
+
+	readerToken := h.tokenFor(t, h.seed(t, "reader", "pw", false))
+	if resp := h.doJSON(t, http.MethodPost, "/plugins/official/install/stream",
+		map[string]any{"tag": "v0.2.0", "asset": "croon-audiobook-scraper.croonplugin"}, readerToken); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("普通用户流式安装状态码 %d", resp.StatusCode)
 	}
 }

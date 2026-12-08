@@ -683,6 +683,41 @@ main {
 
 /* 刮削结果：卡片列表，选中项用主题色描边 */
 .modal.scrape-modal { width: min(680px, 100%); }
+.modal.official-modal { width: min(620px, 100%); }
+
+/* 官方插件弹窗：一行一个插件，下载时在行内显示进度条 */
+.official-dialog { display: grid; gap: 16px; }
+.official-dialog .scrape-dialog-head h3 { margin: 0 0 6px; font-size: 20px; }
+.official-dialog .scrape-dialog-head p { margin: 0; font-size: 13px; }
+.official-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 56vh;
+  overflow: auto;
+  padding: 2px;
+}
+.official-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel-2);
+}
+.official-item-main { display: grid; gap: 4px; flex: 1; min-width: 0; }
+.official-item-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.official-item-title strong { font-size: 14px; }
+.official-item-main .muted { font-size: 12px; }
+.official-item-side { display: grid; gap: 6px; justify-items: end; min-width: 132px; }
+.official-progress { display: grid; gap: 4px; width: 132px; }
+.official-progress .progress-track { margin: 0; }
+.official-progress-text {
+  font-size: 11px;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
 
 .scrape-list {
   display: flex;
