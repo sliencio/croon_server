@@ -5,11 +5,24 @@ LOG_FILE="${TRIM_TEMP_LOGFILE}"
 PID_FILE="${TRIM_PKGVAR}/app.pid"
 DATA_DIR="${TRIM_PKGVAR}/data"
 SERVER_LOG="${TRIM_PKGVAR}/server.log"
+SECRET_FILE="${TRIM_PKGVAR}/jwt.secret"
 BIN="${TRIM_APPDEST}/server/croon-server"
 
 export CROON_ADDR="0.0.0.0:${wizard_port:-4966}"
 export CROON_DATA_DIR="$DATA_DIR"
 export CROON_ALLOW_SIGNUP=0
+
+# 密钥只生成一次：否则服务端每次启动都随机生成，重启后所有人都被登出。
+if [ ! -s "$SECRET_FILE" ]; then
+    mkdir -p "$(dirname "$SECRET_FILE")"
+    if command -v openssl >/dev/null 2>&1; then
+        openssl rand -hex 32 > "$SECRET_FILE"
+    else
+        head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$SECRET_FILE"
+    fi
+    chmod 600 "$SECRET_FILE" 2>/dev/null || true
+fi
+export CROON_JWT_SECRET="$(cat "$SECRET_FILE")"
 # fnOS 桌面入口通过 unix socket 网关访问界面
 export CROON_SOCKET="${TRIM_APPDEST}/croon-server.sock"
 # 网关转发时带上的前缀，需与 ui/config 里的 gatewayPrefix 一致

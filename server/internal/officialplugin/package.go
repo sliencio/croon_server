@@ -66,6 +66,10 @@ func NewDecoder() Decoder {
 		return Decoder{err: err}
 	}
 	var decoder Decoder
+	if err := checkCPU(); err != nil {
+		decoder.err = err
+		return decoder
+	}
 	decoder.err = loadDecoder(path, &decoder.open)
 	return decoder
 }
