@@ -70,7 +70,13 @@ scripts\build_fnos_x86.bat 0.1.20
 
 省略版本时，脚本取当前提交可达的最新正式标签，将补丁版本加一。产物为 `dist/croon-server_<版本>_x86_64.fpk`，可在飞牛应用中心手动安装。
 
-脚本使用 Windows 原生工具交叉编译 Linux x86_64 服务端，无需 WSL 或 Docker。首次运行会缓存官方 fnpack 和 Release 中的 Linux ffprobe。Go 版本过旧时会下载符合 `server/go.mod` 要求的 Windows SDK，也可用 `CROON_GO` 指定自己的 `go.exe`。下载 Release 资产时使用 GitHub 登录凭据，也可通过环境变量 `GH_TOKEN` 提供令牌。
+官方插件解包器要加载原生共享库，服务端必须带 cgo 编译，所以脚本把编译这一步交给 WSL，默认用名为 `croon-build` 的发行版（`-WslDistro` 可改）。WSL 里需要 gcc 和一个 Go SDK，没有合适的 Go 时脚本会自动下载官方 Linux SDK 并校验。
+
+WSL 发行版的 libc 版本要**低于**目标系统：飞牛是 Debian 12（glibc 2.36），用 Ubuntu 24.04（glibc 2.39）编出来的二进制会因为符号版本过高而启动失败，新版工具链还会带上 x86-64-v3 要求。Ubuntu 22.04 是合适的基线。
+
+没有 WSL 时加 `-NoWsl` 仍可打包，走 Windows 原生交叉编译，产物能启动但装不了官方刮削插件。
+
+首次运行会缓存官方 fnpack 和 Release 中的 Linux ffprobe。Go 版本过旧时会下载符合 `server/go.mod` 要求的 Windows SDK，也可用 `CROON_GO`（Windows 侧）和 `CROON_WSL_GO`（WSL 侧）指定自己的 Go。下载 Release 资产时使用 GitHub 登录凭据，也可通过环境变量 `GH_TOKEN` 提供令牌。
 
 ### OpenWrt
 
