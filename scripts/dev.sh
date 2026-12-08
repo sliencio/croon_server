@@ -38,7 +38,7 @@ fi
 
 echo
 echo "沐声服务端（本地开发）  http://$CROON_ADDR"
-echo "数据目录：$data    默认账号：admin / admin123"
+echo "数据目录：$data    默认账号：croon / croon123"
 echo "时长探测与转码需要 ffmpeg/ffprobe 在 PATH 里（macOS: brew install ffmpeg），没有也能用，只是时长为 0。"
 echo
 exec "$bin"

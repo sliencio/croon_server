@@ -45,7 +45,7 @@ if (-not (Test-Path $bin)) {
 
 Write-Host ""
 Write-Host "沐声服务端（本地开发）  http://127.0.0.1:$Port"
-Write-Host "数据目录：$data    默认账号：admin / admin123"
+Write-Host "数据目录：$data    默认账号：croon / croon123"
 Write-Host "时长探测与转码需要 ffmpeg/ffprobe 在 PATH 里，没有也能用，只是时长为 0。"
 Write-Host ""
 & $bin

@@ -3,7 +3,15 @@
     # 本地已有的 Linux x86_64 静态 ffmpeg。给了就直接用它，不去 Release 下载。
     [string]$Ffmpeg,
     # 同理，用于 ffprobe；不给则优先用缓存，缓存缺失或哈希不符时才下载。
-    [string]$Ffprobe
+    [string]$Ffprobe,
+    # 官方插件解包器依赖 cgo，Windows 上无法直接交叉编译，
+    # 所以服务端在 WSL 里编译。这里指定用哪个发行版。
+    [string]$WslDistro = 'croon-build',
+    # 没有 WSL 时强制在本机编译：产物能启动，但装不了官方刮削插件。
+    [switch]$NoWsl,
+    # WSL 里拉 Go 模块用的代理。不填则优先用环境变量 GOPROXY，
+    # 再退到国内镜像（WSL 直连 proxy.golang.org 通常不通）。
+    [string]$GoProxy
 )
 
 $ErrorActionPreference = 'Stop'
@@ -157,31 +165,141 @@ function Get-GoExecutable([version]$Minimum) {
     }
 }
 
+function Assert-Wsl {
+    if (-not (Get-Command wsl.exe -ErrorAction SilentlyContinue)) {
+        throw '没有找到 WSL。请安装 WSL 并准备一个带 gcc 的发行版，或用 -NoWsl 打不含插件解包支持的包。'
+    }
+    & wsl.exe -d $WslDistro -e true
+    if ($LASTEXITCODE -ne 0) {
+        throw "WSL 发行版 $WslDistro 不可用。改用 -WslDistro 指定，或用 -NoWsl 跳过。"
+    }
+}
+
+function ConvertTo-WslPath([string]$Path) {
+    $converted = & wsl.exe -d $WslDistro -e wslpath -a $Path
+    if ($LASTEXITCODE -ne 0 -or -not $converted) { throw "无法把路径转换成 WSL 路径：$Path" }
+    return ($converted | Select-Object -First 1).Trim()
+}
+
+function Invoke-WslScript([string]$Name, [string]$Content) {
+    # 把 bash 脚本落到 stage 目录再交给 WSL 执行，避免多层引号转义出错。
+    $file = Join-Path $stage $Name
+    [IO.File]::WriteAllText($file, $Content.Replace("`r`n", "`n"), $utf8)
+    & wsl.exe -d $WslDistro -e bash (ConvertTo-WslPath $file)
+    return $LASTEXITCODE
+}
+
+function Get-WslGo([version]$Minimum) {
+    # 依次尝试：CROON_WSL_GO、WSL 里 PATH 上的 go、本脚本自己装过的 Go。
+    $listed = & wsl.exe -d $WslDistro -e bash -c 'ls -d "$HOME"/.cache/croon/go/*/bin/go 2>/dev/null; command -v go 2>/dev/null'
+    $candidates = @($env:CROON_WSL_GO) + @($listed)
+    foreach ($entry in $candidates) {
+        if (-not $entry) { continue }
+        $candidate = $entry.Trim()
+        $reported = & wsl.exe -d $WslDistro -e $candidate version
+        if ($LASTEXITCODE -eq 0 -and ($reported -join ' ') -match 'go(\d+\.\d+(?:\.\d+)?)\s') {
+            if ([version]$Matches[1] -ge $Minimum) { return $candidate }
+        }
+    }
+
+    $releases = curl.exe --fail --location --silent --show-error --retry 2 --max-time 30 'https://go.dev/dl/?mode=json'
+    if ($LASTEXITCODE -ne 0) { throw '无法读取官方 Go SDK 下载列表。' }
+    $archive = ($releases | Out-String | ConvertFrom-Json) |
+        Where-Object { $_.stable -and [version]$_.version.Substring(2) -ge $Minimum } |
+        ForEach-Object { $_.files } |
+        Where-Object { $_.os -eq 'linux' -and $_.arch -eq 'amd64' -and $_.kind -eq 'archive' } |
+        Select-Object -First 1
+    if (-not $archive -or $archive.filename -ne ($archive.version + '.linux-amd64.tar.gz')) {
+        throw "找不到满足 Go $Minimum 要求的 Linux x64 SDK。"
+    }
+
+    Write-Host "WSL 中缺少合适的 Go，下载并校验 $($archive.version)。"
+    $tarball = Join-Path $cache $archive.filename
+    Receive-VerifiedFile "https://go.dev/dl/$($archive.filename)" $tarball $archive.sha256
+    $script = @'
+set -e
+dest="$HOME/.cache/croon/go/{0}"
+mkdir -p "$dest"
+tar -xzf '{1}' -C "$dest" --strip-components=1
+test -x "$dest/bin/go"
+'@ -f $archive.version, (ConvertTo-WslPath $tarball)
+    if ((Invoke-WslScript 'install-go.sh' $script) -ne 0) { throw '在 WSL 中解压 Go SDK 失败。' }
+
+    $wslHome = (& wsl.exe -d $WslDistro -e bash -c 'printf %s "$HOME"') -join ''
+    return "$wslHome/.cache/croon/go/$($archive.version)/bin/go"
+}
+
+function Build-ServerInWsl([string]$Output, [string]$Version, [version]$Minimum) {
+    Assert-Wsl
+    $go = Get-WslGo $Minimum
+    $proxy = if ($GoProxy) { $GoProxy }
+             elseif ($env:GOPROXY) { $env:GOPROXY }
+             else { 'https://goproxy.cn,direct' }
+    Write-Host "在 WSL（$WslDistro）中用 cgo 编译服务端。"
+    $script = @'
+set -euo pipefail
+cd '{0}'
+export GOTOOLCHAIN=local GOOS=linux GOARCH=amd64 CGO_ENABLED=1
+export GOPROXY='{4}'
+export GOCACHE="$HOME/.cache/croon/gocache"
+'{1}' build -trimpath -ldflags '-s -w -X main.version={2}' -o '{3}' ./cmd/reader
+'@ -f (ConvertTo-WslPath (Join-Path $root 'server')), $go, $Version, (ConvertTo-WslPath $Output), $proxy
+    if ((Invoke-WslScript 'build-server.sh' $script) -ne 0) { throw '在 WSL 中编译服务端失败。' }
+}
+
+function Get-Unpacker([string]$Destination) {
+    # 解包器在公开的 releases 仓库里，不需要令牌。
+    $repo = 'sliencio/croon_scraper_releases'
+    $name = 'croon-unpacker-linux-amd64.so'
+    try {
+        # 仓库是公开的，但匿名访问 GitHub API 容易被限流成 403，用登录凭据更稳。
+        $releases = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases?per_page=30" `
+            -Headers (Get-GitHubHeaders) -TimeoutSec 30
+        $release = $releases | Where-Object { -not $_.draft -and $_.tag_name -like 'unpacker-*' } |
+            Select-Object -First 1
+        if (-not $release) { throw '没有找到 unpacker-* 的 Release。' }
+        $asset = $release.assets | Where-Object name -EQ $name | Select-Object -First 1
+        $sum = $release.assets | Where-Object name -EQ ($name + '.sha256') | Select-Object -First 1
+        if (-not $asset -or -not $sum) { throw "Release $($release.tag_name) 里缺少 $name 或它的 .sha256。" }
+
+        $sumFile = Join-Path $stage 'unpacker.sha256'
+        curl.exe --fail --location --silent --show-error --retry 2 --max-time 60 `
+            --output $sumFile $sum.browser_download_url
+        if ($LASTEXITCODE -ne 0) { throw '下载 .sha256 失败。' }
+        $hash = ([IO.File]::ReadAllText($sumFile) -split '\s+')[0].Trim().ToLowerInvariant()
+        if ($hash -notmatch '^[0-9a-f]{64}$') { throw '解包器 .sha256 格式不正确。' }
+
+        $target = Join-Path $Destination 'croon-unpacker.so'
+        Receive-VerifiedFile $asset.browser_download_url $target $hash
+        Write-Host "官方插件解包器：$($release.tag_name)"
+        return $target
+    } catch {
+        Write-Warning "没有拿到官方插件解包器（$($_.Exception.Message)），装官方刮削插件时会提示缺少解包支持。"
+        return $null
+    }
+}
+
 function Get-GitHubHeaders {
     $token = $env:GH_TOKEN
     if (-not $token) { $token = $env:GITHUB_TOKEN }
     if (-not $token) {
         $env:GIT_TERMINAL_PROMPT = '0'
         $env:GCM_INTERACTIVE = 'Never'
-        # PowerShell 管道输出给原生程序时会补 CRLF，git 会把 \r 当成字段值的一部分，
-        # 报 "credential missing protocol field"。这里显式用 LF 写标准输入。
-        $psi = New-Object Diagnostics.ProcessStartInfo
-        $psi.FileName = 'git'
-        $psi.Arguments = 'credential fill'
-        $psi.RedirectStandardInput = $true
-        $psi.RedirectStandardOutput = $true
-        $psi.RedirectStandardError = $true
-        $psi.UseShellExecute = $false
-        $psi.CreateNoWindow = $true
-        $proc = [Diagnostics.Process]::Start($psi)
-        $proc.StandardInput.Write("protocol=https`nhost=github.com`npath=sliencio/croon_server.git`n`n")
-        $proc.StandardInput.Close()
-        $out = $proc.StandardOutput.ReadToEnd()
-        $null = $proc.StandardError.ReadToEnd()
-        $proc.WaitForExit()
-        if ($proc.ExitCode -eq 0) {
-            $line = ($out -split "`n") | Where-Object { $_.StartsWith('password=') } | Select-Object -First 1
-            if ($line) { $token = $line.Substring(9).Trim() }
+        # 往子进程标准输入写内容时 GCM 收到的是空的，报
+        # "refusing to work with credential missing protocol field"；
+        # 管道又会被 PowerShell 补 CRLF。落地成临时文件让 cmd 重定向最稳。
+        $request = Join-Path $stage ([guid]::NewGuid().ToString('N') + '.cred')
+        try {
+            [IO.File]::WriteAllText($request,
+                "protocol=https`nhost=github.com`npath=sliencio/croon_server.git`n`n",
+                (New-Object System.Text.UTF8Encoding($false)))
+            $out = cmd.exe /c "git credential fill < `"$request`" 2>nul"
+            if ($LASTEXITCODE -eq 0) {
+                $line = ($out -split "`n") | Where-Object { $_.StartsWith('password=') } | Select-Object -First 1
+                if ($line) { $token = $line.Substring(9).Trim() }
+            }
+        } finally {
+            if ([IO.File]::Exists($request)) { [IO.File]::Delete($request) }
         }
     }
     if (-not $token) { throw '无法读取 Release 资产。请先通过 Git 登录 GitHub，或设置 GH_TOKEN。' }
@@ -232,7 +350,8 @@ try {
     $env:GOTOOLCHAIN = 'local'
     $mod = [IO.File]::ReadAllText((Join-Path $root 'server/go.mod'))
     if ($mod -notmatch '(?m)^go\s+(\d+\.\d+(?:\.\d+)?)\s*$') { throw '无法读取服务端要求的 Go 版本。' }
-    $go = Get-GoExecutable ([version]$Matches[1])
+    $goMin = [version]$Matches[1]
+    $go = Get-GoExecutable $goMin
 
     $fnpack = Join-Path $cache 'fnpack-1.2.3-windows-amd64.exe'
     if (-not (Test-FileHash $fnpack $fnpackHash)) {
@@ -277,15 +396,22 @@ try {
     [IO.File]::Copy($ffmpeg, (Join-Path $bin 'bin/ffmpeg'))
 
     Write-Host "构建 Croon $Version，目标为飞牛 x86_64。"
-    Push-Location (Join-Path $root 'server')
-    try {
-        $env:CGO_ENABLED = '0'
-        $env:GOOS = 'linux'
-        $env:GOARCH = 'amd64'
-        & $go build -trimpath "-ldflags=-s -w -X main.version=$Version" -o (Join-Path $bin 'croon-server') ./cmd/reader
-        if ($LASTEXITCODE -ne 0) { throw '服务端编译失败。' }
-    } finally {
-        Pop-Location
+    $server = Join-Path $bin 'croon-server'
+    if ($NoWsl) {
+        Write-Warning '按 -NoWsl 编译：产物不包含官方插件解包支持，装不了官方刮削插件。'
+        Push-Location (Join-Path $root 'server')
+        try {
+            $env:CGO_ENABLED = '0'
+            $env:GOOS = 'linux'
+            $env:GOARCH = 'amd64'
+            & $go build -trimpath "-ldflags=-s -w -X main.version=$Version" -o $server ./cmd/reader
+            if ($LASTEXITCODE -ne 0) { throw '服务端编译失败。' }
+        } finally {
+            Pop-Location
+        }
+    } else {
+        Build-ServerInWsl -Output $server -Version $Version -Minimum $goMin
+        [void](Get-Unpacker $bin)
     }
 
     Push-Location $stage
