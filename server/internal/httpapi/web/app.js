@@ -3223,26 +3223,15 @@ async function loadPlugins() {
 
   const officialInstalled = new Map(plugins.plugins.filter((p) => p.official_id).map((p) => [p.official_id, p]));
   const officialRepo = (official && official.repo) || 'sliencio/croon_scraper_releases';
-  let officialRows = `<p class="muted">${htmlText("无法读取官方插件列表")}</p>`;
-  if (official) {
-    officialRows = official.releases.flatMap((release) => release.assets.map((asset) => {
-      const existing = officialInstalled.get(asset.id);
-      const upToDate = existing && existing.official_version === release.tag;
-      const label = existing ? (upToDate ? "重新安装" : "更新") : "安装";
-      const size = Math.max(1, Math.round(asset.size / 1024));
-      return `<article class="management-card">
-        <div class="management-card-main">
-          <div class="management-card-info"><strong>${esc(asset.id)}</strong>
-            ${existing ? `<span class="plugin-badge">${htmlText("已安装")}${existing.official_version ? ` · ${htmlText(existing.official_version)}` : ''}</span>` : ''}
-            <div class="management-path muted">${esc(release.tag)} · ${size} KB</div>
-          </div>
-          <div class="management-actions">
-            <button data-install-official="${esc(release.tag)}" data-official-asset="${esc(asset.name)}"${existing ? ` data-official-replace="${existing.id}"` : ''} class="${existing ? '' : 'primary'}">${htmlText(label)}</button>
-          </div>
-        </div>
-      </article>`;
-    })).join('') || `<p class="empty">${htmlText("没有可用的官方插件")}</p>`;
-  }
+  const officialEntries = official
+    ? official.releases.flatMap((release) => release.assets.map((asset) => ({release, asset})))
+    : null;
+  const officialInstalledCount = officialEntries
+    ? officialEntries.filter(({asset}) => officialInstalled.has(asset.id)).length
+    : 0;
+  const officialSummary = officialEntries
+    ? htmlText("{0} 个可用，{1} 个已安装", String(officialEntries.length), String(officialInstalledCount))
+    : htmlText("无法读取官方插件列表");
 
   root.innerHTML = `
     <div class="panel">
@@ -3254,8 +3243,17 @@ async function loadPlugins() {
       <div class="management-list">${pluginRows || "<p class=\"empty\">" + htmlText("还没有安装插件") + "</p>"}</div>
 
       <h3>${htmlText("官方插件")}</h3>
-      <p class="muted">${htmlText("从官方 Release 直接下载安装；服务端需要能访问 GitHub。")}</p>
-      <div class="management-list">${officialRows}</div>
+      <article class="management-card">
+        <div class="management-card-main">
+          <div class="management-card-info">
+            <strong>${htmlText("官方插件库")}</strong>
+            <div class="management-path muted">${officialSummary}</div>
+          </div>
+          <div class="management-actions">
+            <button data-open-official class="primary"${officialEntries ? '' : ' disabled'}>${htmlText("浏览官方插件")}</button>
+          </div>
+        </div>
+      </article>
       <p class="muted"><a href="https://github.com/${esc(officialRepo)}/releases" target="_blank" rel="noopener">${htmlText("在 GitHub 上查看")}</a></p>
 
       <div class="row plugin-upload-file">
@@ -3295,27 +3293,12 @@ async function loadPlugins() {
   $$('[data-scrape-all]', root).forEach(button => {
     button.onclick = () => openBatchScrape(button.dataset.scrapeAll);
   });
-  $$('[data-install-official]', root).forEach((button) => {
-    button.addEventListener('click', async () => {
-      button.disabled = true;
-      try {
-        const replaceId = Number(button.dataset.officialReplace || 0);
-        await api('/plugins/official/install', {
-          method: 'POST',
-          body: {
-            tag: button.dataset.installOfficial,
-            asset: button.dataset.officialAsset,
-            replace_id: replaceId || undefined,
-          },
-        });
-        toast(tr("官方插件已安装"));
-        await loadPlugins();
-      } catch (ex) {
-        toast(ex.message);
-        button.disabled = false;
-      }
+  const openOfficial = $('[data-open-official]', root);
+  if (openOfficial) {
+    openOfficial.addEventListener('click', () => {
+      openOfficialDialog(officialEntries || [], officialInstalled, officialRepo);
     });
-  });
+  }
   renderScrapeProgress();
   void refreshScrapeBatches();
 
@@ -4018,6 +4001,134 @@ function openScrapeResults(work, result) {
     });
   });
   back.querySelector('.modal').classList.add('scrape-modal');
+}
+
+// 官方插件改成弹窗列表：页面只留一个入口按钮，下载时在行内显示进度。
+function openOfficialDialog(entries, installed, repo) {
+  const rows = entries.length === 0
+    ? `<p class="empty">${htmlText("没有可用的官方插件")}</p>`
+    : entries.map(({release, asset}) => {
+        const existing = installed.get(asset.id);
+        const upToDate = existing && existing.official_version === release.tag;
+        const label = existing ? (upToDate ? "重新安装" : "更新") : "安装";
+        const size = Math.max(1, Math.round(asset.size / 1024));
+        return `<article class="official-item" data-official-row="${esc(asset.id)}">
+          <div class="official-item-main">
+            <div class="official-item-title">
+              <strong>${esc(asset.id)}</strong>
+              ${existing ? `<span class="plugin-badge">${htmlText("已安装")}${existing.official_version ? ` · ${htmlText(existing.official_version)}` : ''}</span>` : ''}
+            </div>
+            <div class="muted">${esc(release.tag)} · ${size} KB</div>
+          </div>
+          <div class="official-item-side">
+            <button data-install-official="${esc(release.tag)}" data-official-asset="${esc(asset.name)}"${existing ? ` data-official-replace="${existing.id}"` : ''} class="${existing ? '' : 'primary'}">${htmlText(label)}</button>
+            <div class="official-progress" hidden>
+              <div class="progress-track"><div class="progress-fill" style="width:0%"></div></div>
+              <span class="official-progress-text muted">${htmlText("准备中…")}</span>
+            </div>
+          </div>
+        </article>`;
+      }).join('');
+
+  const back = showModal(`
+    <div class="official-dialog">
+      <div class="scrape-dialog-head">
+        <h3>${htmlText("官方插件")}</h3>
+        <p class="muted">${htmlText("从官方 Release 直接下载安装；服务端需要能访问 GitHub。")}</p>
+      </div>
+      <div class="official-list">${rows}</div>
+      <div class="row">
+        <span class="grow muted"><a href="https://github.com/${esc(repo)}/releases" target="_blank" rel="noopener">${htmlText("在 GitHub 上查看")}</a></span>
+        <button type="button" data-close-official>${htmlText("关闭")}</button>
+      </div>
+    </div>
+  `, () => {});
+
+  back.querySelector('.modal').classList.add('official-modal');
+  back.querySelector('[data-close-official]').addEventListener('click', () => back.remove());
+  $$('[data-install-official]', back).forEach((button) => {
+    button.addEventListener('click', () => installOfficialRow(back, button));
+  });
+}
+
+async function installOfficialRow(back, button) {
+  const row = button.closest('[data-official-row]');
+  const wrap = row.querySelector('.official-progress');
+  const fill = wrap.querySelector('.progress-fill');
+  const text = wrap.querySelector('.official-progress-text');
+  button.disabled = true;
+  wrap.hidden = false;
+  fill.style.width = '0%';
+  text.textContent = tr("准备下载…");
+
+  const headers = {'Accept-Language': croonLanguage, 'Content-Type': 'application/json'};
+  if (state.token) headers.Authorization = 'Bearer ' + state.token;
+  const payload = {
+    tag: button.dataset.installOfficial,
+    asset: button.dataset.officialAsset,
+    replace_id: Number(button.dataset.officialReplace || 0) || undefined,
+  };
+
+  try {
+    const res = await fetch('plugins/official/install/stream', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      let message = tr("请求失败 ({0})", res.status);
+      try {
+        const data = await res.json();
+        if (data && data.error && data.error.message) message = data.error.message;
+      } catch (_) { /* 非 JSON 响应 */ }
+      throw new Error(message);
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let finished = false;
+    for (;;) {
+      const {value, done} = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, {stream: true});
+      let index;
+      while ((index = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, index).trim();
+        buffer = buffer.slice(index + 1);
+        if (!line) continue;
+        let evt;
+        try { evt = JSON.parse(line); } catch (_) { continue; }
+        if (evt.error) {
+          throw new Error(typeof evt.error === 'string' ? evt.error : (evt.error.message || tr("安装失败")));
+        }
+        if (evt.stage === 'download') {
+          const total = Number(evt.total) || 0;
+          const received = Number(evt.received) || 0;
+          const percent = total > 0 ? Math.min(100, Math.round(received * 100 / total)) : 0;
+          fill.style.width = percent + '%';
+          text.textContent = total > 0
+            ? tr("下载中 {0}%", String(percent))
+            : tr("已下载 {0} KB", String(Math.max(1, Math.round(received / 1024))));
+        } else if (evt.stage === 'install') {
+          fill.style.width = '100%';
+          text.textContent = tr("安装中…");
+        }
+        if (evt.done) finished = true;
+      }
+    }
+    if (!finished) throw new Error(tr("安装未完成，请重试"));
+    fill.style.width = '100%';
+    text.textContent = tr("已安装");
+    toast(tr("官方插件已安装"));
+    back.remove();
+    await loadPlugins();
+  } catch (ex) {
+    toast(ex.message);
+    wrap.hidden = true;
+    fill.style.width = '0%';
+    button.disabled = false;
+  }
 }
 
 function pluginHelpHTML() {
