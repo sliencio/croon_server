@@ -1,8 +1,8 @@
 name: Docker
 
 on:
+  # 只在打标签和手动触发时构建镜像；日常提交不跑，省 Actions 分钟数。
   push:
-    branches: [main]
     tags: ['v*']
   workflow_dispatch:
 
