@@ -4,6 +4,7 @@
 LOG_FILE="${TRIM_TEMP_LOGFILE}"
 PID_FILE="${TRIM_PKGVAR}/app.pid"
 DATA_DIR="${TRIM_PKGVAR}/data"
+SERVER_LOG="${TRIM_PKGVAR}/server.log"
 BIN="${TRIM_APPDEST}/server/croon-server"
 
 export CROON_ADDR="0.0.0.0:${wizard_port:-4966}"
@@ -50,21 +51,35 @@ start_process() {
     fi
 
     mkdir -p "$DATA_DIR"
-    log_msg "starting croon-server: addr=${CROON_ADDR} data=${DATA_DIR}"
 
-    if ! "$BIN" -version > /dev/null 2>> "${LOG_FILE:-/dev/null}"; then
-        log_msg "binary self-check failed, see log above"
+    # 服务端的 stdout/stderr 必须落盘：应用中心只保存启动脚本自己的输出，
+    # 进程崩溃、panic、端口被占这几类问题否则完全看不到线索。
+    if [ -f "$SERVER_LOG" ] && [ "$(wc -c < "$SERVER_LOG" 2>/dev/null || echo 0)" -gt 5242880 ]; then
+        mv -f "$SERVER_LOG" "${SERVER_LOG}.1"
+    fi
+
+    log_msg "starting croon-server: addr=${CROON_ADDR} data=${DATA_DIR} log=${SERVER_LOG}"
+
+    if ! "$BIN" -version >> "$SERVER_LOG" 2>&1; then
+        log_msg "binary self-check failed, see ${SERVER_LOG}"
         return 1
     fi
 
     (
         cd "$(dirname "$BIN")" || exit 1
-        nohup "$BIN" > /dev/null 2>&1 &
+        nohup "$BIN" >> "$SERVER_LOG" 2>&1 &
         printf "%s" "$!" > "${PID_FILE}"
     ) || {
         log_msg "failed to launch ${BIN}"
         return 1
     }
+
+    # 启动即退出时直接报失败，别只显示「已启动」让人猜。
+    sleep 2
+    if ! status; then
+        log_msg "croon-server exited during startup, see ${SERVER_LOG}"
+        return 1
+    fi
     return 0
 }
 
