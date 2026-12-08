@@ -59,19 +59,30 @@ jobs:
           echo "打包版本：${version}"
 
       - name: Build server binary
-        working-directory: server
         env:
           CROON_UNPACKER_TAG: ${{ vars.CROON_UNPACKER_TAG }}
           CROON_UNPACKER_REPO: ${{ vars.CROON_UNPACKER_REPO }}
+          GOARCH: ${{ matrix.goarch }}
+          VERSION: ${{ env.VERSION }}
         run: |
           set -euo pipefail
           out="$GITHUB_WORKSPACE/packaging/fpk/app/server"
           mkdir -p "$out"
           cgo=0
           if [ -n "$CROON_UNPACKER_TAG" ] && [ -n "$CROON_UNPACKER_REPO" ]; then cgo=1; fi
-          CGO_ENABLED="$cgo" GOOS=linux GOARCH=${{ matrix.goarch }} \
-            go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" \
-            -o "$out/croon-server" ./cmd/reader
+          # 解包器加载依赖 cgo（purego），所以不能用 CGO_ENABLED=0。
+          # 但 ubuntu-latest 新版工具链编译出的 cgo 二进制会声明
+          # x86-64-v3（AVX2），老 NAS 的 CPU 一启动就报
+          # "CPU ISA level is lower than required"。
+          # 固定用 Debian 12 工具链（基线 x86-64-v1，glibc 2.36，与 fnOS 一致）。
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/w" -w /w/server \
+            -e CGO_ENABLED="$cgo" -e GOOS=linux -e GOARCH="$GOARCH" -e VERSION="$VERSION" \
+            golang:1.27-bookworm \
+            sh -ec 'go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" \
+              -o /w/packaging/fpk/app/server/croon-server ./cmd/reader'
+          # 容器内以 root 写出，后面的 chmod/fnpack 以 runner 用户运行，需要改回所有者。
+          sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE/packaging/fpk/app"
           file "$out/croon-server"
 
       - name: 获取固定版本的官方插件解包器
