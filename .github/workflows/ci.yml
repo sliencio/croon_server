@@ -3,6 +3,10 @@ name: CI
 on:
   push:
     branches: [main]
+    # 纯文档改动不必跑一轮测试；workflow 自身的改动仍然要跑，用来验证改动没写错。
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
   pull_request:
 
 jobs:
