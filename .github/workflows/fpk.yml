@@ -80,7 +80,7 @@ jobs:
             -v "$GITHUB_WORKSPACE:/w" -w /w/server \
             -e CGO_ENABLED="$cgo" -e GOOS=linux -e GOARCH="$GOARCH" -e VERSION="$VERSION" \
             golang:1.27-bookworm \
-            sh -ec 'go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" \
+            sh -ec 'go build -trimpath -buildvcs=false -ldflags="-s -w -X main.version=${VERSION}" \
               -o /w/packaging/fpk/app/server/croon-server ./cmd/reader'
           # 容器内以 root 写出，后面的 chmod/fnpack 以 runner 用户运行，需要改回所有者。
           sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE/packaging/fpk/app"
