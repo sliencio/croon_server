@@ -4,10 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 )
 
 var ErrLastAdmin = errors.New("cannot remove the last administrator")
 var ErrSelfDelete = errors.New("cannot delete your own account")
+var ErrHandleTaken = errors.New("handle already in use")
 
 type Detail struct {
 	Member
@@ -40,6 +42,21 @@ func (r *Repo) AdminCount(ctx context.Context) (int, error) {
 	err := r.db.QueryRowContext(ctx,
 		`SELECT COUNT(1) FROM members WHERE is_admin = 1`).Scan(&n)
 	return n, err
+}
+
+func (r *Repo) SetHandle(ctx context.Context, id int64, handle string) error {
+	res, err := r.db.ExecContext(ctx,
+		`UPDATE members SET handle = ? WHERE id = ?`, handle, id)
+	if err != nil {
+		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
+			return ErrHandleTaken
+		}
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (r *Repo) SetDisplayName(ctx context.Context, id int64, name string) error {
