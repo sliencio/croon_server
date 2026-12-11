@@ -3431,6 +3431,14 @@ async function loadAdmin() {
   showView('admin');
 }
 
+function settingsIcon(path) {
+  return `<svg class="settings-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`;
+}
+
+function settingsInfo(label, value, path) {
+  return `<div><span class="settings-icon-label">${settingsIcon(path)}${htmlText(label)}</span><strong>${esc(value)}</strong></div>`;
+}
+
 function renderAdmin({ admin, sources, members, stats, about }) {
   const root = $('#settings-content');
   const sourceName = (id) => {
@@ -3447,7 +3455,9 @@ function renderAdmin({ admin, sources, members, stats, about }) {
       <div class="row">
         <span class="grow">${esc(m.handle)} <span class="muted">${esc(m.display_name || '')}</span></span>
         <span class="muted">${access}</span>
-        <span class="muted">${m.admin ? tr("管理员") : tr("普通用户")}</span>
+        <span class="muted settings-icon-label">${settingsIcon(m.admin
+          ? 'M12 22C7 20 4 16 4 11V5l8-3 8 3v6c0 5-3 9-8 11zm-4-10 3 3 5-6'
+          : 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-8 8v-1a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4v1')}${htmlText(m.admin ? "管理员" : "普通用户")}</span>
         <button data-edit-member="${m.id}">${htmlText("编辑")}</button>
       </div>`;
   }).join('');
@@ -3528,11 +3538,11 @@ function renderAdmin({ admin, sources, members, stats, about }) {
       <h2 id="settings-overview">${htmlText("概况")}</h2>
       <div class="panel">
         <div class="kv">
-          <div><strong>${stats.works}</strong><span>${htmlText("作品")}</span></div>
-          <div><strong>${stats.tracks}</strong><span>${htmlText("音轨")}</span></div>
-          <div><strong>${stats.members}</strong><span>${htmlText("用户")}</span></div>
-          <div><strong>${fmtDur(stats.total_ms)}</strong><span>${htmlText("总时长")}</span></div>
-          <div><strong>${(stats.total_bytes / 1048576).toFixed(0)} MB</strong><span>${htmlText("占用")}</span></div>
+          ${settingsInfo("作品", stats.works, 'M4 5h6a2 2 0 0 1 2 2v13a3 3 0 0 0-3-3H4zm16 0h-6a2 2 0 0 0-2 2v13a3 3 0 0 1 3-3h5z')}
+          ${settingsInfo("音轨", stats.tracks, 'M4 10v4m4-7v10m4-13v16m4-14v12m4-8v4')}
+          ${settingsInfo("用户", stats.members, 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-8 8v-1a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4v1')}
+          ${settingsInfo("本地总时长", stats.local_total_ms ? fmtDur(stats.local_total_ms) : '0:00', 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Zm0-15v5l3 2')}
+          ${settingsInfo("占用", `${(stats.total_bytes / 1048576).toFixed(0)} MB`, 'M5 5h14l3 8v6H2v-6zm-3 8h20m-15 3h.01m4 0h.01')}
         </div>
       </div>
     </section>` : ''}
@@ -3541,9 +3551,9 @@ function renderAdmin({ admin, sources, members, stats, about }) {
       <h2 id="settings-about">${htmlText("关于")}</h2>
       <div class="panel">
         <div class="kv">
-          <div><strong>${esc(version)}</strong><span>${htmlText("版本")}</span></div>
-          <div><strong>${esc(about.go || '')}</strong><span>Go</span></div>
-          <div><strong>${esc((about.os || '') + '/' + (about.arch || ''))}</strong><span>${htmlText("平台")}</span></div>
+          ${settingsInfo("版本", version, 'M3 4h7l10 10-6 6L3 9zm4 3h.01')}
+          ${settingsInfo("Go", about.go || '', 'm8 7-5 5 5 5m8-10 5 5-5 5m-3-12-2 14')}
+          ${settingsInfo("平台", [about.os, about.arch].filter(Boolean).join('/'), 'M3 4h18v12H3zm9 12v4m-5 0h10')}
         </div>
         <p class="muted" style="margin-top:12px">${htmlText("沐声 · 自托管有声书与音乐服务")}</p>
       </div>
@@ -3861,8 +3871,19 @@ function showModal(html, onMount) {
   back.innerHTML = `<div class="modal">${html}</div>`;
   document.body.appendChild(back);
 
-  back.addEventListener('click', (e) => {
-    if (e.target === back) back.remove();
+  let backdropPointer = null;
+  let backdropReleased = false;
+  back.addEventListener('pointerdown', (event) => {
+    backdropPointer = event.target === back && event.button === 0 ? event.pointerId : null;
+    backdropReleased = false;
+  });
+  back.addEventListener('pointerup', (event) => {
+    backdropReleased = event.target === back && event.pointerId === backdropPointer;
+  });
+  back.addEventListener('pointercancel', () => { backdropReleased = false; });
+  back.addEventListener('click', (event) => {
+    if (event.target === back && backdropReleased) back.remove();
+    backdropReleased = false;
   });
 
   onMount(back);
@@ -4138,36 +4159,51 @@ function openMemberEditor(member, sources) {
   showModal(`
     <h3 style="margin:0 0 18px">${htmlText("编辑用户 {0}", (esc(member.handle)))}</h3>
 
-    <div class="form-grid">
-      <label>${htmlText("用户名")}
-        <input id="ed-handle" value="${esc(member.handle)}" autocomplete="off" autocapitalize="off" spellcheck="false">
-      </label>
-      <label>${htmlText("显示名")}
-        <input id="ed-name" value="${esc(member.display_name || '')}">
-      </label>
-      <label>${htmlText("新密码（留空表示不修改）")}
-        <input id="ed-secret" type="password" placeholder="••••••">
-      </label>
-      <label>${htmlText("角色")}
-        <select id="ed-role">
-          <option value="user"${member.admin ? '' : ' selected'}>${htmlText("普通用户")}</option>
-          <option value="admin"${member.admin ? ' selected' : ''}>${htmlText("管理员")}</option>
-        </select>
-      </label>
-    </div>
+    <form id="edit-member-form">
+      <div class="form-grid">
+        <label>${htmlText("用户名")}
+          <input id="ed-handle" value="${esc(member.handle)}" autocomplete="username" autocapitalize="off" spellcheck="false" required>
+        </label>
+        <label>${htmlText("显示名")}
+          <input id="ed-name" value="${esc(member.display_name || '')}">
+        </label>
+        <label>${htmlText("新密码（留空表示不修改）")}
+          <input id="ed-secret" type="password" autocomplete="new-password">
+        </label>
+        <label>${htmlText("确认新密码")}
+          <input id="ed-secret-confirm" type="password" autocomplete="new-password">
+        </label>
+        <label>${htmlText("角色")}
+          <select id="ed-role">
+            <option value="user"${member.admin ? '' : ' selected'}>${htmlText("普通用户")}</option>
+            <option value="admin"${member.admin ? ' selected' : ''}>${htmlText("管理员")}</option>
+          </select>
+        </label>
+      </div>
 
-    <p class="muted" style="margin:16px 0 8px;font-size:12px">${htmlText("可访问的媒体源（不勾选 = 全部）")}</p>
-    <div class="check-list">${sourceItems}</div>
+      <p class="muted" style="margin:16px 0 8px;font-size:12px">${htmlText("可访问的媒体源（不勾选 = 全部）")}</p>
+      <div class="check-list">${sourceItems}</div>
 
-    <div class="row" style="border:0;justify-content:flex-end;margin-top:20px">
-      ${member.id === state.member?.id ? '' : `<button type="button" data-delete class="danger" style="margin-right:auto">${htmlText("删除用户")}</button>`}
-      <button type="button" data-cancel class="ghost">${htmlText("取消")}</button>
-      <button type="button" data-save class="primary">${htmlText("保存")}</button>
-    </div>
+      <div class="row" style="border:0;justify-content:flex-end;margin-top:20px">
+        ${member.id === state.member?.id ? '' : `<button type="button" data-delete class="danger" style="margin-right:auto">${htmlText("删除用户")}</button>`}
+        <button type="button" data-cancel class="ghost">${htmlText("取消")}</button>
+        <button type="submit" data-save class="primary">${htmlText("保存")}</button>
+      </div>
+    </form>
   `, (el) => {
     el.querySelector('[data-cancel]').addEventListener('click', () => el.remove());
 
-    el.querySelector('[data-save]').addEventListener('click', async () => {
+    const form = $('#edit-member-form', el);
+    const save = $('[data-save]', form);
+    const password = $('#ed-secret', form);
+    const confirmation = $('#ed-secret-confirm', form);
+    const clearPasswordError = () => confirmation.setCustomValidity('');
+    password.addEventListener('input', clearPasswordError);
+    confirmation.addEventListener('input', clearPasswordError);
+
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (save.disabled) return;
       const picked = Array.from(el.querySelectorAll('.check-item input:checked'))
         .map((i) => Number(i.value));
 
@@ -4184,9 +4220,14 @@ function openMemberEditor(member, sources) {
       };
       if (handle !== member.handle) body.handle = handle;
 
-      const secret = el.querySelector('#ed-secret').value;
-      if (secret) body.secret = secret;
+      if (password.value !== confirmation.value) {
+        confirmation.setCustomValidity(tr("两次输入的密码不一致"));
+        confirmation.reportValidity();
+        return;
+      }
+      if (password.value) body.secret = password.value;
 
+      save.disabled = true;
       try {
         await api('/members/' + member.id, { method: 'PATCH', body });
         toast(tr("已保存"));
@@ -4194,6 +4235,8 @@ function openMemberEditor(member, sources) {
         await loadAdmin();
       } catch (ex) {
         toast(ex.message);
+      } finally {
+        save.disabled = false;
       }
     });
 

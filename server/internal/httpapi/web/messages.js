@@ -1,6 +1,9 @@
 // Text catalogs keyed by the Simplified Chinese source message.
 const croonMessages = {
   "en": {
+    "本地总时长": "Local duration",
+    "确认新密码": "Confirm new password",
+    "两次输入的密码不一致": "Passwords do not match",
     "静音": "Mute",
     "官方插件": "Official plugins",
     "从官方 Release 直接下载安装；服务端需要能访问 GitHub。": "Install directly from the official release. The server needs to be able to reach GitHub.",
@@ -508,6 +511,9 @@ const croonMessages = {
     "{0} 分钟": "{0} min",
   },
   "es": {
+    "本地总时长": "Duración local",
+    "确认新密码": "Confirmar la nueva contraseña",
+    "两次输入的密码不一致": "Las contraseñas no coinciden",
     "静音": "Silenciar",
     "取消静音": "Activar sonido",
     "系统设置": "Ajustes del sistema",
@@ -945,6 +951,9 @@ const croonMessages = {
     "{0} 分钟": "{0} min",
   },
   "hi": {
+    "本地总时长": "स्थानीय अवधि",
+    "确认新密码": "नए पासवर्ड की पुष्टि करें",
+    "两次输入的密码不一致": "पासवर्ड मेल नहीं खाते",
     "静音": "म्यूट करें",
     "取消静音": "अनम्यूट करें",
     "系统设置": "सिस्टम सेटिंग्स",
@@ -1382,6 +1391,9 @@ const croonMessages = {
     "{0} 分钟": "{0} मिनट",
   },
   "ar": {
+    "本地总时长": "مدة الوسائط المحلية",
+    "确认新密码": "تأكيد كلمة المرور الجديدة",
+    "两次输入的密码不一致": "كلمتا المرور غير متطابقتين",
     "静音": "كتم الصوت",
     "取消静音": "إلغاء كتم الصوت",
     "系统设置": "إعدادات النظام",
@@ -1819,6 +1831,9 @@ const croonMessages = {
     "{0} 分钟": "{0} دقيقة",
   },
   "fr": {
+    "本地总时长": "Durée des médias locaux",
+    "确认新密码": "Confirmer le nouveau mot de passe",
+    "两次输入的密码不一致": "Les mots de passe ne correspondent pas",
     "静音": "Muet",
     "取消静音": "Rétablir le son",
     "系统设置": "Réglages système",
@@ -2256,6 +2271,9 @@ const croonMessages = {
     "{0} 分钟": "{0} min",
   },
   "pt": {
+    "本地总时长": "Duração da mídia local",
+    "确认新密码": "Confirmar nova senha",
+    "两次输入的密码不一致": "As senhas não coincidem",
     "静音": "Silenciar",
     "取消静音": "Ativar som",
     "系统设置": "Configurações do sistema",
@@ -2693,6 +2711,9 @@ const croonMessages = {
     "{0} 分钟": "{0} min",
   },
   "ru": {
+    "本地总时长": "Длительность локальных файлов",
+    "确认新密码": "Подтвердите новый пароль",
+    "两次输入的密码不一致": "Пароли не совпадают",
     "静音": "Без звука",
     "取消静音": "Включить звук",
     "系统设置": "Системные настройки",
@@ -3130,6 +3151,9 @@ const croonMessages = {
     "{0} 分钟": "{0} мин",
   },
   "ja": {
+    "本地总时长": "ローカルの総再生時間",
+    "确认新密码": "新しいパスワードを確認",
+    "两次输入的密码不一致": "パスワードが一致しません",
     "静音": "ミュート",
     "取消静音": "ミュート解除",
     "系统设置": "システム設定",
@@ -3567,6 +3591,9 @@ const croonMessages = {
     "{0} 分钟": "{0}分",
   },
   "de": {
+    "本地总时长": "Dauer lokaler Medien",
+    "确认新密码": "Neues Passwort bestätigen",
+    "两次输入的密码不一致": "Die Passwörter stimmen nicht überein",
     "静音": "Stummschalten",
     "取消静音": "Ton einschalten",
     "系统设置": "Systemeinstellungen",
@@ -4004,6 +4031,9 @@ const croonMessages = {
     "{0} 分钟": "{0} Min.",
   },
   "zh-Hant": {
+    "本地总时长": "本機總時長",
+    "确认新密码": "確認新密碼",
+    "两次输入的密码不一致": "兩次輸入的密碼不一致",
     "静音": "靜音",
     "取消静音": "取消靜音",
     "系统设置": "系統設定",
