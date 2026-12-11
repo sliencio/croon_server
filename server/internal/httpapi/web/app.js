@@ -99,7 +99,7 @@ function durText(ms) {
   const min = Math.round((ms || 0) / 60000);
   return min >= 60 ? tr("{0} 小时 {1} 分钟", Math.floor(min / 60), min % 60) : tr("{0} 分钟", min);
 }
-// 近 30 天收听折线图：纯 SVG，没有数据的日子断开。
+// 保留日期间隔，连接实际有收听记录的日期。
 function trendHTML(stats) {
   const days = (stats && stats.days) || [];
   const period = Math.min(90, Math.max(1, stats?.period_days || 30));
@@ -116,12 +116,18 @@ function trendHTML(stats) {
   const W = 600, H = 120, pad = 6;
   const x = (i) => pad + (series.length === 1 ? (W - pad * 2) / 2 : (W - pad * 2) * i / (series.length - 1));
   const y = (ms) => H - pad - (H - pad * 2) * ms / max;
-  let path = '', up = false;
-  series.forEach((p, i) => { path += (p.ms > 0 ? (up ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(p.ms).toFixed(1) + ' ' : ''); up = p.ms > 0; });
-  const dots = series.map((p, i) => p.ms > 0 ? `<circle cx="${x(i).toFixed(1)}" cy="${y(p.ms).toFixed(1)}" r="3"><title>${esc(p.key + ' · ' + durText(p.ms))}</title></circle>` : '').join('');
+  const points = series.flatMap((p, i) => p.ms > 0
+    ? [{ ...p, x: x(i).toFixed(1), y: y(p.ms).toFixed(1) }]
+    : []);
+  const path = points.map((p, i) => `${i ? 'L' : 'M'}${p.x} ${p.y}`).join(' ');
+  const area = points.length > 1
+    ? `<path fill="url(#home-trend-fill)" d="${path} L${points.at(-1).x} ${y(0)} L${points[0].x} ${y(0)} Z"/>`
+    : '';
+  const dots = points.map(p => `<circle cx="${p.x}" cy="${p.y}" r="3"><title>${esc(p.key + ' · ' + durText(p.ms))}</title></circle>`).join('');
   return `<figure class="trend"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${htmlText("收听趋势")}">`
+    + `<defs><linearGradient id="home-trend-fill" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="${pad}" y2="${y(0)}"><stop stop-color="var(--accent)" stop-opacity=".28"/><stop offset="1" stop-color="var(--accent)" stop-opacity="0"/></linearGradient></defs>`
     + [0, 1, 2].map((g) => `<line x1="0" x2="${W}" y1="${pad + (H - pad * 2) * g / 2}" y2="${pad + (H - pad * 2) * g / 2}"/>`).join('')
-    + `<path d="${path}"/>${dots}</svg><figcaption><span>${esc(series[0].key.slice(5))}</span><span>${esc(series[series.length - 1].key.slice(5))}</span></figcaption></figure>`;
+    + `${area}<path class="trend-stroke" d="${path}"/>${dots}</svg><figcaption><span>${esc(series[0].key.slice(5))}</span><span>${esc(series[series.length - 1].key.slice(5))}</span></figcaption></figure>`;
 }
 
 let toastTimer = null;
