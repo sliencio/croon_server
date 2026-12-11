@@ -1,19 +1,17 @@
 package catalog
 
-import (
-	"context"
-	"database/sql"
-)
+import "context"
 
 type Stats struct {
-	Works     int   `json:"works"`
-	Tracks    int   `json:"tracks"`
-	Sources   int   `json:"sources"`
-	Members   int   `json:"members"`
-	Favorites int   `json:"favorites"`
-	Listening int   `json:"listening"`
-	TotalMS   int64 `json:"total_ms"`
-	TotalByte int64 `json:"total_bytes"`
+	Works        int   `json:"works"`
+	Tracks       int   `json:"tracks"`
+	Sources      int   `json:"sources"`
+	Members      int   `json:"members"`
+	Favorites    int   `json:"favorites"`
+	Listening    int   `json:"listening"`
+	TotalMS      int64 `json:"total_ms"`
+	LocalTotalMS int64 `json:"local_total_ms"`
+	TotalByte    int64 `json:"total_bytes"`
 	// 按内容类型拆分的数量。works / tracks 仍是全站合计，二者相加即总数。
 	AudiobookWorks   int `json:"audiobook_works"`
 	MusicAlbums      int `json:"music_albums"`
@@ -53,14 +51,13 @@ func (r *Repo) Stats(ctx context.Context) (Stats, error) {
 		}
 	}
 
-	var totalMS, totalByte sql.NullInt64
 	if err := r.db.QueryRowContext(ctx,
-		`SELECT COALESCE(SUM(duration_ms), 0), COALESCE(SUM(byte_size), 0) FROM tracks`,
-	).Scan(&totalMS, &totalByte); err != nil {
+		`SELECT COALESCE(SUM(t.duration_ms), 0), COALESCE(SUM(t.byte_size), 0),
+		        COALESCE(SUM(CASE WHEN s.kind = 'local' AND t.file_path NOT LIKE 'strm:%' THEN t.duration_ms END), 0)
+		 FROM tracks t JOIN works w ON w.id = t.work_id JOIN sources s ON s.id = w.source_id`,
+	).Scan(&s.TotalMS, &s.TotalByte, &s.LocalTotalMS); err != nil {
 		return Stats{}, err
 	}
-	s.TotalMS = totalMS.Int64
-	s.TotalByte = totalByte.Int64
 
 	return s, nil
 }

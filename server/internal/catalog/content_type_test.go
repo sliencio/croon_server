@@ -186,3 +186,37 @@ func TestStatsContentTypeBreakdown(t *testing.T) {
 		t.Fatalf("works=%d tracks=%d, want 2/5", st.Works, st.Tracks)
 	}
 }
+
+func TestStatsLocalDurationExcludesWebDAVAndSTRM(t *testing.T) {
+	r, ctx := testRepo(t)
+	for _, fixture := range []struct {
+		kind, root string
+		tracks     []Track
+	}{
+		{"local", "/media", []Track{
+			{Ordinal: 1, Title: "Local", FilePath: "/media/one.mp3", DurationMS: 1200},
+			{Ordinal: 2, Title: "Pointer", FilePath: "strm:/media/two.strm", DurationMS: 3400},
+		}},
+		{"webdav", "https://example.test/dav", []Track{
+			{Ordinal: 1, Title: "Remote", FilePath: "dav:one.mp3", DurationMS: 5600},
+		}},
+	} {
+		src := createTestSource(t, r, ctx, SourceSpec{
+			Title: fixture.kind, Kind: fixture.kind, RootPath: fixture.root,
+		})
+		workID, err := r.UpsertWork(ctx, src.ID, "work", "Work")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := r.ReplaceTracks(ctx, workID, fixture.tracks); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stats, err := r.Stats(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.LocalTotalMS != 1200 || stats.TotalMS != 10200 || stats.Tracks != 3 {
+		t.Fatalf("unexpected stats: %+v", stats)
+	}
+}
