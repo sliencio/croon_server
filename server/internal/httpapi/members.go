@@ -105,6 +105,7 @@ func (s *Server) patchMember(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var body struct {
+		Handle         *string  `json:"handle"`
 		DisplayName    *string  `json:"display_name"`
 		Secret         *string  `json:"secret"`
 		Admin          *bool    `json:"admin"`
@@ -117,6 +118,23 @@ func (s *Server) patchMember(w http.ResponseWriter, r *http.Request) {
 	if body.Admin != nil && !p.Admin {
 		writeError(w, http.StatusForbidden, "admin_required", "only administrators can change roles")
 		return
+	}
+
+	// 用户名是登录标识，只有管理员能改；改名失败时不要动其它字段。
+	if body.Handle != nil {
+		if !p.Admin {
+			writeError(w, http.StatusForbidden, "admin_required", "only administrators can change usernames")
+			return
+		}
+		handle := strings.TrimSpace(*body.Handle)
+		if len(handle) < 3 {
+			writeError(w, http.StatusBadRequest, "bad_request", "handle must be at least 3 characters")
+			return
+		}
+		if err := s.members.SetHandle(r.Context(), id, handle); err != nil {
+			writeMemberError(w, err)
+			return
+		}
 	}
 
 	if body.DisplayName != nil {
@@ -237,6 +255,8 @@ func writeMemberError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "last_admin", "there must be at least one administrator")
 	case errors.Is(err, account.ErrSelfDelete):
 		writeError(w, http.StatusConflict, "self_delete", "you cannot delete your own account")
+	case errors.Is(err, account.ErrHandleTaken):
+		writeError(w, http.StatusConflict, "handle_taken", "this handle is already in use")
 	default:
 		writeError(w, http.StatusInternalServerError, "internal_error", "member operation failed")
 	}

@@ -4133,6 +4133,9 @@ function openMemberEditor(member, sources) {
     <h3 style="margin:0 0 18px">${htmlText("编辑用户 {0}", (esc(member.handle)))}</h3>
 
     <div class="form-grid">
+      <label>${htmlText("用户名")}
+        <input id="ed-handle" value="${esc(member.handle)}" autocomplete="off" autocapitalize="off" spellcheck="false">
+      </label>
       <label>${htmlText("显示名")}
         <input id="ed-name" value="${esc(member.display_name || '')}">
       </label>
@@ -4151,6 +4154,7 @@ function openMemberEditor(member, sources) {
     <div class="check-list">${sourceItems}</div>
 
     <div class="row" style="border:0;justify-content:flex-end;margin-top:20px">
+      ${member.id === state.member?.id ? '' : `<button type="button" data-delete class="danger" style="margin-right:auto">${htmlText("删除用户")}</button>`}
       <button type="button" data-cancel class="ghost">${htmlText("取消")}</button>
       <button type="button" data-save class="primary">${htmlText("保存")}</button>
     </div>
@@ -4161,11 +4165,18 @@ function openMemberEditor(member, sources) {
       const picked = Array.from(el.querySelectorAll('.check-item input:checked'))
         .map((i) => Number(i.value));
 
+      const handle = el.querySelector('#ed-handle').value.trim();
+      if (!handle) {
+        toast(tr("用户名不能为空"));
+        return;
+      }
+
       const body = {
         display_name: el.querySelector('#ed-name').value.trim(),
         admin: el.querySelector('#ed-role').value === 'admin',
         allowed_sources: picked,
       };
+      if (handle !== member.handle) body.handle = handle;
 
       const secret = el.querySelector('#ed-secret').value;
       if (secret) body.secret = secret;
@@ -4173,6 +4184,19 @@ function openMemberEditor(member, sources) {
       try {
         await api('/members/' + member.id, { method: 'PATCH', body });
         toast(tr("已保存"));
+        el.remove();
+        await loadAdmin();
+      } catch (ex) {
+        toast(ex.message);
+      }
+    });
+
+    const remove = el.querySelector('[data-delete]');
+    if (remove) remove.addEventListener('click', async () => {
+      if (!confirm(tr("删除用户 {0}？此操作不可恢复。", member.handle))) return;
+      try {
+        await api('/members/' + member.id, { method: 'DELETE' });
+        toast(tr("用户已删除"));
         el.remove();
         await loadAdmin();
       } catch (ex) {
