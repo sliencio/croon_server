@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"croon/server/internal/auth"
 	"croon/server/internal/catalog"
@@ -15,11 +16,12 @@ import (
 // 这里补的是按歌手聚合和按歌曲平铺两种视图。
 
 type musicArtistView struct {
-	Name       string `json:"name"`
-	AlbumCount int    `json:"album_count"`
-	TrackCount int    `json:"track_count"`
-	TotalMS    int64  `json:"total_ms"`
-	AvatarHash string `json:"avatar_hash,omitempty"`
+	Name         string `json:"name"`
+	AlbumCount   int    `json:"album_count"`
+	TrackCount   int    `json:"track_count"`
+	TotalMS      int64  `json:"total_ms"`
+	AvatarHash   string `json:"avatar_hash,omitempty"`
+	AvatarLookup bool   `json:"avatar_lookup,omitempty"`
 }
 
 type songView struct {
@@ -88,10 +90,12 @@ func (s *Server) listMusicArtists(w http.ResponseWriter, r *http.Request) {
 	}
 
 	views := make([]musicArtistView, 0, len(artists))
+	now := time.Now().Unix()
 	for _, a := range artists {
 		views = append(views, musicArtistView{
 			Name: a.Name, AlbumCount: a.AlbumCount,
 			TrackCount: a.TrackCount, TotalMS: a.TotalMS, AvatarHash: a.AvatarHash,
+			AvatarLookup: a.AvatarHash == "" && musicArtistKey(a.Name) != "" && a.AvatarRetryAfter <= now,
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -111,7 +115,7 @@ func (s *Server) serveMusicArtistAvatar(w http.ResponseWriter, r *http.Request) 
 		ids = nil
 	}
 	name := r.URL.Query().Get("name")
-	path, hash, err := s.catalog.MusicArtistAvatar(ctx, name, ids)
+	avatar, err := s.catalog.MusicArtistAvatar(ctx, name, ids)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "not_found", "artist avatar does not exist")
 		return
@@ -120,7 +124,18 @@ func (s *Server) serveMusicArtistAvatar(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, "internal_error", "could not load artist avatar")
 		return
 	}
-	s.serveStoredCover(w, r, path, hash)
+	if avatar.Path == "" && musicArtistKey(name) != "" && avatar.RetryAfter <= time.Now().Unix() {
+		avatar, err = s.resolveMusicArtistAvatar(ctx, name, "")
+		if err != nil {
+			s.logger.Debug("歌手头像查询失败", "error", err)
+		}
+	}
+	if avatar.Path == "" {
+		w.Header().Set("Cache-Control", "private, max-age=300")
+		writeError(w, http.StatusNotFound, "not_found", "artist avatar does not exist")
+		return
+	}
+	s.serveStoredCover(w, r, avatar.Path, avatar.Hash)
 }
 
 func (s *Server) listMusicSongs(w http.ResponseWriter, r *http.Request) {

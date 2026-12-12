@@ -51,6 +51,7 @@ type Server struct {
 	workers               *sync.WaitGroup
 	scrapeMu              sync.Mutex
 	artistAvatarDownloads sync.Map
+	artistAvatarLookup    chan struct{}
 	scrapeBatches         map[string]*scrapeBatch
 	podcastFiles          sync.Mutex
 	db                    *store.DB
@@ -91,30 +92,31 @@ func (s *Server) emit(ctx context.Context, event string, payload any) {
 
 func New(opts Options) http.Handler {
 	s := &Server{
-		background:    opts.Background,
-		workers:       opts.Workers,
-		scrapeBatches: make(map[string]*scrapeBatch),
-		db:            opts.DB,
-		members:       account.NewRepo(opts.DB),
-		catalog:       catalog.NewRepo(opts.DB),
-		scanner:       opts.Scanner,
-		tok:           opts.Tokens,
-		events:        events.NewHub(),
-		hooks:         opts.Hooks,
-		hls:           opts.HLS,
-		logs:          opts.Logs,
-		logger:        opts.Logger,
-		plugins:       plugin.NewClient(),
-		official:      officialplugin.NewDecoder(),
-		officialRepo:  opts.OfficialPluginRepo,
-		officialAPI:   opts.OfficialPluginAPI,
-		officialHTTP:  &http.Client{Timeout: 60 * time.Second},
-		vaultKey:      opts.VaultKey,
-		dataDir:       opts.DataDir,
-		allowSignup:   opts.AllowSignup,
-		version:       opts.Version,
-		gatewayPrefix: opts.GatewayPrefix,
-		shutdown:      opts.Shutdown,
+		artistAvatarLookup: make(chan struct{}, 4),
+		background:         opts.Background,
+		workers:            opts.Workers,
+		scrapeBatches:      make(map[string]*scrapeBatch),
+		db:                 opts.DB,
+		members:            account.NewRepo(opts.DB),
+		catalog:            catalog.NewRepo(opts.DB),
+		scanner:            opts.Scanner,
+		tok:                opts.Tokens,
+		events:             events.NewHub(),
+		hooks:              opts.Hooks,
+		hls:                opts.HLS,
+		logs:               opts.Logs,
+		logger:             opts.Logger,
+		plugins:            plugin.NewClient(),
+		official:           officialplugin.NewDecoder(),
+		officialRepo:       opts.OfficialPluginRepo,
+		officialAPI:        opts.OfficialPluginAPI,
+		officialHTTP:       &http.Client{Timeout: 60 * time.Second},
+		vaultKey:           opts.VaultKey,
+		dataDir:            opts.DataDir,
+		allowSignup:        opts.AllowSignup,
+		version:            opts.Version,
+		gatewayPrefix:      opts.GatewayPrefix,
+		shutdown:           opts.Shutdown,
 	}
 	if s.background == nil {
 		s.background = context.Background()

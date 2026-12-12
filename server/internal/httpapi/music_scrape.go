@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"html"
@@ -286,35 +285,13 @@ func (s *Server) scrapeMusic(ctx context.Context, track catalog.Track, work cata
 		return musicScrapeResult{}, fmt.Errorf("could not save song metadata: %w", err)
 	}
 	if avatarURL != "" {
-		s.cacheMusicArtistAvatar(scrapeCtx, firstMusicValue(m.Artist, previous.Artist), avatarURL)
+		if _, err := s.resolveMusicArtistAvatar(scrapeCtx, firstMusicValue(m.Artist, previous.Artist), avatarURL); err != nil {
+			s.logger.Debug("歌手头像缓存失败", "err", err)
+		}
 	}
 	album := firstMusicValue(m.AlbumTitle, previous.AlbumTitle)
 	logger.Info("歌曲刮削成功", "plugins", sources, "album", album)
 	return musicScrapeResult{Matched: true, Plugin: sources[0], Sources: sources, Album: album, Failures: failures}, nil
-}
-
-var qqArtistAvatarURL = regexp.MustCompile(`^https://y\.gtimg\.cn/music/photo_new/T001R300x300M000[A-Za-z0-9]{1,48}\.jpg$`)
-
-func (s *Server) cacheMusicArtistAvatar(ctx context.Context, artist, avatarURL string) {
-	if artist == "" {
-		return
-	}
-	if _, inProgress := s.artistAvatarDownloads.LoadOrStore(artist, struct{}{}); inProgress {
-		return
-	}
-	defer s.artistAvatarDownloads.Delete(artist)
-	if _, _, err := s.catalog.MusicArtistAvatar(ctx, artist, nil); !errors.Is(err, sql.ErrNoRows) {
-		return
-	}
-	download, cancel := context.WithTimeout(ctx, 4*time.Second)
-	defer cancel()
-	path, hash, err := s.storeScrapeCover(download, "artist-"+coverHash([]byte(artist)), avatarURL)
-	if err == nil {
-		err = s.catalog.SaveMusicArtistAvatar(ctx, artist, path, hash)
-	}
-	if err != nil {
-		s.logger.Debug("歌手头像缓存失败", "artist", artist, "err", err)
-	}
 }
 
 var musicTrackNumber = regexp.MustCompile(`^\s*[0-9]{1,3}(?:[._-]\s*|\s+-\s+)\s*`)
