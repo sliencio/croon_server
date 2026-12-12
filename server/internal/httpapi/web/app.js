@@ -2226,37 +2226,77 @@ $('#p-toggle').addEventListener('click', () => {
   }
 });
 
+let shuffledQueue, shuffleRemaining = [], shuffleHistory = [];
+
+function shuffleIndex(queue, current, direction) {
+  if (shuffledQueue !== queue) {
+    shuffledQueue = queue;
+    shuffleRemaining = [];
+    shuffleHistory = [];
+  }
+  if (direction < 0) {
+    const previous = shuffleHistory.pop();
+    if (previous === undefined) return -1;
+    shuffleRemaining = shuffleRemaining.filter(i => i !== previous && i !== current);
+    shuffleRemaining.push(current);
+    return previous;
+  }
+  shuffleRemaining = shuffleRemaining.filter(i => i !== current);
+  if (!shuffleRemaining.length) {
+    shuffleRemaining = queue.map((_, i) => i).filter(i => i !== current);
+    for (let i = shuffleRemaining.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [shuffleRemaining[i], shuffleRemaining[j]] = [shuffleRemaining[j], shuffleRemaining[i]];
+    }
+  }
+  if (!shuffleRemaining.length) return -1;
+  shuffleHistory.push(current);
+  return shuffleRemaining.pop();
+}
+
 async function movePlayback(direction, automatic = false) {
   const playing = state.playback;
-  if (!playing) return;
+  if (!playing || pendingPlayback) return;
   const music = playing.work.content_type === 'music';
   if (automatic && music && state.playMode === 'single') return startPlayback(playing.index, 0, true, null, true);
-  if (music && state.playQueue?.length) {
-    let index = state.queueIndex + direction;
-    if (state.playMode === 'shuffle' && state.playQueue.length > 1) {
-      index = (state.queueIndex + 1 + Math.floor(Math.random() * (state.playQueue.length - 1))) % state.playQueue.length;
-    } else if (automatic && index >= state.playQueue.length) index = 0;
-    if (index >= 0 && index < state.playQueue.length) await playSong(state.playQueue[index], state.playQueue, { alreadySaved: automatic });
-    return;
+  const queue = music && state.playQueue?.length ? state.playQueue : playing.tracks;
+  const current = queue === state.playQueue ? state.queueIndex : playing.index;
+  let index = current + direction;
+  if (music && state.playMode === 'shuffle') index = shuffleIndex(queue, current, direction);
+  else if (music && automatic && index >= queue.length) index = 0;
+  if (index < 0 || index >= queue.length) return;
+  if (queue === state.playQueue) {
+    await playSong(queue[index], queue, { alreadySaved: automatic });
+  } else {
+    await startPlayback(index, 0, true, null, automatic);
   }
-  let index = playing.index + direction;
-  if (music && state.playMode === 'shuffle' && playing.tracks.length > 1) {
-    index = (playing.index + 1 + Math.floor(Math.random() * (playing.tracks.length - 1))) % playing.tracks.length;
-  } else if (music && automatic && index >= playing.tracks.length) index = 0;
-  if (index >= 0 && index < playing.tracks.length) startPlayback(index, 0, true, null, automatic);
 }
 $('#p-prev').addEventListener('click', () => movePlayback(-1));
 $('#p-next').addEventListener('click', () => movePlayback(1));
 $('#p-back15').addEventListener('click', () => { audio.currentTime = Math.max(0, audio.currentTime - 15); });
 $('#p-forward15').addEventListener('click', () => { audio.currentTime = Math.min(audio.duration || Infinity, audio.currentTime + 15); });
-$('#p-mode').addEventListener('click', () => {
-  const modes = ['sequence', 'single', 'shuffle'];
-  state.playMode = modes[(modes.indexOf(state.playMode) + 1) % modes.length];
+const playbackModes = ['sequence', 'single', 'shuffle'];
+try {
+  const savedMode = localStorage.getItem('croon.playMode');
+  if (playbackModes.includes(savedMode)) state.playMode = savedMode;
+} catch (_) { /* Browser storage is optional. */ }
+
+function syncPlaybackModeButton() {
   const labels = { sequence: ['↻', tr("列表循环")], single: ['↻¹', tr("单曲循环")], shuffle: ['⤨', tr("随机播放")] };
-  $('#p-mode').textContent = labels[state.playMode][0];
-  $('#p-mode').title = labels[state.playMode][1];
+  const [icon, label] = labels[state.playMode];
+  $('#p-mode').textContent = icon;
+  $('#p-mode').title = label;
+  return label;
+}
+syncPlaybackModeButton();
+
+$('#p-mode').addEventListener('click', () => {
+  state.playMode = playbackModes[(playbackModes.indexOf(state.playMode) + 1) % playbackModes.length];
+  shuffledQueue = null;
+  try { localStorage.setItem('croon.playMode', state.playMode); } catch (_) { /* Browser storage is optional. */ }
+  const label = syncPlaybackModeButton();
   syncNowControls();
-  toast(labels[state.playMode][1]);
+  toast(label);
 });
 $('#p-queue').addEventListener('click', () => {
   const playback = state.playback;
@@ -2349,11 +2389,12 @@ audio.addEventListener('ended', () => {
 
 const speedDialog = $('#book-speed-dialog');
 const speedInput = $('#book-speed');
-const speedMaxInput = $('#book-speed-max');
+const customSpeed = $('#book-speed-custom');
 let bookSpeedMax = 3;
 let bookSpeed = 1;
 try {
-  bookSpeedMax = Math.max(1, Math.min(5, Number(localStorage.getItem('croon.bookSpeedMax')) || 3));
+  const maximum = Number(localStorage.getItem('croon.bookSpeedMax'));
+  if (Number.isFinite(maximum) && maximum >= 1) bookSpeedMax = maximum;
   bookSpeed = Math.max(.5, Math.min(bookSpeedMax, Number(localStorage.getItem('croon.bookSpeed')) || 1));
 } catch (_) { /* Browser storage is optional. */ }
 
@@ -2365,14 +2406,15 @@ function syncSpeedButtons() {
 }
 
 function syncSpeedInputs() {
-  speedInput.max = speedMaxInput.value;
-  $('#book-speed-label').textContent = `${tr("倍速")} · ${speedInput.value}×`;
-  $('#book-speed-max-label').textContent = `${tr("最高倍速")} · ${speedMaxInput.value}×`;
+  speedInput.max = bookSpeedMax;
+  const value = customSpeed.valueAsNumber;
+  if (Number.isFinite(value) && value >= .5) speedInput.value = Math.min(value, bookSpeedMax);
+  $('#book-speed-label').textContent = `${tr("倍速")} · ${customSpeed.value}×`;
 }
 
 function openBookSpeed() {
-  speedInput.max = speedMaxInput.value = bookSpeedMax;
-  speedInput.value = bookSpeed;
+  customSpeed.value = bookSpeed;
+  $('#book-speed-custom-label').textContent = tr("倍速");
   $('#book-speed-heading').textContent = tr("倍速");
   $('#book-speed-cancel').textContent = tr("取消");
   $('#book-speed-save').textContent = tr("保存");
@@ -2383,14 +2425,26 @@ function openBookSpeed() {
 
 $('#p-rate').onclick = openBookSpeed;
 $('#now-rate').onclick = openBookSpeed;
-speedInput.oninput = speedMaxInput.oninput = syncSpeedInputs;
+speedInput.oninput = () => {
+  customSpeed.value = speedInput.value;
+  syncSpeedInputs();
+};
+customSpeed.oninput = syncSpeedInputs;
 speedDialog.addEventListener('close', () => {
   if (speedDialog.returnValue !== 'save') return;
-  bookSpeedMax = speedMaxInput.valueAsNumber;
-  bookSpeed = speedInput.valueAsNumber;
-  if (state.playback?.work.content_type === 'audiobook') {
-    audio.defaultPlaybackRate = audio.playbackRate = bookSpeed;
+  const value = customSpeed.valueAsNumber;
+  if (!Number.isFinite(value) || value < .5) return;
+  try {
+    if (state.playback?.work.content_type === 'audiobook') {
+      audio.playbackRate = value;
+      audio.defaultPlaybackRate = value;
+    }
+  } catch (error) {
+    toast(error.message);
+    return;
   }
+  bookSpeed = value;
+  bookSpeedMax = Math.max(bookSpeedMax, value);
   syncSpeedButtons();
   try {
     localStorage.setItem('croon.bookSpeedMax', bookSpeedMax);

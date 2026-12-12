@@ -176,11 +176,11 @@
   <form method="dialog">
     <h3 id="book-speed-heading">倍速</h3>
     <div class="form-grid">
-      <label><span id="book-speed-label"></span><input id="book-speed" type="range" min="0.5" max="3" step="0.05"></label>
-      <label><span id="book-speed-max-label"></span><input id="book-speed-max" type="range" min="1" max="5" step="0.25"></label>
+      <label><span id="book-speed-label"></span><input id="book-speed" type="range" min="0.5" max="3" step="0.01"></label>
+      <label><span id="book-speed-custom-label"></span><input id="book-speed-custom" type="number" min="0.5" step="any" inputmode="decimal" required></label>
     </div>
     <div class="scrape-footer">
-      <button value="cancel" id="book-speed-cancel">取消</button>
+      <button value="cancel" id="book-speed-cancel" formnovalidate>取消</button>
       <button value="save" id="book-speed-save" class="primary">保存</button>
     </div>
   </form>
