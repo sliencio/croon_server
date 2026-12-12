@@ -4469,57 +4469,99 @@ function openScrapeNameRules(onSave) {
     render();
   }
 
-  function markDrop(target, after = false) {
-    if (drag.target) delete drag.target.dataset.reorderSide;
-    drag.target = target;
-    drag.after = after;
-    if (target) target.dataset.reorderSide = after ? 'after' : 'before';
+  function measureDragItems() {
+    const origin = drag.container.getBoundingClientRect();
+    drag.items = Array.from(drag.container.children, element => {
+      const rect = element.getBoundingClientRect();
+      return {
+        element,
+        top: rect.top - origin.top,
+        bottom: rect.bottom - origin.top,
+        centerX: rect.left - origin.left + rect.width / 2,
+      };
+    });
   }
 
-  function updateDrop() {
-    const hit = document.elementFromPoint(drag.x, drag.y);
-    const row = hit?.closest('[data-rule]');
-    if (!row || !list.contains(row) || (drag.field != null && Number(row.dataset.rule) !== drag.row)) {
-      markDrop(null);
-      return;
+  function previewReorder() {
+    drag.preview.style.transform = `translate3d(${drag.x - drag.grabX}px, ${drag.y - drag.grabY}px, 0)`;
+    const {container, source, items, field, rtl} = drag;
+    const origin = container.getBoundingClientRect();
+    const x = drag.x - origin.left;
+    const y = drag.y - origin.top;
+    if (field != null && (y < 0 || y > origin.height)) return;
+
+    const next = items.find(item => {
+      if (item.element === source) return false;
+      if (field == null) return y < (item.top + item.bottom) / 2;
+      return y < item.top || (y <= item.bottom && (rtl ? x > item.centerX : x < item.centerX));
+    })?.element ?? null;
+    if (source.nextElementSibling === next) return;
+
+    const previous = new Map(items.map(({element}) => [element, element.getBoundingClientRect()]));
+    for (const animation of drag.animations.values()) animation.cancel();
+    drag.animations.clear();
+    container.insertBefore(source, next);
+    measureDragItems();
+    if (drag.reducedMotion) return;
+    for (const {element} of drag.items) {
+      if (element === source) continue;
+      const before = previous.get(element);
+      const after = element.getBoundingClientRect();
+      const x = before.left - after.left;
+      const y = before.top - after.top;
+      if (x || y) {
+        drag.animations.set(element, element.animate(
+          [{transform: `translate(${x}px, ${y}px)`}, {transform: 'translate(0, 0)'}],
+          {duration: 160, easing: 'ease-out'},
+        ));
+      }
     }
-    const target = drag.field == null ? row : hit.closest('[data-field]');
-    if (!target) return;
-    const rect = target.getBoundingClientRect();
-    const after = drag.field == null
-      ? drag.y > (rect.top + rect.bottom) / 2
-      : drag.x > (rect.left + rect.right) / 2;
-    markDrop(target, after);
+  }
+
+  function beginDragPreview() {
+    const rect = drag.source.getBoundingClientRect();
+    const preview = drag.source.cloneNode(true);
+    preview.classList.add('scrape-name-drag-preview');
+    preview.inert = true;
+    preview.setAttribute('aria-hidden', 'true');
+    preview.style.width = `${rect.width}px`;
+    preview.style.height = `${rect.height}px`;
+    drag.preview = preview;
+    drag.source.dataset.reordering = '';
+    back.append(preview);
+    measureDragItems();
   }
 
   function scrollWhileDragging() {
     scrollFrame = 0;
-    if (!drag || !back.isConnected) return;
+    if (!drag?.preview || !back.isConnected) return;
     const rect = modal.getBoundingClientRect();
     const direction = drag.y < rect.top + 36 ? -1 : drag.y > rect.bottom - 36 ? 1 : 0;
     if (direction === 0) return;
     const before = modal.scrollTop;
     modal.scrollTop += direction * 12;
     if (before !== modal.scrollTop) {
-      updateDrop();
+      previewReorder();
       scrollFrame = requestAnimationFrame(scrollWhileDragging);
     }
   }
 
   function finishDrag(event, apply) {
     if (!drag || drag.pointer !== event.pointerId) return;
-    const {row, field, target, after, source} = drag;
-    markDrop(null);
+    const {row, field, container, source, preview, animations} = drag;
+    const to = Array.from(container.children).indexOf(source);
+    const from = field ?? row;
+    preview?.remove();
+    for (const animation of animations.values()) animation.cancel();
     delete source.dataset.reordering;
     drag = null;
     cancelAnimationFrame(scrollFrame);
     scrollFrame = 0;
     if (list.hasPointerCapture(event.pointerId)) list.releasePointerCapture(event.pointerId);
-    if (!apply || !target) return;
-    const from = field ?? row;
-    const index = Number(field == null ? target.dataset.rule : target.dataset.field);
-    const insertion = index + Number(after);
-    move(row, field, insertion > from ? insertion - 1 : insertion);
+    if (to !== from) {
+      if (apply && to >= 0) move(row, field, to);
+      else render();
+    }
   }
 
   list.onpointerdown = (event) => {
@@ -4527,12 +4569,18 @@ function openScrapeNameRules(onSave) {
     const row = event.target.closest('[data-rule]');
     const field = event.target.closest('[data-field]');
     if (!row || (!field && !event.target.closest('[data-reorder-rule]'))) return;
+    const source = field || row;
+    const rect = source.getBoundingClientRect();
+    const container = source.parentElement;
     drag = {
       pointer: event.pointerId, row: Number(row.dataset.rule),
-      field: field ? Number(field.dataset.field) : null, source: field || row,
-      x: event.clientX, y: event.clientY, target: null, after: false,
+      field: field ? Number(field.dataset.field) : null, source, container,
+      startX: event.clientX, startY: event.clientY,
+      grabX: event.clientX - rect.left, grabY: event.clientY - rect.top,
+      rtl: getComputedStyle(container).direction === 'rtl',
+      reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
+      animations: new Map(),
     };
-    drag.source.dataset.reordering = '';
     list.setPointerCapture(event.pointerId);
     event.preventDefault();
   };
@@ -4540,7 +4588,9 @@ function openScrapeNameRules(onSave) {
     if (!drag || drag.pointer !== event.pointerId) return;
     drag.x = event.clientX;
     drag.y = event.clientY;
-    updateDrop();
+    if (!drag.preview && Math.hypot(drag.x - drag.startX, drag.y - drag.startY) < 4) return;
+    if (!drag.preview) beginDragPreview();
+    previewReorder();
     if (!scrollFrame) scrollFrame = requestAnimationFrame(scrollWhileDragging);
   };
   list.onpointerup = (event) => finishDrag(event, true);
