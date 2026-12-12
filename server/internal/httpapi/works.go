@@ -29,6 +29,7 @@ type workView struct {
 }
 
 type trackView struct {
+	STRM        bool   `json:"strm,omitempty"`
 	ID          int64  `json:"id"`
 	WorkID      int64  `json:"work_id"`
 	Ordinal     int    `json:"ordinal"`
@@ -86,6 +87,7 @@ func viewTrack(t catalog.Track) trackView {
 		Title:      displayTrackTitle(t.FilePath, t.Title),
 		DurationMS: t.DurationMS, ByteSize: t.ByteSize,
 		AudioFormat: trackAudioFormat(t.FilePath),
+		STRM:        strings.HasPrefix(t.FilePath, strmPrefix),
 	}
 }
 

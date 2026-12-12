@@ -306,6 +306,7 @@ func New(opts Options) http.Handler {
 	mux.HandleFunc("GET /tracks/{id}/cover", s.requireAudioAuth(s.serveMusicCover))
 	mux.HandleFunc("POST /tracks/{id}/scrape", s.requireAuth(requireAdmin(s.scrapeMusicTrack)))
 	mux.HandleFunc("GET /tracks/{id}/audio", s.observeMedia("direct", s.requireAudioAuth(s.streamTrack)))
+	mux.HandleFunc("GET /tracks/{id}/strm-target", s.requireAuth(s.strmTarget))
 	mux.HandleFunc("GET /events", s.requireAudioAuth(s.streamEvents))
 
 	// 服务端转码：浏览器放不了的格式走这条。

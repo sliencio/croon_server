@@ -515,6 +515,48 @@ function bindMode(root, load) {
   }));
 }
 
+function homeResumeHTML(item, music, chapter = '') {
+  if (!item) return `<div class="home-empty"><strong>${htmlText("从喜欢的声音开始")}</strong><p>${htmlText("还没有播放记录，去媒体库看看吧。")}</p><button id="home-library" class="primary">${htmlText("浏览媒体库")}</button></div>`;
+  const title = music ? item.song?.title || item.work.title : bookLine(item.work);
+  const subtitle = music ? item.song?.artist || item.work.author || tr("未知歌手")
+    : chapter || item.work.author || tr("未知作者");
+  return `<div class="home-continue">${recentCover(item, 'cover home-cover')}<div class="home-continue-body">
+    <span class="home-kicker">${htmlText("{0} · 继续播放", music ? tr("音乐") : tr("有声书"))}</span>
+    <h2>${esc(title)}</h2><p>${esc(subtitle)}</p><span>${htmlText("上次播放至 {0}", fmtDur(item.position?.offset_ms))}</span>
+    </div><button id="resume-btn" class="home-play" aria-label="${htmlText("继续播放")}">▶</button></div>`;
+}
+
+function currentHomeSong() {
+  const playback = state.playback;
+  if (playback?.work.content_type !== 'music') return null;
+  return {
+    work: playback.work,
+    song: playingSong(playback),
+    position: {offset_ms: Math.round(audio.currentTime * 1000)},
+  };
+}
+
+function syncHomeMusicButton() {
+  if (state.contentType !== 'music') return;
+  const button = $('#resume-btn', $('#view-home'));
+  if (!button || !currentHomeSong()) return;
+  button.textContent = audio.paused ? '▶' : '⏸';
+  button.setAttribute('aria-label', tr(audio.paused ? "继续播放" : "暂停"));
+}
+
+function updateHomeSong() {
+  if (currentRoute?.view !== 'home' || state.contentType !== 'music') return;
+  const item = currentHomeSong();
+  const root = $('#view-home');
+  const card = $('.home-continue, .home-empty', root);
+  if (!item || !card) return;
+  card.outerHTML = homeResumeHTML(item, true);
+  $('#resume-btn', root).onclick = () => resumeItem(item);
+  const open = $('#home-open', root);
+  if (open) open.onclick = () => openWork(item.work.id);
+  syncHomeMusicButton();
+}
+
 async function loadHome() {
   const type = state.contentType;
   const [recent, works, songs, activity, stats, nextSeries] = await Promise.all([
@@ -531,14 +573,14 @@ async function loadHome() {
   const chapters = new Map(((activity && activity.items) || []).map((row) => [row.work.id, row.chapter_ordinal]));
   const chapterOf = (row) => music ? '' : chapterText(row.chapter_ordinal || chapters.get(row.work.id), row.work.track_count);
   const root = $('#view-home');
-  const item = (recent.items || [])[0];
   const music = type === 'music';
+  const item = (music ? currentHomeSong() : null) || (recent.items || [])[0];
   const hour = new Date().getHours();
   const greeting = hour < 11 ? tr("早上好") : hour < 18 ? tr("下午好") : tr("晚上好");
   root.innerHTML = `<div class="page-heading"><div><h1>${htmlText("{0}，欢迎回来", (greeting))}</h1><p class="muted">${htmlText("让喜欢的声音，陪伴每一天。")}</p></div>${modeSwitch()}</div>
     <div class="section-heading"><h2>${music ? tr("最近播放") : tr("继续收听")}</h2>${item ? "<button class=\"text-button\" id=\"home-open\">" + htmlText("打开作品 →") + "</button>" : ''}</div>
     <div class="home-feature">
-      ${item ? `<div class="home-continue">${recentCover(item, 'cover home-cover')}<div class="home-continue-body"><span class="home-kicker">${htmlText("{0} · 继续播放", (music ? tr("音乐") : tr("有声书")))}</span><h2>${esc(music ? item.song?.title || item.work.title : bookLine(item.work))}</h2><p>${esc(music ? (item.song?.artist || item.work.author || tr("未知歌手")) : (chapterOf(item) || item.work.author || tr("未知作者")))}</p><span>${htmlText("上次播放至 {0}", (fmtDur(item.position?.offset_ms)))}</span></div><button id="resume-btn" class="home-play" aria-label="${htmlText("继续播放")}">▶</button></div>` : `<div class="home-empty"><strong>${htmlText("从喜欢的声音开始")}</strong><p>${htmlText("还没有播放记录，去媒体库看看吧。")}</p><button id="home-library" class="primary">${htmlText("浏览媒体库")}</button></div>`}
+      ${homeResumeHTML(item, music, item && !music ? chapterOf(item) : '')}
       <div class="home-summary"><h3>${htmlText("你的{0}", (music ? tr("音乐") : tr("有声书")))}</h3><strong>${music ? songs.total : works.total}</strong><span>${music ? tr("首歌曲") : tr("部作品")}</span><p>${music ? tr("{0} 张专辑", (works.total)) : tr("在媒体库中继续发现")}</p></div>
     </div>
     ${nextSeries?.works?.length ? `<div class="section-heading"><h2>${htmlText("系列下一部")}</h2></div>
@@ -551,8 +593,10 @@ async function loadHome() {
   bindMode(root);
   $('#home-recent', root).addEventListener('click', () => loadRecent().catch((ex) => toast(ex.message)));
   $('#home-library', root)?.addEventListener('click', () => loadShelf().catch((ex) => toast(ex.message)));
-  $('#home-open', root)?.addEventListener('click', () => openWork(item.work.id));
+  const open = $('#home-open', root);
+  if (open) open.onclick = () => openWork(item.work.id);
   $('#resume-btn', root)?.addEventListener('click', () => resumeItem(item));
+  syncHomeMusicButton();
   $$('[data-work]', root).forEach((el) => el.addEventListener('click', () => openWork(Number(el.dataset.work))));
   bindRecentRows(root, recent.items);
   $$('[data-explore]', root).forEach((el) => el.addEventListener('click', () => { state.contentType = el.dataset.explore; localStorage.setItem('croon.contentType', state.contentType); loadShelf().catch((ex) => toast(ex.message)); }));
@@ -866,6 +910,9 @@ async function playSong(song, queue, { alreadySaved = false, resume = false } = 
     if (!started || request !== playbackRequest) return;
     state.playQueue = queue;
     state.queueIndex = queue.findIndex((item) => item.id === song.id);
+    try {
+      localStorage.setItem(musicQueueKey(), JSON.stringify({ trackId: song.id, songs: queue }));
+    } catch (_) { /* Playback still works when storage is full or disabled. */ }
     updateNowPlaying();
   } catch (ex) {
     if (request !== playbackRequest) return;
@@ -946,8 +993,24 @@ function bindRecentRows(root, items) {
   });
 }
 
+function musicQueueKey() {
+  return `croon.musicQueue.${new URL(document.baseURI).pathname}.${state.member?.id}`;
+}
+
 async function resumeItem(item) {
-  if (item.song) return playSong(item.song, [item.song], { resume: true });
+  if (item.song) {
+    if (currentHomeSong()?.song.id === item.song.id && !audio.ended) {
+      $('#p-toggle').click();
+      return;
+    }
+    let queue = [item.song];
+    try {
+      const stored = JSON.parse(localStorage.getItem(musicQueueKey()));
+      if (stored?.trackId === item.song.id && Array.isArray(stored.songs) &&
+          stored.songs.some(song => song?.id === item.song.id)) queue = stored.songs;
+    } catch (_) { /* Fall back to the song in recent history. */ }
+    return playSong(item.song, queue, { resume: true });
+  }
   if (await openWork(item.work.id)) await resumeCurrentWork(item.work.id);
 }
 
@@ -2007,6 +2070,7 @@ function loadPlayingSongMetadata(playback, track) {
     if (state.playback !== playback || playback.musicMetadata !== request) return;
     request.data = metadata;
     renderPlayerDetails(playback);
+    if (audio.readyState > HTMLMediaElement.HAVE_NOTHING) updateHomeSong();
     if (nowPlaying.open) renderNowPlaying();
   }).catch(() => {
     if (playback.musicMetadata === request) playback.musicMetadata = null;
@@ -2031,10 +2095,13 @@ async function startPlayback(index, offsetMs, fromPlayer = false, suppliedSource
   if (fromPlayer) source.index = index;
   else state.playback = { ...source, index };
   state.playback.index = index;
+  state.playback.startRecorded = false;
   const track = source.tracks[index];
   const music = source.work.content_type === 'music';
   const resumeAt = Math.max(0, (offsetMs || 0) / 1000);
+  audio.defaultPlaybackRate = music ? 1 : bookSpeed;
   loadTrackSource(track, resumeAt, false);
+  audio.playbackRate = audio.defaultPlaybackRate;
   $('#player').hidden = false;
   renderPlayerDetails(state.playback);
   if (music) loadPlayingSongMetadata(state.playback, track);
@@ -2211,6 +2278,14 @@ $('#p-queue').addEventListener('click', () => {
 audio.addEventListener('playing', () => {
   highlightCurrentSong();
   if (!pendingPlayback) setPlayerLoading(false);
+  const playback = state.playback;
+  if (playback?.work.content_type === 'music') {
+    updateHomeSong();
+    if (!playback.startRecorded) {
+      playback.startRecorded = true;
+      void savePosition();
+    }
+  }
 });
 audio.addEventListener('waiting', () => {
   if (state.playback && !audio.paused) setPlayerLoading(true);
@@ -2222,6 +2297,7 @@ audio.addEventListener('play', () => {
 });
 audio.addEventListener('pause', () => {
   $('#p-toggle').textContent = '▶';
+  syncHomeMusicButton();
   syncNowControls();
   if (!audio.ended) savePosition();
 });
@@ -2271,16 +2347,64 @@ audio.addEventListener('ended', () => {
   void movePlayback(1, true);
 });
 
-$('#p-rate').addEventListener('change', () => {
-  audio.playbackRate = Number($('#p-rate').value);
-  syncNowControls();
+const speedDialog = $('#book-speed-dialog');
+const speedInput = $('#book-speed');
+const speedMaxInput = $('#book-speed-max');
+let bookSpeedMax = 3;
+let bookSpeed = 1;
+try {
+  bookSpeedMax = Math.max(1, Math.min(5, Number(localStorage.getItem('croon.bookSpeedMax')) || 3));
+  bookSpeed = Math.max(.5, Math.min(bookSpeedMax, Number(localStorage.getItem('croon.bookSpeed')) || 1));
+} catch (_) { /* Browser storage is optional. */ }
+
+function syncSpeedButtons() {
+  for (const button of [$('#p-rate'), $('#now-rate')]) {
+    button.textContent = `${bookSpeed}×`;
+    button.setAttribute('aria-label', tr("倍速"));
+  }
+}
+
+function syncSpeedInputs() {
+  speedInput.max = speedMaxInput.value;
+  $('#book-speed-label').textContent = `${tr("倍速")} · ${speedInput.value}×`;
+  $('#book-speed-max-label').textContent = `${tr("最高倍速")} · ${speedMaxInput.value}×`;
+}
+
+function openBookSpeed() {
+  speedInput.max = speedMaxInput.value = bookSpeedMax;
+  speedInput.value = bookSpeed;
+  $('#book-speed-heading').textContent = tr("倍速");
+  $('#book-speed-cancel').textContent = tr("取消");
+  $('#book-speed-save').textContent = tr("保存");
+  syncSpeedInputs();
+  speedDialog.returnValue = '';
+  speedDialog.showModal();
+}
+
+$('#p-rate').onclick = openBookSpeed;
+$('#now-rate').onclick = openBookSpeed;
+speedInput.oninput = speedMaxInput.oninput = syncSpeedInputs;
+speedDialog.addEventListener('close', () => {
+  if (speedDialog.returnValue !== 'save') return;
+  bookSpeedMax = speedMaxInput.valueAsNumber;
+  bookSpeed = speedInput.valueAsNumber;
+  if (state.playback?.work.content_type === 'audiobook') {
+    audio.defaultPlaybackRate = audio.playbackRate = bookSpeed;
+  }
+  syncSpeedButtons();
+  try {
+    localStorage.setItem('croon.bookSpeedMax', bookSpeedMax);
+    localStorage.setItem('croon.bookSpeed', bookSpeed);
+  } catch (_) { /* Browser storage is optional. */ }
 });
+syncSpeedButtons();
 
 const nowPlaying = $('#now-playing');
 const compactNowPlaying = window.matchMedia('(width < 720px)');
 const nowQueueButton = $('#now-queue-button');
 const nowMusicQueue = $('#now-music-queue');
 const nowMusicQueueList = $('#now-music-queue-list');
+const nowMusicQueueSearch = $('#now-music-queue-search');
 const nowContent = $('#now-content');
 const nowVolumeButton = $('#now-volume-button');
 const nowVolumePop = $('#now-volume-pop');
@@ -2298,6 +2422,9 @@ function openNowMusicQueue() {
 
 function showNowMusicQueue() {
   if (state.playback?.work.content_type !== 'music' || !nowPlaying.open || nowMusicQueue.open) return;
+  nowMusicQueueSearch.value = '';
+  nowMusicQueueSearch.placeholder = tr("搜索歌曲");
+  nowMusicQueueSearch.setAttribute('aria-label', tr("搜索歌曲"));
   nowMusicQueue.showModal();
   nowPlaying.classList.add('now-queue-open');
   syncNowQueueButton();
@@ -2337,10 +2464,20 @@ function renderNowMusicQueue() {
   const playback = state.playback;
   const queue = state.playQueue || playback.tracks;
   const current = state.playQueue ? state.queueIndex : playback.index;
-  nowMusicQueueList.innerHTML = queue.map((item, i) => `<button type="button" class="now-row" data-music-queue-index="${i}" ${i === current ? 'aria-current="true"' : ''}><span>${i + 1}</span><strong>${esc(item.title)}</strong><small>${fmtDur(item.duration_ms)}</small></button>`).join('');
+  const query = nowMusicQueueSearch.value.trim().toLowerCase();
+  nowMusicQueueList.innerHTML = queue.map((item, i) => {
+    if (query && ![item.title, item.artist, item.album_title].join(' ').toLowerCase().includes(query)) return '';
+    return `<button type="button" class="now-row" data-music-queue-index="${i}" ${i === current ? 'aria-current="true"' : ''}><span>${i + 1}</span><strong>${esc(item.title)}</strong><small>${fmtDur(item.duration_ms)}</small></button>`;
+  }).join('');
   const active = nowMusicQueueList.querySelector('[aria-current]');
-  if (active) nowMusicQueueList.scrollTop = active.offsetTop - nowMusicQueueList.clientHeight / 3;
+  if (!query && active) active.scrollIntoView({ block: 'center' });
 }
+
+bindSearch(nowMusicQueueSearch, () => {
+  if (!nowMusicQueue.open) return;
+  nowMusicQueueList.scrollTop = 0;
+  renderNowMusicQueue();
+}, 120);
 
 nowMusicQueueList.onclick = event => {
   const button = event.target.closest('[data-music-queue-index]');
@@ -2392,10 +2529,7 @@ nowPlaying.addEventListener('cancel', event => {
 $$('[data-player-control]', nowPlaying).forEach(button => {
   button.onclick = () => $('#' + button.dataset.playerControl).click();
 });
-$('#now-rate').onchange = e => {
-  $('#p-rate').value = e.target.value;
-  $('#p-rate').dispatchEvent(new Event('change'));
-};
+
 nowQueueButton.onclick = () => {
   if (state.playback?.work.content_type === 'music') openNowMusicQueue();
   else selectNowPanel(nowQueueButton.dataset.nowTab);
@@ -2490,7 +2624,6 @@ function syncNowControls() {
   $('[data-player-control="p-back15"]', nowPlaying).hidden = music;
   $('[data-player-control="p-forward15"]', nowPlaying).hidden = music;
   $('#now-rate').hidden = music;
-  $('#now-rate').value = $('#p-rate').value;
   nowVolumeButton.title = tr("音量");
   nowVolumeButton.setAttribute('aria-label', nowVolumeButton.title);
 }

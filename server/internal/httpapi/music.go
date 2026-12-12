@@ -20,6 +20,7 @@ type musicArtistView struct {
 }
 
 type songView struct {
+	STRM         bool    `json:"strm,omitempty"`
 	ID           int64   `json:"id"`
 	WorkID       int64   `json:"work_id"`
 	Ordinal      int     `json:"ordinal"`
@@ -53,6 +54,7 @@ func viewSong(s catalog.Song) songView {
 		DurationMS: s.DurationMS, ByteSize: s.ByteSize,
 		AlbumTitle: s.AlbumTitle, Artist: s.Artist, CoverPath: s.CoverPath, CoverHash: s.CoverHash, AlbumArtist: s.AlbumArtist, AlbumKey: s.AlbumKey, TrackCover: s.TrackCover,
 		AudioFormat: trackAudioFormat(s.FilePath),
+		STRM:        strings.HasPrefix(s.FilePath, strmPrefix),
 	}
 }
 
