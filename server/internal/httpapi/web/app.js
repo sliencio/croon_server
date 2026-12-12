@@ -154,7 +154,7 @@ async function api(path, opts = {}) {
 
   // 相对路径：直连端口时从 / 解析，经 fnOS 网关时靠页面里的 <base> 解析到前缀下。
   const url = path.startsWith('/') ? path.slice(1) : path;
-  const res = await fetch(url, { method: opts.method || 'GET', headers, body });
+  const res = await fetch(url, { method: opts.method || 'GET', headers, body, signal: opts.signal });
 
   if (res.status === 401 && path !== '/session') {
     logout();
@@ -212,6 +212,9 @@ function showLogin() {
 }
 
 function logout() {
+  musicLibraryAbort?.abort();
+  musicSongsSnapshot = null;
+  musicSourcesSnapshot = null;
   closePodcastPlayback();
   $('#now-playing')?.close();
   stopLogFollow();
@@ -295,6 +298,7 @@ function sameRoute(a, b) {
 
 function showView(name, params = {}) {
   const previousView = state.view;
+  if (name !== 'shelf' || state.contentType !== 'music') musicLibraryAbort?.abort();
   for (const view of ['home', 'shelf', 'favorites', 'playlists', 'recent', 'detail', 'logs', 'diagnostics', 'podcasts', 'library', 'plugins', 'admin']) {
     $('#view-' + view).hidden = view !== name;
   }
@@ -402,6 +406,7 @@ function activateView(view) {
   cancelGlobalSearch();
   ++recentRequest;
   ++musicLibraryRequest;
+  musicLibraryAbort?.abort();
   viewLoaders[view]().catch(ex => toast(ex.message));
 }
 
@@ -473,11 +478,11 @@ document.addEventListener('click', event => {
 
 /* ---------- 主页 ---------- */
 
-async function listAll(path, key, params = {}) {
+async function listAll(path, key, params = {}, signal) {
   const result = [];
   for (let offset = 0; ; offset += 200) {
     const query = new URLSearchParams({ ...params, limit: '200', offset: String(offset) });
-    const data = await api(`${path}?${query}`);
+    const data = await api(`${path}?${query}`, { signal });
     const rows = data[key] || [];
     result.push(...rows);
     if (rows.length < 200 || result.length >= data.total) return result;
@@ -648,7 +653,8 @@ async function loadShelf({ navigate = true, q = navigate ? '' : state.shelfQuery
   if (navigate) showView('shelf', { source: state.shelfSource, q });
 }
 
-let musicLibraryRequest = 0;
+let musicLibraryRequest = 0, musicLibraryAbort;
+let musicSongsSnapshot = null, musicSourcesSnapshot = null;
 
 function bindSearch(input, update, delay) {
   let timer;
@@ -677,29 +683,49 @@ function bindSearch(input, update, delay) {
   return cancel;
 }
 
-async function loadMusicLibrary(tab = state.musicTab || 'songs', artist = null) {
+async function loadMusicLibrary(tab = state.musicTab || 'songs', artist = null, reuse = false) {
+  musicLibraryAbort?.abort();
+  const controller = new AbortController();
+  musicLibraryAbort = controller;
+  try {
+    await renderMusicLibrary(tab, artist, reuse, controller.signal);
+  } catch (error) {
+    if (!controller.signal.aborted) throw error;
+  }
+}
+
+async function renderMusicLibrary(tab, artist, reuse, signal) {
   state.musicTab = tab;
   const request = ++musicLibraryRequest;
   const root = $('#view-shelf');
   const q = state.musicQuery || '';
-  const sources = (await api('/library/sources')).sources
-    .filter(source => source.content_type === 'music');
+  const sources = reuse && musicSourcesSnapshot !== null
+    ? musicSourcesSnapshot
+    : (await api('/library/sources', { signal })).sources.filter(source => source.content_type === 'music');
   if (request !== musicLibraryRequest || state.contentType !== 'music') return;
+  musicSourcesSnapshot = sources;
   if (tab !== 'playlists' && !sources.some(source => String(source.id) === state.musicSource)) {
     state.musicSource = '';
   }
   const source = state.musicSource;
   const sourceQuery = source ? { source_id: source } : {};
   let data;
-  if (tab === 'songs') {
-    data = await listAll('/music/songs', 'songs', { q, ...sourceQuery, ...(artist ? { artist } : {}) });
+  if (tab === 'songs' || tab === 'albums') {
+    const snapshot = musicSongsSnapshot;
+    data = reuse && artist === null && snapshot && snapshot.source === source && snapshot.q === q &&
+        performance.now() - snapshot.loadedAt < 15000
+      ? snapshot.songs
+      : await listAll('/music/songs', 'songs', { q, ...sourceQuery, ...(artist ? { artist } : {}) }, signal);
+    if (signal.aborted) return;
+    if (artist === null && data !== snapshot?.songs) {
+      musicSongsSnapshot = { q, source, songs: data, loadedAt: performance.now() };
+    }
     if (artist === '') data = data.filter(song => !song.artist);
-  } else if (tab === 'albums') {
-    data = groupMusicAlbums(await listAll('/music/songs', 'songs', { q, ...sourceQuery }));
+    if (tab === 'albums') data = groupMusicAlbums(data);
   } else if (tab === 'artists') {
-    data = await listAll('/music/artists', 'artists', { q, ...sourceQuery });
+    data = await listAll('/music/artists', 'artists', { q, ...sourceQuery }, signal);
   } else {
-    const { playlists } = await api('/playlists?content_type=music');
+    const { playlists } = await api('/playlists?content_type=music', { signal });
     data = playlists.filter(list => list.title.toLocaleLowerCase().includes(q.toLocaleLowerCase()));
   }
   if (state.contentType !== 'music' || request !== musicLibraryRequest) return;
@@ -733,7 +759,7 @@ async function loadMusicLibrary(tab = state.musicTab || 'songs', artist = null) 
     loadMusicLibrary(tab, artist).catch(ex => toast(ex.message));
   });
   $$('[data-tab]', root).forEach(el => el.addEventListener('click', () => {
-    loadMusicLibrary(el.dataset.tab).catch(ex => toast(ex.message));
+    loadMusicLibrary(el.dataset.tab, null, true).catch(ex => toast(ex.message));
   }));
   $('#create-music-playlist', root)?.addEventListener('click', () => openPlaylistEditor('music', {
     afterCreate: () => loadMusicLibrary('playlists'),
@@ -746,9 +772,7 @@ async function loadMusicLibrary(tab = state.musicTab || 'songs', artist = null) 
     state.musicQuery = '';
     loadMusicLibrary('songs', data[Number(el.dataset.artist)].name).catch(ex => toast(ex.message));
   }));
-  $$('.artist-initial img', root).forEach(img => {
-    img.addEventListener('error', () => img.remove(), {once: true});
-  });
+  if (tab === 'artists') loadVisibleArtistAvatars(root, signal);
   $$('[data-list]', root).forEach(el => el.addEventListener('click', () => {
     openMusicPlaylist(Number(el.dataset.list)).catch(ex => toast(ex.message));
   }));
@@ -824,7 +848,7 @@ function albumCardHTML(album) {
 function artistCardHTML(artist, index) {
   const name = artist.name || tr("未知歌手");
   const avatar = artist.name && (artist.avatar_hash || artist.avatar_lookup)
-    ? `<img src="${esc(`music/artists/avatar${coverQuery(artist.avatar_hash)}&name=${encodeURIComponent(artist.name)}`)}" alt="" loading="lazy">`
+    ? `<img data-src="${esc(`music/artists/avatar${coverQuery(artist.avatar_hash)}&name=${encodeURIComponent(artist.name)}`)}" alt="" fetchpriority="low" hidden>`
     : '';
   return `<button type="button" class="artist-card" data-artist="${index}">
     <span class="artist-initial" aria-hidden="true">${esc([...name][0])}${avatar}</span>
@@ -832,6 +856,46 @@ function artistCardHTML(artist, index) {
       <small>${htmlText("{0} 张专辑 · {1} 首歌曲", artist.album_count, artist.track_count)}</small></span>
     <span aria-hidden="true">›</span>
   </button>`;
+}
+
+function loadVisibleArtistAvatars(root, signal) {
+  const images = $$('.artist-initial img[data-src]', root);
+  const visible = new Set();
+  const pending = new Set();
+  function load() {
+    if (signal.aborted) return;
+    for (const image of visible) {
+      if (pending.size >= 2) return;
+      visible.delete(image);
+      observer.unobserve(image.parentElement);
+      pending.add(image);
+      const finished = () => {
+        pending.delete(image);
+        load();
+      };
+      image.addEventListener('load', () => {
+        image.hidden = false;
+        finished();
+      }, { once: true });
+      image.addEventListener('error', finished, { once: true });
+      image.src = image.dataset.src;
+    }
+  }
+  const observer = new IntersectionObserver(entries => {
+    for (const {target, isIntersecting} of entries) {
+      const image = target.querySelector('img[data-src]');
+      if (!image || pending.has(image)) continue;
+      if (isIntersecting) visible.add(image);
+      else visible.delete(image);
+    }
+    load();
+  });
+  images.forEach(image => observer.observe(image.parentElement));
+  signal.addEventListener('abort', () => {
+    observer.disconnect();
+    pending.forEach(image => image.removeAttribute('src'));
+    visible.clear();
+  }, { once: true });
 }
 
 function songsHTML(songs, { showAlbum = true } = {}) {
