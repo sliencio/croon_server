@@ -1887,13 +1887,16 @@ function renderDetailTracks(detail) {
 
   const chapterBar = `
     <div class="chapter-bar">
-      <button id="toggle-chapter-edit" class="ghost">${state.chapterEdit ? tr("完成") : tr("编辑")}</button>
+      <button id="toggle-chapter-edit" class="ghost${music ? '' : ' chapter-tool'}">${music ? '' : settingsIcon(state.chapterEdit
+        ? 'm5 12 4 4L19 6'
+        : 'm15 5 4 4M4 20l4-.8L20 7a2.8 2.8 0 0 0-4-4L4 15z'
+      )}<span>${state.chapterEdit ? htmlText("完成") : htmlText("编辑")}</span></button>
       ${state.chapterEdit ? `
         <span class="muted" id="ch-count">${htmlText("已选 0 章")}</span>
         <button id="mark-read">${htmlText("标记已读")}</button>
         <button id="mark-unread">${htmlText("取消已读")}</button>
         <button id="select-all-chapters" class="ghost">${htmlText("全选")}</button>
-      ` : `${music ? '' : `<button id="mark-read-through">${htmlText("按集数标记已读")}</button>`}<span class="muted">${music ? htmlText("{0} 首歌曲", state.tracks.length) : htmlText("{0} 章已读", `${state.readMarks.size} / ${state.tracks.length}`)}</span>`}
+      ` : `${music ? '' : `<button id="mark-read-through" class="ghost chapter-tool">${settingsIcon('M4 6h13M4 11h11M4 16h5m3 0 3 3 5-6')}<span>${htmlText("按集数标记已读")}</span></button>`}<span class="muted">${music ? htmlText("{0} 首歌曲", state.tracks.length) : htmlText("{0} 章已读", `${state.readMarks.size} / ${state.tracks.length}`)}</span>`}
     </div>`;
 
   const root = $('#detail-tracks');

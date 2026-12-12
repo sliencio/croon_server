@@ -878,6 +878,15 @@ main {
   flex-wrap: wrap;
   background: var(--panel-2);
 }
+.chapter-bar .chapter-tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding-inline: 12px;
+}
+.chapter-tool .settings-icon { color: var(--accent); }
 
 .track {
   display: grid;
