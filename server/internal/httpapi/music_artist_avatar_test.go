@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"slices"
 	"testing"
+
+	"croon/server/internal/catalog"
 )
 
-func TestFirstAvatarArtist(t *testing.T) {
+func TestPrimaryMusicArtist(t *testing.T) {
 	for credit, want := range map[string]string{
 		"周杰伦 & 费玉清":        "周杰伦",
 		"王菲 _ 陈奕迅":         "王菲",
@@ -14,7 +16,7 @@ func TestFirstAvatarArtist(t *testing.T) {
 		"Daoko &amp; 米津玄師": "Daoko",
 		"AC&DC":            "AC&DC",
 	} {
-		if got := firstAvatarArtist(credit); got != want {
+		if got := catalog.PrimaryMusicArtist(credit); got != want {
 			t.Errorf("first singer for %q = %q, want %q", credit, got, want)
 		}
 	}

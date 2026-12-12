@@ -809,12 +809,11 @@ async function renderMusicLibrary(tab, artist, reuse, signal, artistView, openAl
     data = reuse && artist === null && snapshot && snapshot.source === source && snapshot.q === q &&
         performance.now() - snapshot.loadedAt < 15000
       ? snapshot.songs
-      : await listAll('/music/songs', 'songs', { q, ...sourceQuery, ...(artist ? { artist } : {}) }, signal);
+      : await listAll('/music/songs', 'songs', { q, ...sourceQuery, ...(artistDetail ? { primary_artist: artist } : {}) }, signal);
     if (signal.aborted) return;
     if (artist === null && data !== snapshot?.songs) {
       musicSongsSnapshot = { q, source, songs: data, loadedAt: performance.now() };
     }
-    if (artist === '') data = data.filter(song => !song.artist);
   } else if (tab === 'artists') {
     data = await listAll('/music/artists', 'artists', { q, ...sourceQuery }, signal);
   } else {

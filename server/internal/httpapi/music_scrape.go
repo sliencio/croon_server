@@ -314,7 +314,7 @@ func (s *Server) scrapeMusic(ctx context.Context, track catalog.Track, work cata
 	if avatarURL != "" || avatarSong != "" {
 		artist := firstMusicValue(m.Artist, previous.Artist)
 		if avatarURL == "" {
-			artist = firstAvatarArtist(artist)
+			artist = catalog.PrimaryMusicArtist(artist)
 		}
 		if err := s.cacheScrapedArtistAvatar(scrapeCtx, artist, avatarSong, avatarURL); err != nil {
 			s.logger.Debug("歌手头像缓存失败", "err", err)

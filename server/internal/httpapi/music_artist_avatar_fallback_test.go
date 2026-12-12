@@ -32,6 +32,24 @@ func TestCollaborationArtistAvatarUsesCachedGroupThenFirstArtist(t *testing.T) {
 	if _, err := h.cat.UpdateWork(ctx, work, catalog.WorkPatch{Author: &artist}); err != nil {
 		t.Fatal(err)
 	}
+	if err := h.cat.SyncTracks(ctx, work, []catalog.Track{
+		{Ordinal: 1, Title: "合唱", FilePath: "Album/1.mp3"},
+		{Ordinal: 2, Title: "独唱", FilePath: "Album/2.mp3"},
+		{Ordinal: 3, Title: "另一首合唱", FilePath: "Album/3.mp3"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	tracks, err := h.cat.ListTracks(ctx, work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, name := range []string{credit, first, "周杰伦、张惠妹"} {
+		if err := h.cat.SaveMusicMetadata(ctx, tracks[i].ID, catalog.MusicMetadata{
+			Artist: name, AlbumKey: "shared",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := os.Mkdir(filepath.Join(data, "covers"), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -50,15 +68,20 @@ func TestCollaborationArtistAvatarUsesCachedGroupThenFirstArtist(t *testing.T) {
 			Name        string
 			DisplayName string `json:"display_name"`
 			Hash        string `json:"avatar_hash"`
+			Albums      int    `json:"album_count"`
+			Tracks      int    `json:"track_count"`
 		}
+		Total int
 	}
 	loadArtists := func() artistsPage {
-		return decode[artistsPage](t, h.doJSON(t, "GET", "/music/artists", nil, token))
+		return decode[artistsPage](t, h.doJSON(t, "GET",
+			"/music/artists?limit=1&q="+url.QueryEscape("费玉清"), nil, token))
 	}
 	avatarURL := func(name string) string {
 		return "/music/artists/avatar?name=" + url.QueryEscape(name)
 	}
-	if list := loadArtists(); len(list.Artists) != 1 || list.Artists[0].Hash != "" {
+	if list := loadArtists(); list.Total != 1 || len(list.Artists) != 1 ||
+		list.Artists[0].Hash != "" || list.Artists[0].Albums != 1 || list.Artists[0].Tracks != 3 {
 		t.Fatalf("uncached artist should show a placeholder: %+v", list.Artists)
 	}
 	if image := h.doJSON(t, "GET", avatarURL(credit), nil, token); image.StatusCode != http.StatusNotFound {
@@ -69,22 +92,36 @@ func TestCollaborationArtistAvatarUsesCachedGroupThenFirstArtist(t *testing.T) {
 	}
 	addAvatar(first, "first.gif", "first-hash")
 	list := loadArtists()
-	if len(list.Artists) != 1 || list.Artists[0].Name != credit ||
+	if len(list.Artists) != 1 || list.Artists[0].Name != first ||
 		list.Artists[0].DisplayName != first || list.Artists[0].Hash != "first-hash" {
 		t.Fatalf("artist list: %+v", list.Artists)
 	}
-	if image := h.doJSON(t, "GET", avatarURL(first), nil, token); image.StatusCode != http.StatusNotFound {
-		t.Fatalf("a cached singer without a direct credit should not have a standalone endpoint: %d", image.StatusCode)
-	}
-	checkImage := func(hash string) {
+	checkImage := func(name, hash string) {
 		t.Helper()
-		image := h.doJSON(t, "GET", avatarURL(credit), nil, token)
+		image := h.doJSON(t, "GET", avatarURL(name), nil, token)
 		body, err := io.ReadAll(image.Body)
 		if err != nil || image.StatusCode != http.StatusOK || string(body) != "GIF89a"+hash {
 			t.Fatalf("expected %s: %d %q %v", hash, image.StatusCode, body, err)
 		}
 	}
-	checkImage("first-hash")
+	checkImage(credit, "first-hash")
+	checkImage(first, "first-hash")
 	addAvatar(credit, "group.gif", "group-hash")
-	checkImage("group-hash")
+	checkImage(credit, "group-hash")
+	checkImage(first, "first-hash")
+
+	type songsPage struct {
+		Songs []struct{ Artist string }
+		Total int
+	}
+	group := decode[songsPage](t, h.doJSON(t, "GET",
+		"/music/songs?primary_artist="+url.QueryEscape(first), nil, token))
+	if group.Total != 3 || len(group.Songs) != 3 || group.Songs[0].Artist != credit ||
+		group.Songs[1].Artist != first || group.Songs[2].Artist != "周杰伦、张惠妹" {
+		t.Fatalf("grouped songs lost their original credits: %+v", group)
+	}
+	exact := decode[songsPage](t, h.doJSON(t, "GET", "/music/songs?artist="+url.QueryEscape(credit), nil, token))
+	if exact.Total != 1 || len(exact.Songs) != 1 || exact.Songs[0].Artist != credit {
+		t.Fatalf("exact artist filter: %+v", exact)
+	}
 }

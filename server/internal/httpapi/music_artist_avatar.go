@@ -5,28 +5,17 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"html"
 	"io"
 	"net/http"
 	"net/url"
 	"regexp"
 	"slices"
-	"strings"
 	"time"
 )
 
 const qqArtistAvatarPrefix = "https://y.gtimg.cn/music/photo_new/T001R300x300M000"
 
 var qqArtistAvatarURL = regexp.MustCompile(`^https://y\.gtimg\.cn/music/photo_new/T001R300x300M000[A-Za-z0-9]{1,48}\.jpg$`)
-var artistAvatarCreditSeparator = regexp.MustCompile(`\s+_\s+|\s+&\s+|[＆、]`)
-
-func firstAvatarArtist(name string) string {
-	parts := artistAvatarCreditSeparator.Split(html.UnescapeString(name), 2)
-	if len(parts) == 2 && strings.TrimSpace(parts[0]) != "" && strings.TrimSpace(parts[1]) != "" {
-		return strings.TrimSpace(parts[0])
-	}
-	return name
-}
 
 type qqAvatarSearch struct {
 	Code int `json:"code"`
