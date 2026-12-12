@@ -804,6 +804,14 @@ main {
 .scrape-footer .grow { flex: 1; }
 .scrape-name-toolbar { padding-block: 6px 12px; margin-block-end: 12px; border-bottom: 1px solid var(--line); }
 .scrape-name-modal { width: min(690px, 100%); }
+.scrape-name-title { display: flex; align-items: center; gap: 8px; }
+.scrape-name-title button { width: 27px; height: 27px; padding: 0; border-radius: 50%; }
+.scrape-name-examples { border: 1px solid var(--line); padding: 10px; border-radius: 12px; margin-bottom: 12px; }
+.scrape-name-examples p { margin: 0 0 8px; }
+.scrape-name-example { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding-block: 6px; }
+.scrape-name-example strong { flex-basis: 100%; overflow-wrap: anywhere; }
+.scrape-name-example-parts { display: flex; flex-wrap: wrap; gap: 4px; }
+.scrape-name-example-parts span { border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; white-space: pre; }
 .scrape-name-rules { display: grid; gap: 8px; padding: 0; list-style: none; }
 .scrape-name-rule { padding: 10px; border: 1px solid var(--line); border-radius: 12px; }
 .scrape-name-heading { display: flex; align-items: flex-start; gap: 8px; }

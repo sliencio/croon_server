@@ -4334,7 +4334,10 @@ function openScrapeResults(work, result) {
 // 官方插件改成弹窗列表：页面只留一个入口按钮，下载时在行内显示进度。
 function openScrapeNameRules() {
   const back = showModal(`
-    <h3>${htmlText("自定义匹配规则")}</h3>
+    <h3 class="scrape-name-title">
+      ${htmlText("自定义匹配规则")}
+      <button type="button" data-name-rule-help aria-label="${htmlText("查看匹配规则示例")}" aria-expanded="false" aria-controls="scrape-name-examples">?</button>
+    </h3>
     <div class="row">
       <label for="name-rule-type">${htmlText("适用类型")}</label>
       <select id="name-rule-type" disabled>
@@ -4343,6 +4346,10 @@ function openScrapeNameRules() {
       </select>
     </div>
     <p class="muted">${htmlText("规则从上到下尝试。拖动左侧手柄调整优先级，拖动字段调整顺序。通配符可忽略任意文本。")}</p>
+    <section id="scrape-name-examples" class="scrape-name-examples" hidden>
+      <p class="muted">${htmlText("分隔文本按原样匹配。文件名用空格分隔时，分隔文本里也填空格。有两种格式都可能匹配时，把更具体的规则拖到上面。")}</p>
+      <div data-name-rule-examples></div>
+    </section>
     <ol class="scrape-name-rules"></ol>
     <p class="muted" data-name-rule-status role="status">${htmlText("加载中…")}</p>
     <div class="row scrape-name-footer">
@@ -4360,6 +4367,9 @@ function openScrapeNameRules() {
   const add = $('[data-name-rule-add]', back);
   const save = $('[data-name-rule-save]', back);
   const close = $('[data-name-rule-close]', back);
+  const helpButton = $('[data-name-rule-help]', back);
+  const help = $('#scrape-name-examples', back);
+  const exampleList = $('[data-name-rule-examples]', help);
   const rules = {};
   const dirty = new Set();
   let drag = null;
@@ -4367,10 +4377,42 @@ function openScrapeNameRules() {
   let saving = false;
   let ready = false;
   const labels = {author: "作者", narrator: "演播者", artist: "歌手", literal: "分隔文本", wildcard: "通配符"};
+  const examples = {
+    audiobook: [
+      ['轮回乐园-悦音涟漪丶不倾', ['title', '-', 'narrator']],
+      ['《轮回乐园》主播：悦音涟漪丶不倾', ['《', 'title', '》主播：', 'narrator']],
+    ],
+    music: [
+      ['歌手甲-夜行', ['artist', '-', 'title']],
+      ['歌手甲&歌手乙&歌手丙 夜行', ['artist', '&', 'artist', '&', 'artist', ' ', 'title']],
+    ],
+  };
+
+  function renderExamples() {
+    const fields = {...labels, title: kind.value === 'music' ? "歌名" : "书名"};
+    const rows = examples[kind.value];
+    exampleList.innerHTML = rows.map(([sample, parts], i) => `
+      <div class="scrape-name-example">
+        <strong>${esc(sample)}</strong>
+        <div class="scrape-name-example-parts">${parts.map(part => `<span>${
+          fields[part] ? htmlText(fields[part]) : part === ' ' ? htmlText("空格") : esc(part)
+        }</span>`).join('')}</div>
+        <button type="button" data-use-name-example="${i}">${htmlText("使用示例")}</button>
+      </div>`).join('');
+    $$('[data-use-name-example]', exampleList).forEach(button => {
+      button.onclick = () => {
+        const parts = rows[Number(button.dataset.useNameExample)][1];
+        rules[kind.value].push(parts.map(part => fields[part] ? {kind: part} : {kind: 'literal', text: part}));
+        changed();
+        render();
+      };
+    });
+  }
 
   function updateButtons() {
     kind.disabled = !ready || saving;
     add.disabled = !ready || saving || rules[kind.value].length >= 20;
+    $$('[data-use-name-example]', exampleList).forEach(button => { button.disabled = add.disabled; });
     save.disabled = !ready || saving || dirty.size === 0;
     close.disabled = saving;
   }
@@ -4548,7 +4590,12 @@ function openScrapeNameRules() {
   kind.onchange = () => {
     if (drag) finishDrag({pointerId: drag.pointer}, false);
     status.textContent = '';
+    renderExamples();
     render();
+  };
+  helpButton.onclick = () => {
+    help.hidden = !help.hidden;
+    helpButton.setAttribute('aria-expanded', String(!help.hidden));
   };
   add.onclick = () => {
     rules[kind.value].push([{kind: 'title'}]);
@@ -4575,6 +4622,8 @@ function openScrapeNameRules() {
       if (back.isConnected) render();
     }
   };
+  renderExamples();
+  updateButtons();
   Promise.all(['audiobook', 'music'].map(async (type) => {
     rules[type] = (await api('/scrape/name-rules/' + type)).rules;
   })).then(() => {
