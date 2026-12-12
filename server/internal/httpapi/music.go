@@ -106,26 +106,11 @@ func (s *Server) listMusicArtists(w http.ResponseWriter, r *http.Request) {
 	}
 
 	views := make([]musicArtistView, 0, len(artists))
-	var fallbackNames []string
 	for _, a := range artists {
-		first := firstAvatarArtist(a.Name)
-		if a.AvatarHash == "" && first != a.Name {
-			fallbackNames = append(fallbackNames, first)
-		}
 		views = append(views, musicArtistView{
-			Name: a.Name, DisplayName: first, AlbumCount: a.AlbumCount,
+			Name: a.Name, DisplayName: a.Name, AlbumCount: a.AlbumCount,
 			TrackCount: a.TrackCount, TotalMS: a.TotalMS, AvatarHash: a.AvatarHash,
 		})
-	}
-	hashes, err := s.catalog.MusicArtistAvatarHashes(r.Context(), fallbackNames)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", "could not load artist avatars")
-		return
-	}
-	for i := range views {
-		if views[i].AvatarHash == "" {
-			views[i].AvatarHash = hashes[views[i].DisplayName]
-		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"artists": views, "total": total, "limit": limit, "offset": offset,
@@ -153,7 +138,7 @@ func (s *Server) serveMusicArtistAvatar(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, "internal_error", "could not load artist avatar")
 		return
 	}
-	first := firstAvatarArtist(name)
+	first := catalog.PrimaryMusicArtist(name)
 	if avatar.Path == "" && first != name {
 		avatar, err = s.catalog.StoredMusicArtistAvatar(ctx, first)
 		if err != nil {
@@ -193,6 +178,10 @@ func (s *Server) listMusicSongs(w http.ResponseWriter, r *http.Request) {
 		Artist:   r.URL.Query().Get("artist"),
 		AlbumID:  int64(queryInt(r, "album_id", 0)),
 		AlbumKey: r.URL.Query().Get("album_key"),
+	}
+	if r.URL.Query().Has("primary_artist") {
+		name := r.URL.Query().Get("primary_artist")
+		f.PrimaryArtist = &name
 	}
 	if f.AlbumID < 0 {
 		writeError(w, http.StatusBadRequest, "bad_request", "album_id must not be negative")

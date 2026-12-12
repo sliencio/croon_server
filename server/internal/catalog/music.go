@@ -3,12 +3,39 @@ package catalog
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
+	"html"
+	"regexp"
 	"strings"
+
+	"modernc.org/sqlite"
 )
 
-// MusicArtist 是按歌手聚合出来的一行。
-// 歌手复用 works.author；作者为空的作品归到空名字下，由客户端决定怎么显示。
+var artistCreditSeparator = regexp.MustCompile(`\s+_\s+|\s+&\s+|[＆、]`)
+
+// PrimaryMusicArtist identifies the singer used to group a music credit.
+func PrimaryMusicArtist(credit string) string {
+	name := strings.TrimSpace(html.UnescapeString(credit))
+	parts := artistCreditSeparator.Split(name, 2)
+	if len(parts) == 2 && strings.TrimSpace(parts[0]) != "" && strings.TrimSpace(parts[1]) != "" {
+		return strings.TrimSpace(parts[0])
+	}
+	return name
+}
+
+func init() {
+	sqlite.MustRegisterDeterministicScalarFunction("croon_primary_artist", 1,
+		func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+			credit, _ := args[0].(string)
+			return PrimaryMusicArtist(credit), nil
+		})
+}
+
+const musicArtistCredit = `COALESCE(NULLIF(m.artist, ''), w.author)`
+const musicPrimaryArtist = `croon_primary_artist(` + musicArtistCredit + `)`
+
+// MusicArtist 是按首位歌手聚合出来的一行。
 type MusicArtist struct {
 	Name       string
 	AlbumCount int
@@ -20,32 +47,35 @@ type MusicArtist struct {
 // ListMusicArtists 列出音乐库里出现过的歌手及其专辑 / 歌曲数量。
 // q 匹配歌手名；sourceIDs 的语义与作品列表一致（nil = 不限制）。
 func (r *Repo) ListMusicArtists(ctx context.Context, query string, sourceIDs []int64, limit, offset int) ([]MusicArtist, int, error) {
-	base := ` FROM works w LEFT JOIN tracks t ON t.work_id = w.id LEFT JOIN music_metadata m ON m.track_id = t.id
-	          WHERE w.content_type = 'music'`
-	args := []any{}
+	clause, args := sourceClause(sourceIDs)
+	base := `WITH credits AS MATERIALIZED (
+		SELECT ` + musicPrimaryArtist + ` AS name, ` + musicArtistCredit + ` AS credit,
+		       COALESCE(NULLIF(m.album_key, ''), 'work:' || w.id) AS album,
+		       t.id AS track, t.duration_ms AS duration
+		FROM works w LEFT JOIN tracks t ON t.work_id = w.id LEFT JOIN music_metadata m ON m.track_id = t.id
+		WHERE w.content_type = 'music'` + clause + `
+	)`
 
-	clause, filterArgs := sourceClause(sourceIDs)
-	base += clause
-	args = append(args, filterArgs...)
-
+	group := ` GROUP BY c.name`
 	if q := strings.TrimSpace(query); q != "" {
-		base += ` AND COALESCE(NULLIF(m.artist, ''), w.author) LIKE ?`
-		args = append(args, "%"+q+"%")
+		group += ` HAVING MAX(c.name LIKE ? OR c.credit LIKE ?) = 1`
+		args = append(args, "%"+q+"%", "%"+q+"%")
 	}
 
 	var total int
 	if err := r.db.QueryRowContext(ctx,
-		`SELECT COUNT(DISTINCT COALESCE(NULLIF(m.artist, ''), w.author))`+base, args...).Scan(&total); err != nil {
+		base+` SELECT COUNT(*) FROM (SELECT c.name FROM credits c`+group+`)`, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 
 	args = append(args, limit, offset)
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT COALESCE(NULLIF(m.artist, ''), w.author), COUNT(DISTINCT COALESCE(NULLIF(m.album_key, ''), 'work:' || w.id)), COUNT(t.id), COALESCE(SUM(t.duration_ms), 0),
-		        COALESCE((SELECT hash FROM music_artist_avatars WHERE name = COALESCE(NULLIF(m.artist, ''), w.author)), '')`+
-			base+`
-		 GROUP BY 1
-		 ORDER BY 1 COLLATE NOCASE, 1
+		base+` SELECT c.name, COUNT(DISTINCT c.album), COUNT(c.track), COALESCE(SUM(c.duration), 0),
+		        COALESCE(MAX(NULLIF(primary_avatar.hash, '')), MAX(NULLIF(credit_avatar.hash, '')), '')
+		FROM credits c
+		LEFT JOIN music_artist_avatars primary_avatar ON primary_avatar.name = c.name AND primary_avatar.path <> ''
+		LEFT JOIN music_artist_avatars credit_avatar ON credit_avatar.name = c.credit AND credit_avatar.path <> ''`+group+`
+		 ORDER BY c.name COLLATE NOCASE, c.name
 		 LIMIT ? OFFSET ?`, args...)
 	if err != nil {
 		return nil, 0, err
@@ -68,31 +98,6 @@ type MusicArtistAvatar struct {
 	RetryAfter int64
 }
 
-func (r *Repo) MusicArtistAvatarHashes(ctx context.Context, names []string) (map[string]string, error) {
-	hashes := make(map[string]string, len(names))
-	if len(names) == 0 {
-		return hashes, nil
-	}
-	args := make([]any, len(names))
-	for i, name := range names {
-		args[i] = name
-	}
-	rows, err := r.db.QueryContext(ctx, `SELECT name, hash FROM music_artist_avatars
-		WHERE path <> '' AND name IN (`+strings.Repeat("?,", len(args)-1)+`?)`, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var name, hash string
-		if err := rows.Scan(&name, &hash); err != nil {
-			return nil, err
-		}
-		hashes[name] = hash
-	}
-	return hashes, rows.Err()
-}
-
 // StoredMusicArtistAvatar reads the shared portrait cache. The HTTP layer
 // checks access to the original artist credit before it can use this cache.
 func (r *Repo) StoredMusicArtistAvatar(ctx context.Context, name string) (MusicArtistAvatar, error) {
@@ -108,13 +113,17 @@ func (r *Repo) StoredMusicArtistAvatar(ctx context.Context, name string) (MusicA
 func (r *Repo) MusicArtistAvatar(ctx context.Context, name string, sourceIDs []int64) (MusicArtistAvatar, error) {
 	clause, args := sourceClause(sourceIDs)
 	var avatar MusicArtistAvatar
-	err := r.db.QueryRowContext(ctx, `SELECT COALESCE(a.path, ''), COALESCE(a.hash, ''), COALESCE(a.retry_after, 0)
-		FROM (SELECT ? AS name) artist LEFT JOIN music_artist_avatars a ON a.name = artist.name
-		WHERE EXISTS (
-			SELECT 1 FROM works w LEFT JOIN tracks t ON t.work_id = w.id
+	args = append([]any{name, name}, args...)
+	args = append(args, name, name)
+	err := r.db.QueryRowContext(ctx, `WITH credits AS (
+			SELECT DISTINCT `+musicArtistCredit+` AS credit FROM works w LEFT JOIN tracks t ON t.work_id = w.id
 			LEFT JOIN music_metadata m ON m.track_id = t.id
-			WHERE w.content_type = 'music' AND COALESCE(NULLIF(m.artist, ''), w.author) = artist.name`+clause+`
-		)`, append([]any{name}, args...)...).Scan(&avatar.Path, &avatar.Hash, &avatar.RetryAfter)
+			WHERE w.content_type = 'music' AND (`+musicArtistCredit+` = ? OR `+musicPrimaryArtist+` = ?)`+clause+`
+		)
+		SELECT COALESCE(a.path, ''), COALESCE(a.hash, ''), COALESCE(a.retry_after, 0)
+		FROM credits c LEFT JOIN music_artist_avatars a ON a.name IN (c.credit, ?)
+		ORDER BY COALESCE(a.path <> '', 0) DESC, COALESCE(a.name = ?, 0) DESC, a.hash DESC, a.name
+		LIMIT 1`, args...).Scan(&avatar.Path, &avatar.Hash, &avatar.RetryAfter)
 	return avatar, err
 }
 
@@ -152,10 +161,11 @@ type Song struct {
 
 // SongFilter 是歌曲列表的筛选条件，零值表示不限制。
 type SongFilter struct {
-	Query    string // 歌曲名 / 专辑名 / 歌手任一命中
-	Artist   string // 精确匹配歌手
-	AlbumID  int64  // 只取原目录下的歌曲
-	AlbumKey string // 只取识别出的专辑
+	Query         string  // 歌曲名 / 专辑名 / 歌手任一命中
+	Artist        string  // 精确匹配完整署名
+	PrimaryArtist *string // 按首位歌手匹配，空字符串表示未知歌手
+	AlbumID       int64   // 只取原目录下的歌曲
+	AlbumKey      string  // 只取识别出的专辑
 }
 
 // ListMusicSongs 分页列出音乐库的歌曲，按专辑名、音轨序号排序。
@@ -167,8 +177,11 @@ func (r *Repo) ListMusicSongs(ctx context.Context, f SongFilter, sourceIDs []int
 	where += clause
 	args = append(args, filterArgs...)
 
-	if artist := strings.TrimSpace(f.Artist); artist != "" {
-		where += ` AND COALESCE(NULLIF(m.artist, ''), w.author) = ?`
+	if f.PrimaryArtist != nil {
+		where += ` AND ` + musicPrimaryArtist + ` = ?`
+		args = append(args, strings.TrimSpace(*f.PrimaryArtist))
+	} else if artist := strings.TrimSpace(f.Artist); artist != "" {
+		where += ` AND ` + musicArtistCredit + ` = ?`
 		args = append(args, artist)
 	}
 	if f.AlbumID > 0 {
