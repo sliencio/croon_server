@@ -899,6 +899,14 @@ main {
 
 .detail-title { margin: 0 0 6px; font-size: 26px; font-weight: 700; letter-spacing: -.01em; line-height: 1.25; }
 
+.detail-summary-card {
+  margin-block: 14px;
+  padding: 14px 16px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+}
+.detail-summary-card .text-button { margin-top: 5px; }
 .detail-summary {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -907,7 +915,7 @@ main {
   overflow-wrap: anywhere;
   white-space: pre-line;
   line-height: 1.5;
-  margin-bottom: 4px;
+  margin: 0;
 }
 .detail-summary.expanded { display: block; }
 
