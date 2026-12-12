@@ -746,6 +746,9 @@ async function loadMusicLibrary(tab = state.musicTab || 'songs', artist = null) 
     state.musicQuery = '';
     loadMusicLibrary('songs', data[Number(el.dataset.artist)].name).catch(ex => toast(ex.message));
   }));
+  $$('.artist-initial img', root).forEach(img => {
+    img.addEventListener('error', () => img.remove(), {once: true});
+  });
   $$('[data-list]', root).forEach(el => el.addEventListener('click', () => {
     openMusicPlaylist(Number(el.dataset.list)).catch(ex => toast(ex.message));
   }));
@@ -820,8 +823,11 @@ function albumCardHTML(album) {
 
 function artistCardHTML(artist, index) {
   const name = artist.name || tr("未知歌手");
+  const avatar = artist.name && artist.avatar_hash
+    ? `<img src="${esc(`music/artists/avatar${coverQuery(artist.avatar_hash)}&name=${encodeURIComponent(artist.name)}`)}" alt="" loading="lazy">`
+    : '';
   return `<button type="button" class="artist-card" data-artist="${index}">
-    <span class="artist-initial" aria-hidden="true">${esc([...name][0])}</span>
+    <span class="artist-initial" aria-hidden="true">${esc([...name][0])}${avatar}</span>
     <span class="artist-card-info"><strong>${esc(name)}</strong>
       <small>${htmlText("{0} 张专辑 · {1} 首歌曲", artist.album_count, artist.track_count)}</small></span>
     <span aria-hidden="true">›</span>

@@ -13,6 +13,7 @@ type MusicArtist struct {
 	AlbumCount int
 	TrackCount int
 	TotalMS    int64
+	AvatarHash string
 }
 
 // ListMusicArtists 列出音乐库里出现过的歌手及其专辑 / 歌曲数量。
@@ -39,7 +40,8 @@ func (r *Repo) ListMusicArtists(ctx context.Context, query string, sourceIDs []i
 
 	args = append(args, limit, offset)
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT COALESCE(NULLIF(m.artist, ''), w.author), COUNT(DISTINCT COALESCE(NULLIF(m.album_key, ''), 'work:' || w.id)), COUNT(t.id), COALESCE(SUM(t.duration_ms), 0)`+
+		`SELECT COALESCE(NULLIF(m.artist, ''), w.author), COUNT(DISTINCT COALESCE(NULLIF(m.album_key, ''), 'work:' || w.id)), COUNT(t.id), COALESCE(SUM(t.duration_ms), 0),
+		        COALESCE((SELECT hash FROM music_artist_avatars WHERE name = COALESCE(NULLIF(m.artist, ''), w.author)), '')`+
 			base+`
 		 GROUP BY 1
 		 ORDER BY 1 COLLATE NOCASE, 1
@@ -52,12 +54,29 @@ func (r *Repo) ListMusicArtists(ctx context.Context, query string, sourceIDs []i
 	out := []MusicArtist{}
 	for rows.Next() {
 		var a MusicArtist
-		if err := rows.Scan(&a.Name, &a.AlbumCount, &a.TrackCount, &a.TotalMS); err != nil {
+		if err := rows.Scan(&a.Name, &a.AlbumCount, &a.TrackCount, &a.TotalMS, &a.AvatarHash); err != nil {
 			return nil, 0, err
 		}
 		out = append(out, a)
 	}
 	return out, total, rows.Err()
+}
+
+func (r *Repo) MusicArtistAvatar(ctx context.Context, name string, sourceIDs []int64) (path, hash string, err error) {
+	clause, args := sourceClause(sourceIDs)
+	err = r.db.QueryRowContext(ctx, `SELECT a.path, a.hash FROM music_artist_avatars a
+		WHERE a.name = ? AND EXISTS (
+			SELECT 1 FROM works w LEFT JOIN tracks t ON t.work_id = w.id
+			LEFT JOIN music_metadata m ON m.track_id = t.id
+			WHERE w.content_type = 'music' AND COALESCE(NULLIF(m.artist, ''), w.author) = a.name`+clause+`
+		)`, append([]any{name}, args...)...).Scan(&path, &hash)
+	return path, hash, err
+}
+
+func (r *Repo) SaveMusicArtistAvatar(ctx context.Context, name, path, hash string) error {
+	_, err := r.db.ExecContext(ctx, `INSERT INTO music_artist_avatars (name, path, hash)
+		VALUES (?, ?, ?) ON CONFLICT(name) DO UPDATE SET path = excluded.path, hash = excluded.hash`, name, path, hash)
+	return err
 }
 
 // Song 是音乐库里的一首歌，带上它所属专辑的信息。

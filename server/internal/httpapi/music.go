@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"database/sql"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -17,6 +19,7 @@ type musicArtistView struct {
 	AlbumCount int    `json:"album_count"`
 	TrackCount int    `json:"track_count"`
 	TotalMS    int64  `json:"total_ms"`
+	AvatarHash string `json:"avatar_hash,omitempty"`
 }
 
 type songView struct {
@@ -88,12 +91,36 @@ func (s *Server) listMusicArtists(w http.ResponseWriter, r *http.Request) {
 	for _, a := range artists {
 		views = append(views, musicArtistView{
 			Name: a.Name, AlbumCount: a.AlbumCount,
-			TrackCount: a.TrackCount, TotalMS: a.TotalMS,
+			TrackCount: a.TrackCount, TotalMS: a.TotalMS, AvatarHash: a.AvatarHash,
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"artists": views, "total": total, "limit": limit, "offset": offset,
 	})
+}
+
+func (s *Server) serveMusicArtistAvatar(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	principal, _ := auth.FromContext(ctx)
+	ids, restricted, err := s.allowedSourceIDs(ctx, principal)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "could not load permissions")
+		return
+	}
+	if !restricted {
+		ids = nil
+	}
+	name := r.URL.Query().Get("name")
+	path, hash, err := s.catalog.MusicArtistAvatar(ctx, name, ids)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "not_found", "artist avatar does not exist")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "could not load artist avatar")
+		return
+	}
+	s.serveStoredCover(w, r, path, hash)
 }
 
 func (s *Server) listMusicSongs(w http.ResponseWriter, r *http.Request) {
