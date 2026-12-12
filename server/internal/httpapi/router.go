@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"croon/server/internal/account"
@@ -52,6 +53,7 @@ type Server struct {
 	scrapeMu              sync.Mutex
 	artistAvatarDownloads sync.Map
 	artistAvatarLookup    chan struct{}
+	musicLibraryRevision  atomic.Uint64
 	scrapeBatches         map[string]*scrapeBatch
 	podcastFiles          sync.Mutex
 	db                    *store.DB
@@ -190,6 +192,7 @@ func New(opts Options) http.Handler {
 	mux.HandleFunc("GET /music/artists", s.requireAuth(s.listMusicArtists))
 	mux.HandleFunc("GET /music/artists/avatar", s.requireAudioAuth(s.serveMusicArtistAvatar))
 	mux.HandleFunc("GET /music/songs", s.requireAuth(s.listMusicSongs))
+	mux.HandleFunc("GET /music/revision", s.requireAuth(s.musicRevision))
 
 	// --- 进度 ---
 	mux.HandleFunc("GET /works/{id}/position", s.requireAuth(s.getPosition))

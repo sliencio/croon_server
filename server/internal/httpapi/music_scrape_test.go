@@ -17,6 +17,18 @@ import (
 func TestMusicScrapeOnlyUsesCompatibilityAfterOriginalMiss(t *testing.T) {
 	h := newHarness(t)
 	token := h.tokenFor(t, h.seedAdmin(t, "admin", "pw"))
+	revision := func(want uint64) {
+		t.Helper()
+		response := h.doJSON(t, "GET", "/music/revision", nil, token)
+		got := decode[struct {
+			Revision uint64
+			Running  bool
+		}](t, response)
+		if response.StatusCode != http.StatusOK || got.Revision != want || got.Running {
+			t.Fatalf("music revision: status %d, got %+v, want revision %d", response.StatusCode, got, want)
+		}
+	}
+	revision(0)
 	root := t.TempDir()
 	writeAudio(t, filepath.Join(root, "Singer - Normal.mp3"), "normal")
 	writeAudio(t, filepath.Join(root, "Title - Singer.mp3"), "reversed")
@@ -80,6 +92,7 @@ func TestMusicScrapeOnlyUsesCompatibilityAfterOriginalMiss(t *testing.T) {
 			t.Fatalf("fallback should follow the original lookup: %#v", calls)
 		}
 	}
+	revision(2)
 }
 
 func TestMusicScrapeGroupsTracksWithoutMovingFiles(t *testing.T) {
