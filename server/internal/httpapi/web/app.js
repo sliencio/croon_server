@@ -215,6 +215,8 @@ function logout() {
   musicLibraryAbort?.abort();
   musicSongsSnapshot = null;
   musicSourcesSnapshot = null;
+  bookShelfSnapshot = null;
+  musicTabSnapshots.clear();
   musicLibraryRevision = null;
   musicRevisionAvailable = true;
   artistListRoute = null;
@@ -501,7 +503,7 @@ document.addEventListener('click', event => {
 
 /* ---------- 主页 ---------- */
 
-async function listAll(path, key, params = {}, signal, expectedTotal = 0) {
+async function listAll(path, key, params = {}, signal, expectedTotal = 0, onFirstPage) {
   const result = [];
   const trackIDs = key === 'tracks' ? new Set() : null;
   let offset = 0;
@@ -515,6 +517,7 @@ async function listAll(path, key, params = {}, signal, expectedTotal = 0) {
       trackIDs?.add(row.id);
       result.push(row);
     }
+    if (offset === 0 && rows.length) onFirstPage?.(result.slice());
     offset += rows.length;
     const total = Math.max(data.total || 0, expectedTotal);
     if (result.length === before || (total ? offset >= total : rows.length < 200)) return result;
@@ -543,10 +546,14 @@ function bindMode(root, load) {
       loadPodcasts().catch(ex => toast(ex.message));
       return;
     }
+    cancelGlobalSearch();
     state.contentType = type;
     localStorage.setItem('croon.contentType', state.contentType);
     window.scrollTo(0, 0);
-    (load || (state.view === 'home' ? loadHome : loadShelf))().catch(ex => toast(ex.message));
+    const request = root.id === 'view-shelf'
+      ? loadShelf({ showCached: true })
+      : (load || (state.view === 'home' ? loadHome : loadShelf))();
+    request.catch(ex => toast(ex.message));
   };
   $$('[data-mode]', root).forEach(button => button.addEventListener('click', () => {
     if (button.getAttribute('aria-pressed') !== 'true') selectMode(button.dataset.mode);
@@ -663,31 +670,41 @@ async function loadHome() {
 }
 
 let shelfRequest = 0;
+let bookShelfSnapshot = null;
 
-async function loadShelf({ navigate = true, q = navigate ? '' : state.shelfQuery, originRoute } = {}) {
-  if (state.contentType === 'music') return loadMusicLibrary();
+async function loadShelf({ navigate = true, q = navigate ? '' : state.shelfQuery, originRoute, showCached = false } = {}) {
+  if (state.contentType === 'music') return loadMusicLibrary(undefined, null, false, undefined, null, showCached);
   const request = ++shelfRequest;
+  const current = () => state.contentType === 'audiobook' && request === shelfRequest &&
+    (!originRoute || (currentRoute === originRoute && $('#search').value.trim() === q));
+  const cached = showCached && bookShelfSnapshot?.q === q ? bookShelfSnapshot : null;
+  const showBooks = (works, loading = false) => {
+    state.works = works;
+    state.shelfQuery = q;
+    state.editMode = false;
+    state.selected = new Set();
+    renderShelf(loading);
+    if (navigate) showView('shelf', { source: state.shelfSource, q });
+  };
+  if (showCached) showBooks(cached?.works || [], !cached);
   const [works, colData, sourceData] = await Promise.all([
-    listAll('/works', 'works', { content_type: 'audiobook', sort: 'recent', q }),
+    listAll('/works', 'works', { content_type: 'audiobook', sort: 'recent', q }, undefined, 0,
+      showCached && !cached ? rows => { if (current()) showBooks(rows, true); } : null),
     api('/collections').catch(() => ({ collections: [] })),
     api('/library/sources'),
   ]);
-  if (state.contentType !== 'audiobook' || request !== shelfRequest ||
-      (originRoute && (currentRoute !== originRoute || $('#search').value.trim() !== q))) return;
-  state.works = works;
-  state.shelfQuery = q;
+  if (!current()) return;
   state.shelfSources = sourceData.sources.filter(src => (src.content_type || 'audiobook') === 'audiobook');
   if (state.shelfSource && !state.shelfSources.some(src => String(src.id) === state.shelfSource)) state.shelfSource = '';
   state.collections = colData.collections;
-  state.editMode = false;
-  state.selected = new Set();
-  renderShelf();
-  if (navigate) showView('shelf', { source: state.shelfSource, q });
+  if (!q) bookShelfSnapshot = { q, works };
+  showBooks(works);
 }
 
 let musicLibraryRequest = 0, musicLibraryAbort;
 let artistListRoute;
 let musicSongsSnapshot = null, musicSourcesSnapshot = null;
+const musicTabSnapshots = new Map();
 let musicLibraryRevision = null, musicRevisionAvailable = true;
 let checkingMusicRevision = false, musicLibraryLoading = false;
 
@@ -769,7 +786,7 @@ function bindSearch(input, update, delay) {
   return cancel;
 }
 
-async function loadMusicLibrary(tab = state.musicTab || 'songs', artist = null, reuse = false, artistView = 'songs', openAlbum = null) {
+async function loadMusicLibrary(tab = state.musicTab || 'songs', artist = null, reuse = false, artistView = 'songs', openAlbum = null, showCached = false) {
   if (tab === 'albums') {
     tab = artist === null ? 'artists' : 'songs';
     artistView = 'albums';
@@ -779,7 +796,7 @@ async function loadMusicLibrary(tab = state.musicTab || 'songs', artist = null, 
   musicLibraryAbort = controller;
   musicLibraryLoading = true;
   try {
-    await renderMusicLibrary(tab, artist, reuse, controller.signal, artistView, openAlbum);
+    await renderMusicLibrary(tab, artist, reuse, controller.signal, artistView, openAlbum, showCached);
   } catch (error) {
     if (!controller.signal.aborted) throw error;
   } finally {
@@ -787,12 +804,16 @@ async function loadMusicLibrary(tab = state.musicTab || 'songs', artist = null, 
   }
 }
 
-async function renderMusicLibrary(tab, artist, reuse, signal, artistView, openAlbum) {
+async function renderMusicLibrary(tab, artist, reuse, signal, artistView, openAlbum, showCached) {
   const artistDetail = tab === 'songs' && artist !== null;
   state.musicTab = artistDetail ? 'artists' : tab;
   const request = ++musicLibraryRequest;
-  const root = $('#view-shelf');
   const q = state.musicQuery || '';
+  const cached = showCached && musicTabSnapshots.get(tab);
+  const matchesCache = cached && cached.q === q && cached.source === state.musicSource;
+  const current = () => !signal.aborted && request === musicLibraryRequest && state.contentType === 'music';
+  if (showCached) paintMusicLibrary(tab, artist, artistView, openAlbum, q, state.musicSource,
+    musicSourcesSnapshot || [], matchesCache ? cached.data : [], signal, !matchesCache);
   const sources = reuse && musicSourcesSnapshot !== null
     ? musicSourcesSnapshot
     : (await api('/library/sources', { signal })).sources.filter(source => source.content_type === 'music');
@@ -803,25 +824,36 @@ async function renderMusicLibrary(tab, artist, reuse, signal, artistView, openAl
   }
   const source = state.musicSource;
   const sourceQuery = source ? { source_id: source } : {};
+  const firstPage = showCached && !matchesCache
+    ? rows => {
+        if (current()) paintMusicLibrary(tab, artist, artistView, openAlbum, q, source, sources, rows, signal, true);
+      }
+    : null;
   let data;
   if (tab === 'songs') {
     const snapshot = musicSongsSnapshot;
     data = reuse && artist === null && snapshot && snapshot.source === source && snapshot.q === q &&
         performance.now() - snapshot.loadedAt < 15000
       ? snapshot.songs
-      : await listAll('/music/songs', 'songs', { q, ...sourceQuery, ...(artistDetail ? { primary_artist: artist } : {}) }, signal);
+      : await listAll('/music/songs', 'songs', { q, ...sourceQuery, ...(artistDetail ? { primary_artist: artist } : {}) }, signal, 0, firstPage);
     if (signal.aborted) return;
     if (artist === null && data !== snapshot?.songs) {
       musicSongsSnapshot = { q, source, songs: data, loadedAt: performance.now() };
     }
   } else if (tab === 'artists') {
-    data = await listAll('/music/artists', 'artists', { q, ...sourceQuery }, signal);
+    data = await listAll('/music/artists', 'artists', { q, ...sourceQuery }, signal, 0, firstPage);
   } else {
     const { playlists } = await api('/playlists?content_type=music', { signal });
     data = playlists.filter(list => list.title.toLocaleLowerCase().includes(q.toLocaleLowerCase()));
   }
-  if (state.contentType !== 'music' || request !== musicLibraryRequest) return;
+  if (!current()) return;
+  if (!artistDetail) musicTabSnapshots.set(tab, {q, source, data});
+  paintMusicLibrary(tab, artist, artistView, openAlbum, q, source, sources, data, signal);
+}
 
+function paintMusicLibrary(tab, artist, artistView, openAlbum, q, source, sources, data, signal, loading = false) {
+  const root = $('#view-shelf');
+  const artistDetail = tab === 'songs' && artist !== null;
   const names = { songs: "歌曲", artists: "歌手", playlists: "歌单" };
   const activeTab = artist === null ? tab : 'artists';
   const heading = artistDetail ? artist || tr("未知歌手") : tab === 'artists' ? tr("全部歌手") : '';
@@ -837,7 +869,7 @@ async function renderMusicLibrary(tab, artist, reuse, signal, artistView, openAl
   const resultsHTML = `${heading ? `<div class="section-heading"><h2>${esc(heading)}</h2>${artistDetail ? artistSelect : `<span class="muted">${htmlText("{0} 位歌手", data.length)}</span>`}</div>` : ''}
     <div id="music-content">
       ${tab === 'playlists' ? `<div class="music-playlist-actions"><button id="create-music-playlist" type="button" class="ghost"><span aria-hidden="true">＋</span>${htmlText("新建歌单")}</button></div>` : ''}
-      ${artistDetail ? '' : data.length ? content[tab]() : `<p class="empty${tab === 'playlists' ? ' music-playlist-empty' : ' compact-empty'}">${htmlText("暂无内容")}</p>`}
+      ${artistDetail ? '' : data.length ? content[tab]() : `<p class="empty${tab === 'playlists' ? ' music-playlist-empty' : ' compact-empty'}">${htmlText(loading ? "加载中…" : "暂无内容")}</p>`}
     </div>`;
   root.innerHTML = `${libraryHeading()}
       <div class="music-tabs music-library-toolbar" role="group" aria-label="${htmlText("音乐库")}">
@@ -1458,7 +1490,7 @@ function shelfBarHTML() {
   </div>`;
 }
 
-function renderShelf() {
+function renderShelf(loading = false) {
   const root = $('#view-shelf');
   const visibleWorks = state.shelfSource ? state.works.filter(w => w.source_id === Number(state.shelfSource)) : state.works;
   const { series } = groupShelf(visibleWorks);
@@ -1478,7 +1510,7 @@ function renderShelf() {
     ${shelfBarHTML()}
     ${cards.length
       ? `<div class="${bookGridClass()}">${cards.join('')}</div>`
-      : "<p class=\"empty\">" + htmlText("书库是空的。到「管理」里添加媒体源并扫描。") + "</p>"}
+      : "<p class=\"empty\">" + htmlText(loading ? "加载中…" : "书库是空的。到「管理」里添加媒体源并扫描。") + "</p>"}
   `;
 
   bindMode(root);
@@ -1834,7 +1866,7 @@ async function openWork(id, savedShelfRoute) {
       api(`/works/${id}/read-marks`).catch(() => ({ track_ids: [] })),
       state.member.admin ? api('/collections').catch(() => null) : null,
     ]);
-    if (request !== workDetailRequest || route !== currentRoute) return false;
+    if (request !== workDetailRequest || !sameRoute(route, currentRoute)) return false;
     const collections = collectionData?.collections ?? [];
     state.current = detail.work;
     state.position = detail.position;
@@ -1859,15 +1891,16 @@ async function openWork(id, savedShelfRoute) {
   }
 }
 
-function revealBookProgress(id) {
+function bookProgressTrackID(id) {
   const playing = state.playback;
-  const trackID = playing?.work.id === id && !audio.paused && !audio.ended
+  return playing?.work.id === id && !audio.paused && !audio.ended
     ? playing.tracks[playing.index]?.id
     : state.position?.track_id;
-  if (!trackID) return;
-  const row = $('#detail-tracks [data-track="' + trackID + '"]');
+}
+
+function revealBookProgress(id) {
+  const row = $('#detail-tracks .chapter-progress');
   if (!row) return;
-  row.classList.add('chapter-progress');
   requestAnimationFrame(() => {
     if (state.view === 'detail' && state.current?.id === id && row.isConnected) {
       row.scrollIntoView({ block: 'center' });
@@ -2091,6 +2124,7 @@ function renderDetail(detail, collections = state.detailCollections || []) {
 
 function renderDetailTracks(detail) {
   const music = detail.work.content_type === 'music';
+  const progressTrackID = music ? null : bookProgressTrackID(detail.work.id);
   const allTracks = orderedTracks().map((track, index) => ({
     track, index, number: state.chapterEdit ? index + 1 : chapterNo(track, index),
   }));
@@ -2108,6 +2142,7 @@ function renderDetailTracks(detail) {
     : filteredTracks.slice(state.detailPage * pageSize, (state.detailPage + 1) * pageSize);
   const tracksHTML = visibleTracks.map(({ track: t, index: i, number }) => {
     const read = state.readMarks.has(t.id);
+    const progress = t.id === progressTrackID;
     if (state.chapterEdit) {
       return `
       <div class="track editing${read ? ' read' : ''}" data-i="${i}" data-track="${t.id}">
@@ -2124,9 +2159,9 @@ function renderDetailTracks(detail) {
       </div>`;
     }
     return `
-      <div class="track${read ? ' read' : ''}" data-i="${i}" data-track="${t.id}">
+      <div class="track${read ? ' read' : ''}${progress ? ' chapter-progress' : ''}" data-i="${i}" data-track="${t.id}"${progress ? ' aria-current="true"' : ''}>
         <span class="track-idx">${number}</span>
-        <span class="track-title">${esc(music ? t.title : chapterText(number))}${read ? "<span class=\"read-tag\">" + htmlText("已读") + "</span>" : ''}</span>
+        <span class="track-title">${esc(music ? t.title : chapterText(number))}${progress ? ` <span class="chapter-progress-label">${htmlText("继续收听")}</span>` : ''}${read ? "<span class=\"read-tag\">" + htmlText("已读") + "</span>" : ''}</span>
         <span class="track-dur">${fmtDur(t.duration_ms)}</span>
         <button class="ghost" data-play="${i}">${htmlText("播放")}</button>
       </div>`;

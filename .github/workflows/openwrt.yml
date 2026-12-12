@@ -5,9 +5,14 @@ on:
   push:
     tags: ['v[0-9]+.[0-9]+.[0-9]+']
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 已有 Release 标签，填写后覆盖该版本的 OpenWrt 安装包
+        type: string
+        required: false
 
 concurrency:
-  group: openwrt-${{ github.ref }}
+  group: openwrt-${{ inputs.release_tag || github.ref_name }}
   cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 permissions:
@@ -72,10 +77,14 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
           ARCH: ${{ matrix.arch }}
           FORMAT: ${{ matrix.format }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
           version=0.0.0
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+          if [[ -n "$RELEASE_TAG" ]]; then
+            [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            version=${RELEASE_TAG#v}
+          elif [[ "$GITHUB_REF_TYPE" == tag ]]; then
             version=${GITHUB_REF_NAME#v}
           fi
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
@@ -102,14 +111,17 @@ jobs:
           mv "$RUNNER_TEMP/openwrt-package/"*."$FORMAT" "dist/croon-server_${version}_openwrt-${OPENWRT%.*}_$ARCH.$FORMAT"
 
       - name: Upload OpenWrt packages
-        if: github.event_name == 'push' && github.ref_type == 'tag'
+        if: (github.event_name == 'push' && github.ref_type == 'tag') || inputs.release_tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ inputs.release_tag || github.ref_name }}
+          REPLACE_RELEASE: ${{ inputs.release_tag != '' }}
         run: |
           set -euo pipefail
-          if ! gh release view "$TAG" >/dev/null 2>&1; then
+          if [[ "$REPLACE_RELEASE" == true ]]; then
+            gh release view "$TAG" >/dev/null
+          elif ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes || gh release view "$TAG" >/dev/null
           fi
           shopt -s nullglob

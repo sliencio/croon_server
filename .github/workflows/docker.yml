@@ -8,13 +8,17 @@ on:
     types: [published]
   workflow_dispatch:
     inputs:
+      release_tag:
+        description: 已有正式 Release 标签，填写后覆盖该版本的 Docker 镜像
+        type: string
+        required: false
       export_version:
         description: '导出现有镜像到对应 Release，例如 v0.2.2。留空则构建镜像。'
         type: string
         required: false
 
 concurrency:
-  group: docker-${{ inputs.export_version || github.ref_name }}
+  group: docker-${{ inputs.export_version || inputs.release_tag || github.ref_name }}
   queue: max
 
 jobs:
@@ -23,15 +27,22 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       actions: read
+      contents: read
     outputs:
       build: ${{ steps.check.outputs.build }}
     steps:
       - id: check
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
           build=true
+          if [[ -n "$RELEASE_TAG" ]]; then
+            [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" \
+              --jq '(.draft or .prerelease) | not' | grep -qx true
+          fi
           if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]]; then
             previous="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/docker.yml/runs" \
               -f branch="$GITHUB_REF_NAME" -f head_sha="$GITHUB_SHA" -f status=success \
@@ -94,7 +105,7 @@ jobs:
             "server/.plugin-unpackers/croon-unpacker-$ARCH.so.OPENSSL-LICENSE.txt"
 
       - name: 检查正式发行镜像已包含解包器
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
         env:
           ARCH: ${{ matrix.arch }}
         run: |
@@ -109,7 +120,7 @@ jobs:
           context: ./server
           platforms: linux/${{ matrix.arch }}
           build-args: |
-            CROON_VERSION=${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'dev' }}
+            CROON_VERSION=${{ inputs.release_tag || (startsWith(github.ref, 'refs/tags/v') && github.ref_name) || 'dev' }}
           outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/croon-server,push-by-digest=true,name-canonical=true,push=true
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=croon-server-${{ matrix.arch }}
@@ -166,23 +177,29 @@ jobs:
           TAGS: ${{ steps.meta.outputs.tags }}
           GH_TOKEN: ${{ github.token }}
           PRERELEASE: ${{ github.event.release.prerelease }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/croon-server"
           tags=()
-          while IFS= read -r tag; do
-            if [ -n "$tag" ]; then tags+=(--tag "$tag"); fi
-          done <<< "$TAGS"
+          if [[ -n "$RELEASE_TAG" ]]; then
+            tags+=(--tag "$image:${RELEASE_TAG#v}")
+          else
+            while IFS= read -r tag; do
+              if [ -n "$tag" ]; then tags+=(--tag "$tag"); fi
+            done <<< "$TAGS"
+            if [[ "$GITHUB_REF_TYPE" == tag ]]; then RELEASE_TAG="$GITHUB_REF_NAME"; fi
+          fi
 
-          if [[ "$GITHUB_REF_TYPE" == tag && "$PRERELEASE" != true && "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          if [[ "$PRERELEASE" != true && "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             # 共享标签只由对应范围内版本号最高的正式标签更新。
             versions="$(gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v" \
               --jq '.[].ref | ltrimstr("refs/tags/") | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))')"
-            minor="${GITHUB_REF_NAME%.*}"
-            if [[ "$GITHUB_REF_NAME" == "$(sort -V <<< "$versions" | tail -n 1)" ]]; then
+            minor="${RELEASE_TAG%.*}"
+            if [[ "$RELEASE_TAG" == "$(sort -V <<< "$versions" | tail -n 1)" ]]; then
               tags+=(--tag "$image:latest")
             fi
-            if [[ "$GITHUB_REF_NAME" == "$(awk -v prefix="$minor." 'index($0, prefix) == 1' <<< "$versions" | sort -V | tail -n 1)" ]]; then
+            if [[ "$RELEASE_TAG" == "$(awk -v prefix="$minor." 'index($0, prefix) == 1' <<< "$versions" | sort -V | tail -n 1)" ]]; then
               tags+=(--tag "$image:${minor#v}")
             fi
           fi
