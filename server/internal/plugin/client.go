@@ -24,25 +24,28 @@ import (
 // WASM 插件走另一套进程内协议，见 wasm.go。
 
 type Query struct {
-	Title       string `json:"title"`
-	Author      string `json:"author"`
-	ContentType string `json:"content_type,omitempty"`
-	Album       string `json:"album,omitempty"`
-	DurationMS  int64  `json:"duration_ms,omitempty"`
+	Title         string `json:"title"`
+	Author        string `json:"author"`
+	ContentType   string `json:"content_type,omitempty"`
+	Album         string `json:"album,omitempty"`
+	DurationMS    int64  `json:"duration_ms,omitempty"`
+	Compatibility bool   `json:"compatibility,omitempty"`
+	Narrator      string `json:"narrator,omitempty"`
 }
 
 type Candidate struct {
-	Plugin      string `json:"plugin"`
-	Title       string `json:"title"`
-	Author      string `json:"author"`
-	Narrator    string `json:"narrator"`
-	Summary     string `json:"summary"`
-	CoverURL    string `json:"cover_url"`
-	Album       string `json:"album"`
-	AlbumArtist string `json:"album_artist"`
-	AlbumID     string `json:"album_id"`
-	Lyrics      string `json:"lyrics"`
-	DurationMS  int64  `json:"duration_ms,omitempty"`
+	Plugin        string `json:"plugin"`
+	Title         string `json:"title"`
+	Author        string `json:"author"`
+	Narrator      string `json:"narrator"`
+	Summary       string `json:"summary"`
+	CoverURL      string `json:"cover_url"`
+	Album         string `json:"album"`
+	AlbumArtist   string `json:"album_artist"`
+	AlbumID       string `json:"album_id"`
+	Lyrics        string `json:"lyrics"`
+	DurationMS    int64  `json:"duration_ms,omitempty"`
+	Compatibility bool   `json:"compatibility,omitempty"`
 }
 
 // Source 是一次刮削要用到的插件：HTTP 插件看 Plugin.BaseURL，

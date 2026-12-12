@@ -425,6 +425,40 @@ func (s *Server) scrapeWorkCandidates(ctx context.Context, work catalog.Work, so
 			break
 		}
 	}
+	if len(candidates) == 0 && work.ContentType == catalog.ContentAudiobook {
+		if title, credit := audiobookCompatibilityLookup(work.Title, work.Narrator); credit != "" {
+			for _, p := range sources {
+				if ctx.Err() != nil {
+					break
+				}
+				// Older plugins ignore this opt-in query. They cannot mark a
+				// result as verified by the compatibility matcher.
+				if p.OfficialID != "audiobook" {
+					continue
+				}
+				bin, err := s.pluginWasm(ctx, p.ID)
+				if err != nil {
+					continue
+				}
+				items, err := s.plugins.ScrapeSource(ctx, plugin.Source{Plugin: p, Wasm: bin}, plugin.Query{
+					Title: title, Author: work.Author, Narrator: credit, Compatibility: true,
+				})
+				if err != nil {
+					failures = append(failures, p.Name+": "+err.Error())
+					continue
+				}
+				for _, item := range items {
+					if item.Compatibility && strings.EqualFold(item.Title, title) {
+						item.Title = work.Title
+						candidates = append(candidates, item)
+					}
+				}
+				if len(candidates) > 0 {
+					break
+				}
+			}
+		}
+	}
 	for _, failure := range failures {
 		s.logger.Warn("插件刮削失败", "category", "plugin", "work_id", work.ID, "title", work.Title, "error", failure)
 	}
