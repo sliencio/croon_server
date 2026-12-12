@@ -899,6 +899,18 @@ main {
 
 .detail-title { margin: 0 0 6px; font-size: 26px; font-weight: 700; letter-spacing: -.01em; line-height: 1.25; }
 
+.detail-summary {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  line-height: 1.5;
+  margin-bottom: 4px;
+}
+.detail-summary.expanded { display: block; }
+
 .detail-actions {
   display: flex;
   align-items: center;
@@ -941,6 +953,10 @@ main {
 }
 
 .track:last-child { border-bottom: 0; }
+.browsing-chapters .track {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 56px;
+}
 .track:hover { background: var(--panel-2); }
 .track.playing { background: var(--accent-soft); }
 .track.playing .track-title { color: var(--accent); }

@@ -1789,6 +1789,7 @@ async function openWork(id) {
     state.chapterEdit = false;
     state.detailPage = 0;
     state.detailQuery = '';
+    state.detailSummaryExpanded = false;
 
     // 管理员在详情页可以直接改系列，这里把可选系列一起拿下来。
     let collections = [];
@@ -1818,12 +1819,15 @@ function orderedTracks() {
   return state.chapterDraft.order.map((id) => byID.get(id)).filter(Boolean);
 }
 
+let detailSummaryObserver;
+
 function renderDetail(detail, collections = state.detailCollections || []) {
   const w = detail.work;
   const music = w.content_type === 'music';
   const labels = (detail.labels || []).map((l) => `<span class="muted">#${esc(l)}</span>`).join(' ');
 
   const root = $('#view-detail');
+  detailSummaryObserver?.disconnect();
   root.innerHTML = `
     <button id="detail-back" class="text-button">${htmlText("← 返回媒体库")}</button>
     <div class="detail-head">
@@ -1833,7 +1837,10 @@ function renderDetail(detail, collections = state.detailCollections || []) {
         <p class="muted">${esc(w.author || tr("未知作者"))}${w.narrator ? tr(" · 演播 ") + esc(w.narrator) : ''}</p>
         <p class="muted">${htmlText(music ? "{0} 首歌曲" : "{0} 章", w.track_count)} · ${fmtDur(w.total_ms)}</p>
         ${labels ? `<p>${labels}</p>` : ''}
-        ${w.summary ? `<p>${esc(w.summary)}</p>` : ''}
+        ${w.summary ? music ? `<p>${esc(w.summary)}</p>` : `
+          <p id="detail-summary" class="detail-summary">${esc(w.summary.trim())}</p>
+          <button type="button" id="toggle-detail-summary" class="text-button" aria-controls="detail-summary" hidden></button>
+        ` : ''}
         <div class="detail-actions">
           <button class="primary" id="play-from-start">${htmlText("从头播放")}</button>
           ${state.position && state.position.track_id ? `<button id="play-resume">${htmlText("继续收听")}</button>` : ''}
@@ -1859,6 +1866,25 @@ function renderDetail(detail, collections = state.detailCollections || []) {
     <div class="section-heading detail-list-heading"><h2>${music ? tr("歌曲列表") : tr("章节目录")}</h2><span class="muted"></span><input id="detail-search" value="${esc(state.detailQuery || '')}" placeholder="${htmlText(music ? "搜索歌曲" : "搜索章节")}" ${state.chapterEdit ? 'disabled' : ''}></div>
     <div id="detail-tracks" class="panel" style="padding:0;overflow:hidden"></div>
   `;
+
+  const summary = $('#detail-summary', root);
+  if (summary) {
+    const toggle = $('#toggle-detail-summary', root);
+    const updateSummary = () => {
+      const expanded = state.detailSummaryExpanded;
+      summary.classList.toggle('expanded', expanded);
+      toggle.setAttribute('aria-expanded', String(expanded));
+      toggle.textContent = tr(expanded ? "收起简介" : "展开简介");
+      toggle.hidden = !expanded && summary.scrollHeight <= summary.clientHeight + 1;
+    };
+    toggle.onclick = () => {
+      state.detailSummaryExpanded = !state.detailSummaryExpanded;
+      updateSummary();
+    };
+    updateSummary();
+    detailSummaryObserver = new ResizeObserver(updateSummary);
+    detailSummaryObserver.observe(summary);
+  }
 
   if (!music) renderEbookLinks(w.id);
   $('#save-series-order', root)?.addEventListener('click', async () => {
@@ -2006,9 +2032,11 @@ function renderDetailTracks(detail) {
     if (/^\d+$/.test(compactQuery)) return number === Number(compactQuery);
     return chapterText(number).normalize('NFKC').replace(/\s+/g, '').toLowerCase().includes(compactQuery);
   });
-  const pages = Math.max(1, Math.ceil(filteredTracks.length / 40));
+  const pageSize = 40;
+  const pages = music ? Math.max(1, Math.ceil(filteredTracks.length / pageSize)) : 1;
   state.detailPage = Math.min(state.detailPage || 0, pages - 1);
-  const visibleTracks = state.chapterEdit ? filteredTracks : filteredTracks.slice(state.detailPage * 40, (state.detailPage + 1) * 40);
+  const visibleTracks = !music || state.chapterEdit ? filteredTracks
+    : filteredTracks.slice(state.detailPage * pageSize, (state.detailPage + 1) * pageSize);
   const tracksHTML = visibleTracks.map(({ track: t, index: i, number }) => {
     const read = state.readMarks.has(t.id);
     if (state.chapterEdit) {
@@ -2050,6 +2078,7 @@ function renderDetailTracks(detail) {
     </div>`;
 
   const root = $('#detail-tracks');
+  root.classList.toggle('browsing-chapters', !music && !state.chapterEdit);
   $('.detail-list-heading .muted', $('#view-detail')).textContent =
     tr(music ? "{0} 首歌曲" : "{0} 章", filteredTracks.length);
   root.innerHTML = `
@@ -2059,30 +2088,21 @@ function renderDetailTracks(detail) {
   `;
   $('#detail-prev', root)?.addEventListener('click', () => { state.detailPage--; renderDetailTracks(detail); });
   $('#detail-next', root)?.addEventListener('click', () => { state.detailPage++; renderDetailTracks(detail); });
-  $$('.track', root).forEach((row) => {
-    row.addEventListener('click', (e) => {
-      if (!state.chapterEdit) {
-        startPlayback(Number(row.dataset.i), 0);
-        e.stopPropagation();
-        return;
-      }
+  root.onclick = (e) => {
+    const row = e.target.closest('.track');
+    if (!row) return;
+    e.stopPropagation();
+    if (!state.chapterEdit) {
+      startPlayback(Number(row.dataset.i), 0);
+      return;
+    }
 
-      const box = row.querySelector('.pick-ch');
-
-      // 点勾选框、输入框或按钮时浏览器已经处理过了，这里直接放行，
-      // 否则会把用户刚点的勾又翻回去、或者抢走输入框焦点。
-      if (e.target === box || e.target.closest('button, input')) {
-        e.stopPropagation();
-        return;
-      }
-
-      if (box) {
-        box.checked = !box.checked;
-        syncChapterCount();
-      }
-      e.stopPropagation();
-    });
-  });
+    // 输入框和按钮保留自己的操作，点击行的其它位置则勾选章节。
+    if (e.target.closest('button, input')) return;
+    const box = row.querySelector('.pick-ch');
+    box.checked = !box.checked;
+    syncChapterCount();
+  };
 
   bindChapterBar(root, detail);
   if (state.playback) highlightTrack(state.playback.index);
