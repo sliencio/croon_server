@@ -48,6 +48,10 @@
   <main>
     <header class="topbar">
       <input id="search" placeholder="搜索作品、作者、歌曲或歌手">
+      <button type="button" id="book-layout" aria-label="列表视图" title="列表视图" aria-pressed="false" hidden>
+        <svg class="book-layout-list" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg>
+        <svg class="book-layout-grid" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6" height="6"/><rect x="14" y="4" width="6" height="6"/><rect x="4" y="14" width="6" height="6"/><rect x="14" y="14" width="6" height="6"/></svg>
+      </button>
     </header>
 
     <section id="view-home" class="view"></section>
@@ -139,6 +143,10 @@
     <input id="now-seek" type="range" min="0" max="1000" step="1" value="0" aria-label="播放进度">
     <div id="now-time">
       <span class="now-time-edge"><button data-player-control="p-back15" aria-label="后退十五秒" hidden>↶ 15</button><span id="now-elapsed">0:00</span></span>
+      <button type="button" id="now-sleep" aria-label="定时关闭" title="定时关闭" aria-haspopup="dialog" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14A8.5 8.5 0 0 1 10 3.5 8.7 8.7 0 1 0 20.5 14Z"/></svg>
+        <small id="now-sleep-remaining" hidden></small>
+      </button>
       <span class="now-time-edge"><span id="now-duration">0:00</span><button data-player-control="p-forward15" aria-label="前进十五秒" hidden>15 ↷</button></span>
     </div>
     <div class="now-control-row">
@@ -171,6 +179,8 @@
     <div id="now-music-queue-list"></div>
   </dialog>
 </dialog>
+
+<dialog id="sleep-dialog" class="modal" aria-labelledby="sleep-heading"></dialog>
 
 <dialog id="book-speed-dialog" class="modal" aria-labelledby="book-speed-heading">
   <form method="dialog">

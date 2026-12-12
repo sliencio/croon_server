@@ -216,6 +216,8 @@ function logout() {
   musicSongsSnapshot = null;
   musicSourcesSnapshot = null;
   closePodcastPlayback();
+  clearSleepTimer();
+  $('#sleep-dialog')?.close();
   $('#now-playing')?.close();
   stopLogFollow();
   clearScrapeProgress();
@@ -309,6 +311,8 @@ function showView(name, params = {}) {
   const search = $('#search');
   const searchable = !['library', 'plugins', 'admin', 'logs', 'diagnostics'].includes(name);
   search.hidden = !searchable;
+  $('#book-layout').hidden = name !== 'shelf' || state.contentType !== 'audiobook' || Boolean(params.series);
+  syncBookLayoutButton();
   // 回到媒体库时把输入框回填成当前内容类型正在用的搜索词。
   if (name === 'shelf') {
     search.value = (state.contentType === 'music' ? state.musicQuery : state.shelfQuery) || '';
@@ -355,7 +359,7 @@ async function restoreRoute(route) {
         await openSeries(route.series);
       } else if (state.contentType === 'music') {
         state.musicQuery = route.q || '';
-        await loadMusicLibrary(route.tab || 'songs', route.artist ?? null);
+        await loadMusicLibrary(route.tab || 'songs', route.artist ?? null, false, route.artistView);
         if (route.musicPlaylist) await openMusicPlaylist(route.musicPlaylist);
       } else if (route.q) await searchBooks(route.q);
       else await loadShelf();
@@ -683,19 +687,24 @@ function bindSearch(input, update, delay) {
   return cancel;
 }
 
-async function loadMusicLibrary(tab = state.musicTab || 'songs', artist = null, reuse = false) {
+async function loadMusicLibrary(tab = state.musicTab || 'songs', artist = null, reuse = false, artistView = 'songs') {
+  if (tab === 'albums') {
+    tab = artist === null ? 'artists' : 'songs';
+    artistView = 'albums';
+  }
   musicLibraryAbort?.abort();
   const controller = new AbortController();
   musicLibraryAbort = controller;
   try {
-    await renderMusicLibrary(tab, artist, reuse, controller.signal);
+    await renderMusicLibrary(tab, artist, reuse, controller.signal, artistView);
   } catch (error) {
     if (!controller.signal.aborted) throw error;
   }
 }
 
-async function renderMusicLibrary(tab, artist, reuse, signal) {
-  state.musicTab = tab;
+async function renderMusicLibrary(tab, artist, reuse, signal, artistView) {
+  const artistDetail = tab === 'songs' && artist !== null;
+  state.musicTab = artistDetail ? 'artists' : tab;
   const request = ++musicLibraryRequest;
   const root = $('#view-shelf');
   const q = state.musicQuery || '';
@@ -710,7 +719,7 @@ async function renderMusicLibrary(tab, artist, reuse, signal) {
   const source = state.musicSource;
   const sourceQuery = source ? { source_id: source } : {};
   let data;
-  if (tab === 'songs' || tab === 'albums') {
+  if (tab === 'songs') {
     const snapshot = musicSongsSnapshot;
     data = reuse && artist === null && snapshot && snapshot.source === source && snapshot.q === q &&
         performance.now() - snapshot.loadedAt < 15000
@@ -721,7 +730,6 @@ async function renderMusicLibrary(tab, artist, reuse, signal) {
       musicSongsSnapshot = { q, source, songs: data, loadedAt: performance.now() };
     }
     if (artist === '') data = data.filter(song => !song.artist);
-    if (tab === 'albums') data = groupMusicAlbums(data);
   } else if (tab === 'artists') {
     data = await listAll('/music/artists', 'artists', { q, ...sourceQuery }, signal);
   } else {
@@ -730,21 +738,22 @@ async function renderMusicLibrary(tab, artist, reuse, signal) {
   }
   if (state.contentType !== 'music' || request !== musicLibraryRequest) return;
 
-  const names = { songs: "歌曲", albums: "专辑", artists: "歌手", playlists: "歌单" };
-  const headings = { albums: "全部专辑", artists: "全部歌手" };
-  const counts = { songs: "{0} 首歌曲", albums: "{0} 张专辑", artists: "{0} 位歌手" };
+  const names = { songs: "歌曲", artists: "歌手", playlists: "歌单" };
   const activeTab = artist === null ? tab : 'artists';
-  const heading = artist === null ? headings[tab] && tr(headings[tab]) : artist || tr("未知歌手");
+  const heading = artistDetail ? artist || tr("未知歌手") : tab === 'artists' ? tr("全部歌手") : '';
   const content = {
     songs: () => songsHTML(data),
-    albums: () => `<div class="album-grid">${data.map(albumCardHTML).join('')}</div>`,
     artists: () => `<div class="artist-grid">${data.map(artistCardHTML).join('')}</div>`,
     playlists: () => `<div class="music-list">${data.map(pl => `<button class="music-playlist-row" data-list="${pl.id}"><strong>${esc(pl.title)}</strong><span class="muted">${htmlText("{0} 首歌曲", pl.item_count)}</span><span aria-hidden="true">›</span></button>`).join('')}</div>`,
   };
-  const resultsHTML = `${heading ? `<div class="section-heading"><h2>${esc(heading)}</h2><span class="muted">${htmlText(counts[tab], data.length)}</span></div>` : ''}
+  const artistSelect = `<select id="artist-view" aria-label="${htmlText("显示内容")}">
+    <option value="songs">${htmlText("全部歌曲")}</option>
+    <option value="albums">${htmlText("全部专辑")}</option>
+  </select>`;
+  const resultsHTML = `${heading ? `<div class="section-heading"><h2>${esc(heading)}</h2>${artistDetail ? artistSelect : `<span class="muted">${htmlText("{0} 位歌手", data.length)}</span>`}</div>` : ''}
     <div id="music-content">
       ${tab === 'playlists' ? `<div class="music-playlist-actions"><button id="create-music-playlist" type="button" class="ghost"><span aria-hidden="true">＋</span>${htmlText("新建歌单")}</button></div>` : ''}
-      ${data.length ? content[tab]() : `<p class="empty${tab === 'playlists' ? ' music-playlist-empty' : ' compact-empty'}">${htmlText("暂无内容")}</p>`}
+      ${artistDetail ? '' : data.length ? content[tab]() : `<p class="empty${tab === 'playlists' ? ' music-playlist-empty' : ' compact-empty'}">${htmlText("暂无内容")}</p>`}
     </div>`;
   root.innerHTML = `${libraryHeading()}
       <div class="music-tabs music-library-toolbar" role="group" aria-label="${htmlText("音乐库")}">
@@ -756,7 +765,7 @@ async function renderMusicLibrary(tab, artist, reuse, signal) {
   bindMode(root, loadShelf);
   $('#music-source', root)?.addEventListener('change', event => {
     state.musicSource = event.target.value;
-    loadMusicLibrary(tab, artist).catch(ex => toast(ex.message));
+    loadMusicLibrary(tab, artist, false, $('#artist-view', root)?.value).catch(ex => toast(ex.message));
   });
   $$('[data-tab]', root).forEach(el => el.addEventListener('click', () => {
     loadMusicLibrary(el.dataset.tab, null, true).catch(ex => toast(ex.message));
@@ -764,10 +773,26 @@ async function renderMusicLibrary(tab, artist, reuse, signal) {
   $('#create-music-playlist', root)?.addEventListener('click', () => openPlaylistEditor('music', {
     afterCreate: () => loadMusicLibrary('playlists'),
   }).catch(ex => toast(ex.message)));
-  if (tab === 'songs') bindSongs(root, data);
-  $$('[data-music-album]', root).forEach(el => el.addEventListener('click', () => {
-    openMusicAlbum(data[Number(el.dataset.musicAlbum)].songs[0]).catch(ex => toast(ex.message));
-  }));
+  if (artistDetail) {
+    const view = $('#artist-view', root);
+    const host = $('#music-content', root);
+    const albumTracks = new Map();
+    view.value = artistView === 'albums' ? 'albums' : 'songs';
+    const renderArtistView = () => {
+      if (!data.length) host.innerHTML = `<p class="empty compact-empty">${htmlText("暂无内容")}</p>`;
+      else if (view.value === 'albums') renderArtistAlbums(host, data, source, signal, albumTracks);
+      else {
+        host.innerHTML = songsHTML(data);
+        bindSongs(host, data);
+      }
+      showView('shelf', {tab, artist, artistView: view.value, q, source});
+    };
+    view.addEventListener('change', renderArtistView);
+    renderArtistView();
+  } else {
+    if (tab === 'songs') bindSongs(root, data);
+    showView('shelf', {tab, artist, q, source});
+  }
   $$('[data-artist]', root).forEach(el => el.addEventListener('click', () => {
     state.musicQuery = '';
     loadMusicLibrary('songs', data[Number(el.dataset.artist)].name).catch(ex => toast(ex.message));
@@ -776,7 +801,6 @@ async function renderMusicLibrary(tab, artist, reuse, signal) {
   $$('[data-list]', root).forEach(el => el.addEventListener('click', () => {
     openMusicPlaylist(Number(el.dataset.list)).catch(ex => toast(ex.message));
   }));
-  showView('shelf', { tab, artist, q, source });
 }
 
 async function openMusicPlaylist(id) {
@@ -793,25 +817,30 @@ async function openMusicPlaylist(id) {
 
 async function openMusicAlbum(song) {
   const album = { album_key: song.album_key || '', work_id: song.work_id, album_title: song.album_title };
-  const songs = await listAll('/music/songs', 'songs', {
-    ...(album.album_key ? {album_key: album.album_key} : {album_id: album.work_id}),
-    ...(state.musicSource ? {source_id: state.musicSource} : {}),
-  });
-  const visible = album.album_key ? songs : songs.filter(row => !row.album_key);
+  const from = currentRoute?.view === 'shelf' && !currentRoute.album ? currentRoute : null;
+  const visible = await loadMusicAlbumSongs(album, state.musicSource);
   const first = visible[0];
   const cover = visible.find(row => row.cover_path) || first;
   const root = $('#view-shelf');
-  root.innerHTML = `<div class="album-navigation"><button id="back-albums">${htmlText("返回专辑")}</button><button id="open-album-source" class="ghost">${htmlText("打开来源目录")}</button></div>
+  root.innerHTML = `<div class="album-navigation"><button id="back-albums">${htmlText("← 返回媒体库")}</button><button id="open-album-source" class="ghost">${htmlText("打开来源目录")}</button></div>
     <div class="album-detail">${cover ? songCoverHTML(cover, 'cover album-detail-art') : ''}
       <div><h1>${esc(album.album_title || tr("未知专辑"))}</h1>
         <p class="muted">${esc(first?.album_artist || first?.artist || tr("未知歌手"))} · ${htmlText("{0} 首歌曲", visible.length)}</p>
       </div>
     </div>
     ${visible.length ? songsHTML(visible, { showAlbum: false }) : `<p class="empty">${htmlText("暂无内容")}</p>`}`;
-  $('#back-albums', root).onclick = () => loadMusicLibrary('albums').catch(ex => toast(ex.message));
+  $('#back-albums', root).onclick = () => loadMusicLibrary(from?.tab || 'songs', from?.artist ?? null, true, from?.artistView).catch(ex => toast(ex.message));
   $('#open-album-source', root).onclick = () => openWork(album.work_id);
   bindSongs(root, visible);
   showView('shelf', { album, source: state.musicSource });
+}
+
+async function loadMusicAlbumSongs(album, source, signal) {
+  const songs = await listAll('/music/songs', 'songs', {
+    ...(album.album_key ? {album_key: album.album_key} : {album_id: album.work_id}),
+    ...(source ? {source_id: source} : {}),
+  }, signal);
+  return album.album_key ? songs : songs.filter(row => !row.album_key);
 }
 
 function groupMusicAlbums(songs) {
@@ -835,14 +864,47 @@ function coverQuery(hash) {
   return hash ? `?${token}&v=${encodeURIComponent(hash)}` : `?${token}`;
 }
 
-function albumCardHTML(album) {
-  const cover = album.songs.find(song => song.cover_path) || album.songs[0];
-  return `<button type="button" class="album-card" data-music-album="${album.index}">
-    ${songCoverHTML(cover, 'cover album-art', 'span')}
-    <span class="album-card-info"><strong>${esc(album.title || tr("未知专辑"))}</strong>
-      <small>${esc(album.artist || tr("未知歌手"))} · ${htmlText("{0} 首歌曲", album.songs.length)}</small>
-    </span>
-  </button>`;
+function renderArtistAlbums(root, songs, source, signal, cache) {
+  const albums = groupMusicAlbums(songs);
+  root.innerHTML = albums.map(album => {
+    const cover = album.songs.find(song => song.cover_path) || album.songs[0];
+    return `<details class="artist-album" name="artist-albums">
+      <summary>
+        ${songCoverHTML(cover, 'cover artist-album-cover', 'span')}
+        <span class="artist-card-info"><strong>${esc(album.title || tr("未知专辑"))}</strong>
+          <small>${esc(album.artist || tr("未知歌手"))}</small>
+        </span>
+        <span class="artist-album-arrow" aria-hidden="true">⌄</span>
+      </summary>
+      <div class="artist-album-tracks"></div>
+    </details>`;
+  }).join('');
+  const rows = $$('.artist-album', root);
+  rows.forEach((row, index) => {
+    const panel = $('.artist-album-tracks', row);
+    async function load() {
+      panel.innerHTML = `<p class="muted" role="status">${htmlText("加载中…")}</p>`;
+      const loading = panel.firstElementChild;
+      if (!cache.has(index)) cache.set(index, loadMusicAlbumSongs(albums[index].songs[0], source, signal));
+      const request = cache.get(index);
+      try {
+        const tracks = await request;
+        if (!row.open || !panel.isConnected || signal.aborted || panel.firstElementChild !== loading) return;
+        panel.innerHTML = tracks.length ? songsHTML(tracks, {showAlbum: false}) : `<p class="empty">${htmlText("暂无内容")}</p>`;
+        bindSongs(panel, tracks);
+      } catch (error) {
+        if (cache.get(index) === request) cache.delete(index);
+        if (!row.open || !panel.isConnected || signal.aborted || panel.firstElementChild !== loading) return;
+        panel.innerHTML = `<p class="muted">${esc(error.message)}</p><button type="button">${htmlText("重试")}</button>`;
+        $('button', panel).onclick = load;
+      }
+    }
+    row.addEventListener('toggle', () => {
+      if (!row.open) return panel.replaceChildren();
+      for (const other of rows) if (other !== row) other.open = false;
+      void load();
+    });
+  });
 }
 
 function artistCardHTML(artist, index) {
@@ -1165,6 +1227,28 @@ function pickResume(savedTrackID, savedOffset, finished = false) {
 
 /* ---------- 书架 / 收藏 / 最近 ---------- */
 
+let bookListMode = false;
+try { bookListMode = localStorage.getItem('croon.bookListMode') === '1'; } catch (_) { /* Storage is optional. */ }
+
+function syncBookLayoutButton() {
+  const button = $('#book-layout');
+  const label = tr(bookListMode ? "封面视图" : "列表视图");
+  button.setAttribute('aria-pressed', String(bookListMode));
+  button.setAttribute('aria-label', label);
+  button.title = label;
+}
+
+$('#book-layout').onclick = () => {
+  bookListMode = !bookListMode;
+  try { localStorage.setItem('croon.bookListMode', bookListMode ? '1' : '0'); } catch (_) { /* Storage is optional. */ }
+  $('.library-book-grid', $('#view-shelf'))?.classList.toggle('book-list-layout', bookListMode);
+  syncBookLayoutButton();
+};
+
+function bookReadBadge(hidden = false) {
+  return `<span class="book-read-badge" title="${htmlText("已读")}" role="img" aria-label="${htmlText("已读")}"${hidden ? ' hidden' : ''}>✓</span>`;
+}
+
 function coverHTML(work, className = 'cover', tag = 'div', overlay = '') {
   if (work.cover_path) {
     return `<${tag} class="${className}"><img src="works/${work.id}/cover${coverQuery(work.cover_hash)}" alt="">${overlay}</${tag}>`;
@@ -1175,11 +1259,12 @@ function coverHTML(work, className = 'cover', tag = 'div', overlay = '') {
 
 function cardHTML(work, progress, selectable = false) {
   progress ??= work.shelf_progress;
+  const read = work.content_type !== 'music' && (progress?.read_complete || progress?.finished);
 
   return `
     <article class="card${selectable ? ' selectable' : ''}" data-id="${work.id}">
       ${selectable ? `<input type="checkbox" class="pick" data-pick="${work.id}">` : ''}
-      ${coverHTML(work, 'cover shelf-cover', 'div', shelfProgressBar(work, progress))}
+      ${coverHTML(work, 'cover shelf-cover', 'div', read ? bookReadBadge() : shelfProgressBar(work, progress))}
       <div class="card-body">
         <div class="card-title" title="${esc(work.title)}">${esc(work.title)}</div>
         <div class="card-meta">${esc(work.author || tr("未知作者"))} · ${htmlText(work.content_type === 'music' ? "{0} 首歌曲" : "{0} 章", work.track_count)}</div>
@@ -1288,7 +1373,7 @@ function renderShelf() {
     </div>
     ${shelfBarHTML()}
     ${cards.length
-      ? `<div class="grid library-book-grid">${cards.join('')}</div>`
+      ? `<div class="grid library-book-grid${bookListMode ? ' book-list-layout' : ''}">${cards.join('')}</div>`
       : "<p class=\"empty\">" + htmlText("书库是空的。到「管理」里添加媒体源并扫描。") + "</p>"}
   `;
 
@@ -1677,7 +1762,7 @@ function renderDetail(detail, collections = state.detailCollections || []) {
   root.innerHTML = `
     <button id="detail-back" class="text-button">${htmlText("← 返回媒体库")}</button>
     <div class="detail-head">
-      ${coverHTML(w)}
+      ${coverHTML(w, 'cover', 'div', music ? '' : bookReadBadge(!detailBookIsRead(w)))}
       <div>
         <h1 class="detail-title">${esc(w.title)}</h1>
         <p class="muted">${esc(w.author || tr("未知作者"))}${w.narrator ? tr(" · 演播 ") + esc(w.narrator) : ''}</p>
@@ -2082,7 +2167,15 @@ async function setChaptersRead(detail, read, ids = $$('.pick-ch').filter(b => b.
   const count = ids.length - failed;
   toast(read ? tr("已标记 {0} 章为已读", count) : tr("已取消 {0} 章的已读", count));
   if (failed) toast(tr("{0} 章更新失败", failed));
-  if (state.view === 'detail' && state.readMarks === marks) renderDetailTracks(detail);
+  if (state.view === 'detail' && state.readMarks === marks) {
+    const badge = $('#view-detail .book-read-badge');
+    if (badge) badge.hidden = !detailBookIsRead(detail.work);
+    renderDetailTracks(detail);
+  }
+}
+
+function detailBookIsRead(work) {
+  return Boolean(state.position?.finished || (work.track_count > 0 && state.readMarks.size >= work.track_count));
 }
 
 /* ---------- 播放 ---------- */
@@ -2225,6 +2318,7 @@ async function startPlayback(index, offsetMs, fromPlayer = false, suppliedSource
     await savePosition();
   }
   if (request !== playbackRequest) return false;
+  if (sleepTimer?.bookID && (sleepTimer.bookID !== source.work.id || source.work.content_type !== 'audiobook')) clearSleepTimer();
   const previewMetadata = pendingPresentation?.musicMetadata;
   clearPendingPlayback();
   if (!fromPlayer && !suppliedSource && state.current?.id === source.work.id) source.position = state.position;
@@ -2236,6 +2330,7 @@ async function startPlayback(index, offsetMs, fromPlayer = false, suppliedSource
   else state.playback = { ...source, index };
   state.playback.index = index;
   state.playback.startRecorded = false;
+  state.playback.resumeAfterSleep = false;
   const track = source.tracks[index];
   if (previewMetadata?.id === track.id) state.playback.musicMetadata = previewMetadata;
   const music = source.work.content_type === 'music';
@@ -2364,8 +2459,10 @@ async function savePosition(finished = false, keepalive = false) {
 }
 
 $('#p-toggle').addEventListener('click', () => {
-  if (audio.paused) audio.play();
-  else {
+  if (audio.paused) {
+    if (audio.ended && state.playback?.resumeAfterSleep) void movePlayback(1, true);
+    else audio.play();
+  } else {
     audio.pause();
     setPlayerLoading(false);
   }
@@ -2524,14 +2621,120 @@ audio.addEventListener('ended', () => {
   if (pendingPlayback) return;
   setPlayerLoading(false);
   if (playback.work.content_type === 'audiobook' && playback.index === playback.tracks.length - 1) {
+    if (sleepTimer?.bookID === playback.work.id) clearSleepTimer();
     stopSaving();
     saved.then(() => {
       if (state.playback === playback && currentRoute?.view === 'home') loadHome().catch(() => {});
     });
     return;
   }
+  if (tickSleepTimer()) {
+    stopSaving();
+    return;
+  }
+  if (sleepTimer?.bookID === playback.work.id) {
+    if (--sleepTimer.chapters <= 0) {
+      playback.resumeAfterSleep = true;
+      clearSleepTimer();
+      stopSaving();
+      return;
+    }
+    syncSleepButton();
+  }
   void movePlayback(1, true);
 });
+
+let sleepTimer = null, sleepTick = null;
+const sleepDialog = $('#sleep-dialog');
+const sleepButton = $('#now-sleep');
+const sleepRemaining = $('#now-sleep-remaining');
+
+function syncSleepButton() {
+  sleepButton.setAttribute('aria-pressed', String(Boolean(sleepTimer)));
+  sleepRemaining.hidden = !sleepTimer;
+  sleepRemaining.textContent = sleepTimer?.bookID
+    ? tr("还剩 {0} 章", sleepTimer.chapters)
+    : sleepTimer ? fmtDur(Math.max(1, Math.ceil((sleepTimer.deadline - Date.now()) / 1000)) * 1000) : '';
+}
+
+function clearSleepTimer() {
+  clearInterval(sleepTick);
+  sleepTick = null;
+  sleepTimer = null;
+  syncSleepButton();
+}
+
+function tickSleepTimer() {
+  if (sleepTimer?.deadline && Date.now() >= sleepTimer.deadline) {
+    clearSleepTimer();
+    if (pendingPlayback) {
+      ++playbackRequest;
+      clearPendingPlayback();
+      setPlayerLoading(false);
+    }
+    audio.pause();
+    return true;
+  } else if (sleepTimer) {
+    syncSleepButton();
+  }
+}
+
+sleepButton.onclick = () => {
+  const book = state.playback?.work.content_type === 'audiobook' ? state.playback.work : null;
+  sleepDialog.innerHTML = `<h3 id="sleep-heading">${htmlText("定时关闭")}</h3>
+    <form>
+      ${book ? `<div class="row">
+        <label for="sleep-unit">${htmlText("定时方式")}</label>
+        <select id="sleep-unit">
+          <option value="minutes">${htmlText("按分钟")}</option>
+          <option value="chapters"${sleepTimer?.bookID ? ' selected' : ''}>${htmlText("按章节")}</option>
+        </select>
+      </div>` : ''}
+      <div class="row sleep-presets"></div>
+      <label class="sleep-custom"><span data-sleep-label></span>
+        <input id="sleep-count" type="number" inputmode="numeric" min="1" max="999" step="1" required>
+      </label>
+      <div class="scrape-footer">
+        ${sleepTimer ? `<button type="button" data-sleep-clear>${htmlText("取消定时")}</button>` : ''}
+        <button type="button" data-sleep-close>${htmlText("关闭")}</button>
+        <button type="submit" class="primary">${htmlText("设置")}</button>
+      </div>
+    </form>`;
+  const unit = $('#sleep-unit', sleepDialog);
+  const countInput = $('#sleep-count', sleepDialog);
+  const chaptersMode = () => unit?.value === 'chapters';
+  function apply(count) {
+    if (!Number.isInteger(count) || count < 1 || count > 999) return;
+    if (chaptersMode() && state.playback?.work.id !== book.id) {
+      sleepDialog.close();
+      return;
+    }
+    clearSleepTimer();
+    if (chaptersMode()) sleepTimer = {bookID: book.id, chapters: count};
+    else {
+      sleepTimer = {deadline: Date.now() + count * 60000};
+      sleepTick = setInterval(tickSleepTimer, 1000);
+    }
+    syncSleepButton();
+    sleepDialog.close();
+  }
+  function renderPresets() {
+    const chapters = chaptersMode();
+    const presets = $('.sleep-presets', sleepDialog);
+    const counts = chapters ? [1, 2, 3, 4] : [15, 30, 45, 60];
+    $('[data-sleep-label]', sleepDialog).textContent = tr(chapters ? "自定义章节数" : "自定义分钟数");
+    presets.innerHTML = counts.map(count => `<button type="button" data-count="${count}">${htmlText(chapters ? "播完 {0} 章" : "{0} 分钟后", count)}</button>`).join('');
+    $$('[data-count]', presets).forEach(button => { button.onclick = () => apply(Number(button.dataset.count)); });
+    countInput.value = '';
+  }
+  if (unit) unit.onchange = renderPresets;
+  $('form', sleepDialog).onsubmit = event => { event.preventDefault(); apply(countInput.valueAsNumber); };
+  $('[data-sleep-close]', sleepDialog).onclick = () => sleepDialog.close();
+  const clear = $('[data-sleep-clear]', sleepDialog);
+  if (clear) clear.onclick = () => { clearSleepTimer(); sleepDialog.close(); };
+  renderPresets();
+  sleepDialog.showModal();
+};
 
 const speedDialog = $('#book-speed-dialog');
 const speedInput = $('#book-speed');
@@ -2994,6 +3197,7 @@ compactNowPlaying.addEventListener('change', () => {
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') void savePosition(false, true);
+  else tickSleepTimer();
 });
 
 /* ---------- 搜索 ---------- */
@@ -3366,7 +3570,7 @@ async function refreshScrapeBatches() {
     if (musicWasRunning && !scrapeBatches.get('music')?.running &&
         currentRoute?.view === 'shelf' && currentRoute.type === 'music' &&
         currentRoute.tab && !currentRoute.musicPlaylist) {
-      await loadMusicLibrary(currentRoute.tab, currentRoute.artist).catch(ex => toast(ex.message));
+      await loadMusicLibrary(currentRoute.tab, currentRoute.artist, false, currentRoute.artistView).catch(ex => toast(ex.message));
     }
   } catch (ex) {
     if (refreshID !== scrapeRefreshID) return;
