@@ -84,6 +84,8 @@ docker compose pull
 docker compose up -d --no-build
 ```
 
+想跟随最新的正式 Docker 镜像，可以把 `image` 改成 `ghcr.io/sliencio/croon-server:latest`。每次发布正式 Docker 版本时，GHCR 会同时更新具体版本号和 `latest`。升级时重新拉取镜像并启动容器。
+
 在浏览器打开 `http://NAS_IP:4966`，默认管理员为 `croon / croon123`，**登录后立刻改密码**。在「媒体源」添加 `/media` 后，首次扫描大媒体库仍可能需要较长时间。
 
 如果 NAS 拉取 GHCR 太慢或提示无权访问，可以从 [GitHub Release](https://github.com/sliencio/croon_server/releases) 获取该版本对应架构的离线镜像包。也可以在网络较快的电脑下载后传到 NAS，再导入并用上面的 Compose 配置启动。镜像标签要和离线包版本一致。
