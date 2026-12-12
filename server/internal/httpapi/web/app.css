@@ -963,10 +963,11 @@ main {
 .track:last-child { border-bottom: 0; }
 .browsing-chapters .track {
   content-visibility: auto;
-  contain-intrinsic-block-size: auto 56px;
+  contain-intrinsic-block-size: auto 34px;
 }
 .track:hover { background: var(--panel-2); }
 .track.playing { background: var(--accent-soft); }
+.track.chapter-progress { background: var(--accent-soft); }
 .track.playing .track-title { color: var(--accent); }
 .track-title {
   overflow: hidden;
