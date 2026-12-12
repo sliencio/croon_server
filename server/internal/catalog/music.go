@@ -10,12 +10,11 @@ import (
 // MusicArtist 是按歌手聚合出来的一行。
 // 歌手复用 works.author；作者为空的作品归到空名字下，由客户端决定怎么显示。
 type MusicArtist struct {
-	Name             string
-	AlbumCount       int
-	TrackCount       int
-	TotalMS          int64
-	AvatarHash       string
-	AvatarRetryAfter int64
+	Name       string
+	AlbumCount int
+	TrackCount int
+	TotalMS    int64
+	AvatarHash string
 }
 
 // ListMusicArtists 列出音乐库里出现过的歌手及其专辑 / 歌曲数量。
@@ -43,8 +42,7 @@ func (r *Repo) ListMusicArtists(ctx context.Context, query string, sourceIDs []i
 	args = append(args, limit, offset)
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT COALESCE(NULLIF(m.artist, ''), w.author), COUNT(DISTINCT COALESCE(NULLIF(m.album_key, ''), 'work:' || w.id)), COUNT(t.id), COALESCE(SUM(t.duration_ms), 0),
-		        COALESCE((SELECT hash FROM music_artist_avatars WHERE name = COALESCE(NULLIF(m.artist, ''), w.author)), ''),
-		        COALESCE((SELECT retry_after FROM music_artist_avatars WHERE name = COALESCE(NULLIF(m.artist, ''), w.author)), 0)`+
+		        COALESCE((SELECT hash FROM music_artist_avatars WHERE name = COALESCE(NULLIF(m.artist, ''), w.author)), '')`+
 			base+`
 		 GROUP BY 1
 		 ORDER BY 1 COLLATE NOCASE, 1
@@ -57,7 +55,7 @@ func (r *Repo) ListMusicArtists(ctx context.Context, query string, sourceIDs []i
 	out := []MusicArtist{}
 	for rows.Next() {
 		var a MusicArtist
-		if err := rows.Scan(&a.Name, &a.AlbumCount, &a.TrackCount, &a.TotalMS, &a.AvatarHash, &a.AvatarRetryAfter); err != nil {
+		if err := rows.Scan(&a.Name, &a.AlbumCount, &a.TrackCount, &a.TotalMS, &a.AvatarHash); err != nil {
 			return nil, 0, err
 		}
 		out = append(out, a)
@@ -68,6 +66,31 @@ func (r *Repo) ListMusicArtists(ctx context.Context, query string, sourceIDs []i
 type MusicArtistAvatar struct {
 	Path, Hash string
 	RetryAfter int64
+}
+
+func (r *Repo) MusicArtistAvatarHashes(ctx context.Context, names []string) (map[string]string, error) {
+	hashes := make(map[string]string, len(names))
+	if len(names) == 0 {
+		return hashes, nil
+	}
+	args := make([]any, len(names))
+	for i, name := range names {
+		args[i] = name
+	}
+	rows, err := r.db.QueryContext(ctx, `SELECT name, hash FROM music_artist_avatars
+		WHERE path <> '' AND name IN (`+strings.Repeat("?,", len(args)-1)+`?)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name, hash string
+		if err := rows.Scan(&name, &hash); err != nil {
+			return nil, err
+		}
+		hashes[name] = hash
+	}
+	return hashes, rows.Err()
 }
 
 // StoredMusicArtistAvatar reads the shared portrait cache. The HTTP layer

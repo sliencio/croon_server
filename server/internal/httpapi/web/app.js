@@ -847,7 +847,7 @@ function albumCardHTML(album) {
 
 function artistCardHTML(artist, index) {
   const name = artist.display_name || artist.name || tr("未知歌手");
-  const avatar = artist.name && (artist.avatar_hash || artist.avatar_lookup)
+  const avatar = artist.name && artist.avatar_hash
     ? `<img data-src="${esc(`music/artists/avatar${coverQuery(artist.avatar_hash)}&name=${encodeURIComponent(artist.name)}`)}" alt="" fetchpriority="low" hidden>`
     : '';
   return `<button type="button" class="artist-card" data-artist="${index}"${artist.name && artist.name !== name ? ` title="${esc(artist.name)}"` : ''}>

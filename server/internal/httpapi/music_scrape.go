@@ -156,7 +156,7 @@ func (s *Server) scrapeMusic(ctx context.Context, track catalog.Track, work cata
 		return musicScrapeResult{Failures: failures, Reason: "歌曲文件只有编号，缺少匹配线索"}, nil
 	}
 	var m catalog.MusicMetadata
-	var avatarURL string
+	var avatarURL, avatarSong string
 	var matchStatus musicMatchStatus
 	tryProviders := func(query plugin.Query, alternativeQueries []plugin.Query) {
 		for _, p := range ordered {
@@ -224,6 +224,10 @@ func (s *Server) scrapeMusic(ctx context.Context, track catalog.Track, work cata
 				sameMusicCredit(firstMusicValue(m.Artist, previous.Artist), artist) {
 				avatarURL = c.ArtistAvatarURL
 			}
+			if avatarSong == "" && p.OfficialID == "croon-china-music-scraper" &&
+				sameMusicCredit(firstMusicValue(m.Artist, previous.Artist), artist) {
+				avatarSong = matchedQuery.Title
+			}
 			if m.AlbumTitle == "" && album != "" && (primary || previous.AlbumTitle == "") {
 				m.AlbumTitle = album
 				m.AlbumArtist = strings.TrimSpace(c.AlbumArtist)
@@ -284,8 +288,12 @@ func (s *Server) scrapeMusic(ctx context.Context, track catalog.Track, work cata
 		logger.Error("保存歌曲资料失败", "plugins", sources, "err", err)
 		return musicScrapeResult{}, fmt.Errorf("could not save song metadata: %w", err)
 	}
-	if avatarURL != "" {
-		if _, err := s.resolveMusicArtistAvatar(scrapeCtx, firstMusicValue(m.Artist, previous.Artist), avatarURL); err != nil {
+	if avatarURL != "" || avatarSong != "" {
+		artist := firstMusicValue(m.Artist, previous.Artist)
+		if avatarURL == "" {
+			artist = firstAvatarArtist(artist)
+		}
+		if err := s.cacheScrapedArtistAvatar(scrapeCtx, artist, avatarSong, avatarURL); err != nil {
 			s.logger.Debug("歌手头像缓存失败", "err", err)
 		}
 	}
