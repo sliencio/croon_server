@@ -225,9 +225,6 @@ func (s *Server) validatePluginUploadErr(r *http.Request, binary []byte) (offici
 			return manifest, &pluginUploadError{http.StatusBadRequest, "invalid_official_plugin", err.Error()}
 		}
 		defer clear(wasm)
-		if err := manifest.CheckServer(s.version); err != nil {
-			return manifest, &pluginUploadError{http.StatusBadRequest, "unsupported_official_plugin", err.Error()}
-		}
 	} else if len(binary) > catalog.MaxPluginWasm {
 		return manifest, &pluginUploadError{http.StatusRequestEntityTooLarge, "too_large", "wasm module is too large"}
 	}
@@ -242,13 +239,7 @@ func (s *Server) pluginWasm(ctx context.Context, id int64) ([]byte, error) {
 	if err != nil || !officialplugin.IsPackage(binary) {
 		return binary, err
 	}
-	manifest, wasm, err := s.official.Open(binary, catalog.MaxPluginWasm)
-	if err == nil {
-		if err := manifest.CheckServer(s.version); err != nil {
-			clear(wasm)
-			return nil, err
-		}
-	}
+	_, wasm, err := s.official.Open(binary, catalog.MaxPluginWasm)
 	return wasm, err
 }
 
