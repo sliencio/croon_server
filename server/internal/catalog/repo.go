@@ -84,11 +84,12 @@ type Work struct {
 }
 
 type ShelfProgress struct {
-	TouchedAt   string `json:"touched_at"`
-	Ordinal     int    `json:"chapter_ordinal"`
-	OffsetMS    int64  `json:"offset_ms"`
-	CompletedMS int64  `json:"completed_ms"`
-	Finished    bool   `json:"finished"`
+	TouchedAt    string `json:"touched_at"`
+	Ordinal      int    `json:"chapter_ordinal"`
+	OffsetMS     int64  `json:"offset_ms"`
+	CompletedMS  int64  `json:"completed_ms"`
+	Finished     bool   `json:"finished"`
+	ReadComplete bool   `json:"read_complete,omitempty"`
 }
 
 type Track struct {
