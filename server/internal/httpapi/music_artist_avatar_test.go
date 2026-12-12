@@ -5,6 +5,20 @@ import (
 	"testing"
 )
 
+func TestFirstAvatarArtist(t *testing.T) {
+	for credit, want := range map[string]string{
+		"周杰伦 & 费玉清":        "周杰伦",
+		"王菲 _ 陈奕迅":         "王菲",
+		"张学友、黎明":           "张学友",
+		"Daoko &amp; 米津玄師": "Daoko",
+		"AC&DC":            "AC&DC",
+	} {
+		if got := firstAvatarArtist(credit); got != want {
+			t.Errorf("first singer for %q = %q, want %q", credit, got, want)
+		}
+	}
+}
+
 func TestQQAvatarRequiresOneExactSingerIdentity(t *testing.T) {
 	var result qqAvatarSearch
 	if err := json.Unmarshal([]byte(`{"data":{"song":{"list":[
