@@ -217,6 +217,8 @@ function logout() {
   musicSourcesSnapshot = null;
   musicLibraryRevision = null;
   musicRevisionAvailable = true;
+  artistListRoute = null;
+  shelfScroll.clear();
   closePodcastPlayback();
   clearSleepTimer();
   $('#sleep-dialog')?.close();
@@ -295,6 +297,19 @@ let currentRoute;
 let restoringRoute = false;
 let pendingRoute;
 let routeReplay = Promise.resolve();
+const shelfScroll = new Map();
+
+function shelfScrollKey(route) {
+  if (route?.view !== 'shelf') return null;
+  if (route.type === 'audiobook') return JSON.stringify([route.type, route.series, route.source, route.q || '']);
+  if (route.tab === 'artists') return JSON.stringify([route.type, route.tab, route.source, route.q || '']);
+  return null;
+}
+
+function restoreShelfScroll() {
+  const top = shelfScroll.get(shelfScrollKey(currentRoute));
+  if (top != null) window.scrollTo(0, top);
+}
 
 function sameRoute(a, b) {
   return JSON.stringify(a) === JSON.stringify(b);
@@ -354,7 +369,7 @@ async function restoreRoute(route) {
     state.contentType = route.type === 'music' ? 'music' : 'audiobook';
     state.shelfSource = route.source || '';
     if (state.contentType === 'music') state.musicSource = route.source || '';
-    if (route.view === 'detail') await openWork(route.id);
+    if (route.view === 'detail') await openWork(route.id, route.fromShelf);
     else if (route.view === 'shelf') {
       if (route.album) await openMusicAlbum(route.album, null, route.albumFrom);
       else if (route.series) {
@@ -372,6 +387,7 @@ async function restoreRoute(route) {
     } else if (route.view === 'podcasts') await loadPodcasts(route.feedID, route.offset);
     else if (route.view === 'logs') loadLogs(route.category);
     else await (viewLoaders[route.view] || loadHome)();
+    restoreShelfScroll();
   } catch (ex) {
     toast(ex.message);
     await loadHome();
@@ -670,6 +686,7 @@ async function loadShelf({ navigate = true, q = navigate ? '' : state.shelfQuery
 }
 
 let musicLibraryRequest = 0, musicLibraryAbort;
+let artistListRoute;
 let musicSongsSnapshot = null, musicSourcesSnapshot = null;
 let musicLibraryRevision = null, musicRevisionAvailable = true;
 let checkingMusicRevision = false, musicLibraryLoading = false;
@@ -836,6 +853,12 @@ async function renderMusicLibrary(tab, artist, reuse, signal, artistView, openAl
     loadMusicLibrary(tab, artist, false, $('#artist-view', root)?.value).catch(ex => toast(ex.message));
   });
   $$('[data-tab]', root).forEach(el => el.addEventListener('click', () => {
+    if (artistDetail && el.dataset.tab === 'artists' && artistListRoute) {
+      state.musicQuery = artistListRoute.q || '';
+      state.musicSource = artistListRoute.source || '';
+      loadMusicLibrary('artists', null, true).then(restoreShelfScroll).catch(ex => toast(ex.message));
+      return;
+    }
     loadMusicLibrary(el.dataset.tab, null, true).catch(ex => toast(ex.message));
   }));
   $('#create-music-playlist', root)?.addEventListener('click', () => openPlaylistEditor('music', {
@@ -863,8 +886,12 @@ async function renderMusicLibrary(tab, artist, reuse, signal, artistView, openAl
     showView('shelf', {tab, artist, q, source});
   }
   $$('[data-artist]', root).forEach(el => el.addEventListener('click', () => {
+    artistListRoute = currentRoute;
+    shelfScroll.set(shelfScrollKey(artistListRoute), window.scrollY);
     state.musicQuery = '';
-    loadMusicLibrary('songs', data[Number(el.dataset.artist)].name).catch(ex => toast(ex.message));
+    loadMusicLibrary('songs', data[Number(el.dataset.artist)].name)
+      .then(() => { if (currentRoute?.artist != null) window.scrollTo(0, 0); })
+      .catch(ex => toast(ex.message));
   }));
   if (tab === 'artists') loadVisibleArtistAvatars(root, signal);
   $$('[data-list]', root).forEach(el => el.addEventListener('click', () => {
@@ -1792,9 +1819,12 @@ async function openPlaylist(id) {
 
 let workDetailRequest = 0;
 
-async function openWork(id) {
+async function openWork(id, savedShelfRoute) {
   const request = ++workDetailRequest;
   const route = currentRoute;
+  const shelfKey = route?.type === 'audiobook' ? shelfScrollKey(route) : null;
+  if (shelfKey) shelfScroll.set(shelfKey, window.scrollY);
+  const fromShelf = savedShelfRoute ?? (shelfKey ? route : route?.fromShelf);
   try {
     const detail = await api('/works/' + id);
     const path = `/works/${id}/tracks`;
@@ -1819,7 +1849,8 @@ async function openWork(id) {
     state.detailCollections = collections;
 
     renderDetail(detail, collections);
-    showView('detail', { id });
+    showView('detail', { id, ...(fromShelf ? { fromShelf } : {}) });
+    if (route?.id !== id && detail.work.content_type === 'audiobook') revealBookProgress(id);
     if (state.member.admin && detail.work.content_type === 'music') void refreshScrapeBatches();
     return true;
   } catch (ex) {
@@ -1827,6 +1858,22 @@ async function openWork(id) {
     toast(ex.message);
     return false;
   }
+}
+
+function revealBookProgress(id) {
+  const playing = state.playback;
+  const trackID = playing?.work.id === id && !audio.paused && !audio.ended
+    ? playing.tracks[playing.index]?.id
+    : state.position?.track_id;
+  if (!trackID) return;
+  const row = $('#detail-tracks [data-track="' + trackID + '"]');
+  if (!row) return;
+  row.classList.add('chapter-progress');
+  requestAnimationFrame(() => {
+    if (state.view === 'detail' && state.current?.id === id && row.isConnected) {
+      row.scrollIntoView({ block: 'center' });
+    }
+  });
 }
 
 // orderedTracks 在编辑态返回草稿顺序，否则就是服务端给的顺序。
@@ -1920,7 +1967,10 @@ function renderDetail(detail, collections = state.detailCollections || []) {
     }
   });
   renderScrapeProgress();
-  $('#detail-back').addEventListener('click', () => loadShelf().catch((ex) => toast(ex.message)));
+  $('#detail-back').addEventListener('click', () => {
+    if (currentRoute?.fromShelf) history.back();
+    else loadShelf().catch((ex) => toast(ex.message));
+  });
   bindSearch($('#detail-search', root), value => {
     state.detailQuery = value;
     state.detailPage = 0;
