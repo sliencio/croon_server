@@ -94,7 +94,11 @@ func (s *Server) scrapeMusicTrack(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "no_music_plugin", "没有适用的已启用音乐插件")
 		return
 	}
-	result, err := s.scrapeMusic(ctx, track, work, ordered)
+	rules, ok := s.readScrapeNameRules(w, r, catalog.ContentMusic)
+	if !ok {
+		return
+	}
+	result, err := s.scrapeMusic(ctx, track, work, ordered, rules)
 	var reason string
 	if !result.Matched {
 		reason = scrapeFailureReason(result.Reason, result.Failures, err)
@@ -137,7 +141,7 @@ func musicScrapePlugins(plugins []catalog.Plugin, request scrapeOptions) []catal
 	return ordered
 }
 
-func (s *Server) scrapeMusic(ctx context.Context, track catalog.Track, work catalog.Work, ordered []catalog.Plugin) (musicScrapeResult, error) {
+func (s *Server) scrapeMusic(ctx context.Context, track catalog.Track, work catalog.Work, ordered []catalog.Plugin, rules []compiledScrapeNameRule) (musicScrapeResult, error) {
 	title := displayTrackTitle(track.FilePath, track.Title)
 	previous, err := s.catalog.TrackMusicMetadata(ctx, track.ID)
 	if err != nil {
@@ -151,7 +155,12 @@ func (s *Server) scrapeMusic(ctx context.Context, track catalog.Track, work cata
 	logger.Info("开始刮削歌曲")
 	failures := []string{}
 	sources := []string{}
-	if strings.TrimSpace(tags.Title) == "" && query.Author == "" && query.Album == "" && musicBareNumber.MatchString(query.Title) {
+	var customQueries []plugin.Query
+	if len(rules) > 0 {
+		customQueries = scrapeNameQueries(rules, displayTrackTitle(track.FilePath, ""), title)
+	}
+	bareNumber := strings.TrimSpace(tags.Title) == "" && query.Author == "" && query.Album == "" && musicBareNumber.MatchString(query.Title)
+	if len(customQueries) == 0 && bareNumber {
 		logger.Info("歌曲文件只有编号，缺少匹配线索")
 		return musicScrapeResult{Failures: failures, Reason: "歌曲文件只有编号，缺少匹配线索"}, nil
 	}
@@ -267,7 +276,21 @@ func (s *Server) scrapeMusic(ctx context.Context, track catalog.Track, work cata
 			}
 		}
 	}
-	tryProviders(query, alternativeQueries)
+	for _, named := range customQueries {
+		named.ContentType, named.Album, named.DurationMS = query.ContentType, query.Album, query.DurationMS
+		named.Author = firstMusicValue(named.Author, query.Author)
+		tryProviders(named, nil)
+		if len(sources) > 0 || scrapeCtx.Err() != nil {
+			break
+		}
+	}
+	if len(sources) == 0 && bareNumber && scrapeCtx.Err() == nil {
+		return musicScrapeResult{Failures: failures, Reason: "歌曲文件只有编号，缺少匹配线索"}, nil
+	}
+	if len(sources) == 0 && scrapeCtx.Err() == nil {
+		matchStatus = musicNoCandidates
+		tryProviders(query, alternativeQueries)
+	}
 	if len(sources) == 0 && matchStatus != musicAmbiguous && scrapeCtx.Err() == nil {
 		if queries := compatibilityMusicQueries(title, query, previous, tags, alternativeQueries); len(queries) > 0 {
 			tryProviders(queries[0], queries[1:])
