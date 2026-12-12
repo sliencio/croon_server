@@ -88,12 +88,19 @@ func TestListMusicArtistsAndSongs(t *testing.T) {
 	if artists[0].AvatarHash != "avatar-hash" || artists[1].AvatarHash != "" {
 		t.Fatalf("artist list lost its avatar association: %+v", artists)
 	}
-	path, hash, err := r.MusicArtistAvatar(ctx, "Artist X", []int64{music.ID})
-	if err != nil || path != "covers/artist-x.jpg" || hash != "avatar-hash" {
-		t.Fatalf("read avatar: %q %q %v", path, hash, err)
+	avatar, err := r.MusicArtistAvatar(ctx, "Artist X", []int64{music.ID})
+	if err != nil || avatar.Path != "covers/artist-x.jpg" || avatar.Hash != "avatar-hash" {
+		t.Fatalf("read avatar: %+v %v", avatar, err)
 	}
-	if _, _, err := r.MusicArtistAvatar(ctx, "Artist X", []int64{book.ID}); !errors.Is(err, sql.ErrNoRows) {
+	if _, err := r.MusicArtistAvatar(ctx, "Artist X", []int64{book.ID}); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("avatar was available outside the permitted music source: %v", err)
+	}
+	if err := r.DeferMusicArtistAvatarLookup(ctx, "Artist Y", 123); err != nil {
+		t.Fatalf("defer avatar lookup: %v", err)
+	}
+	pending, err := r.MusicArtistAvatar(ctx, "Artist Y", []int64{music.ID})
+	if err != nil || pending.RetryAfter != 123 || pending.Path != "" {
+		t.Fatalf("expected missing avatar with retry information: %+v %v", pending, err)
 	}
 
 	// 歌手搜索。
