@@ -17,6 +17,7 @@ import (
 
 type musicArtistView struct {
 	Name         string `json:"name"`
+	DisplayName  string `json:"display_name,omitempty"`
 	AlbumCount   int    `json:"album_count"`
 	TrackCount   int    `json:"track_count"`
 	TotalMS      int64  `json:"total_ms"`
@@ -92,10 +93,12 @@ func (s *Server) listMusicArtists(w http.ResponseWriter, r *http.Request) {
 	views := make([]musicArtistView, 0, len(artists))
 	now := time.Now().Unix()
 	for _, a := range artists {
+		first := firstAvatarArtist(a.Name)
 		views = append(views, musicArtistView{
-			Name: a.Name, AlbumCount: a.AlbumCount,
+			Name: a.Name, DisplayName: first, AlbumCount: a.AlbumCount,
 			TrackCount: a.TrackCount, TotalMS: a.TotalMS, AvatarHash: a.AvatarHash,
-			AvatarLookup: a.AvatarHash == "" && musicArtistKey(a.Name) != "" && a.AvatarRetryAfter <= now,
+			AvatarLookup: a.AvatarHash == "" && musicArtistKey(first) != "" &&
+				(first != a.Name || a.AvatarRetryAfter <= now),
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -124,8 +127,10 @@ func (s *Server) serveMusicArtistAvatar(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, "internal_error", "could not load artist avatar")
 		return
 	}
-	if avatar.Path == "" && musicArtistKey(name) != "" && avatar.RetryAfter <= time.Now().Unix() {
-		avatar, err = s.resolveMusicArtistAvatar(ctx, name, "")
+	first := firstAvatarArtist(name)
+	if avatar.Path == "" && musicArtistKey(first) != "" &&
+		(first != name || avatar.RetryAfter <= time.Now().Unix()) {
+		avatar, err = s.resolveMusicArtistAvatar(ctx, first, "")
 		if err != nil {
 			s.logger.Debug("歌手头像查询失败", "error", err)
 		}

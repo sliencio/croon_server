@@ -3,6 +3,7 @@ package catalog
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"strings"
 )
 
@@ -67,6 +68,18 @@ func (r *Repo) ListMusicArtists(ctx context.Context, query string, sourceIDs []i
 type MusicArtistAvatar struct {
 	Path, Hash string
 	RetryAfter int64
+}
+
+// StoredMusicArtistAvatar reads the shared portrait cache. The HTTP layer
+// checks access to the original artist credit before it can use this cache.
+func (r *Repo) StoredMusicArtistAvatar(ctx context.Context, name string) (MusicArtistAvatar, error) {
+	var avatar MusicArtistAvatar
+	err := r.db.QueryRowContext(ctx, `SELECT path, hash, retry_after FROM music_artist_avatars WHERE name = ?`, name).
+		Scan(&avatar.Path, &avatar.Hash, &avatar.RetryAfter)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return avatar, err
 }
 
 func (r *Repo) MusicArtistAvatar(ctx context.Context, name string, sourceIDs []int64) (MusicArtistAvatar, error) {

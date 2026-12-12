@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/url"
 	"regexp"
+	"strings"
 	"time"
 
 	"croon/server/internal/catalog"
@@ -16,6 +18,15 @@ import (
 const qqArtistAvatarPrefix = "https://y.gtimg.cn/music/photo_new/T001R300x300M000"
 
 var qqArtistAvatarURL = regexp.MustCompile(`^https://y\.gtimg\.cn/music/photo_new/T001R300x300M000[A-Za-z0-9]{1,48}\.jpg$`)
+var artistAvatarCreditSeparator = regexp.MustCompile(`\s+_\s+|\s+&\s+|[＆、]`)
+
+func firstAvatarArtist(name string) string {
+	parts := artistAvatarCreditSeparator.Split(html.UnescapeString(name), 2)
+	if len(parts) == 2 && strings.TrimSpace(parts[0]) != "" && strings.TrimSpace(parts[1]) != "" {
+		return strings.TrimSpace(parts[0])
+	}
+	return name
+}
 
 type qqAvatarSearch struct {
 	Code int `json:"code"`
@@ -79,7 +90,7 @@ func lookupQQArtistAvatar(ctx context.Context, artist string) (string, error) {
 }
 
 func (s *Server) resolveMusicArtistAvatar(ctx context.Context, artist, avatarURL string) (catalog.MusicArtistAvatar, error) {
-	avatar, err := s.catalog.MusicArtistAvatar(ctx, artist, nil)
+	avatar, err := s.catalog.StoredMusicArtistAvatar(ctx, artist)
 	if err != nil || avatar.Path != "" || len(artist) > 320 {
 		return avatar, err
 	}
@@ -90,7 +101,7 @@ func (s *Server) resolveMusicArtistAvatar(ctx context.Context, artist, avatarURL
 	if current, exists := s.artistAvatarDownloads.LoadOrStore(artist, done); exists {
 		select {
 		case <-current.(chan struct{}):
-			return s.catalog.MusicArtistAvatar(ctx, artist, nil)
+			return s.catalog.StoredMusicArtistAvatar(ctx, artist)
 		case <-ctx.Done():
 			return avatar, ctx.Err()
 		}
