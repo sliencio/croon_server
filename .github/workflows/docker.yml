@@ -147,9 +147,14 @@ jobs:
   export:
     if: github.event_name == 'workflow_dispatch' && inputs.export_version != ''
     strategy:
+      fail-fast: false
       matrix:
-        arch: [amd64, arm64]
-    runs-on: ubuntu-latest
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     permissions:
       contents: write
       packages: read
@@ -171,11 +176,20 @@ jobs:
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           gh release view "$TAG" --json isDraft --jq '.isDraft' | grep -qx false
           version="${TAG#v}"
+          archive="croon-server_${version}_linux_${ARCH}.tar.gz"
+          assets="$(gh release view "$TAG" --json assets --jq '.assets[].name')"
+          if grep -Fxq "$archive" <<< "$assets" && grep -Fxq "$archive.sha256" <<< "$assets"; then
+            echo "离线镜像和校验文件已上传：$archive"
+            exit 0
+          fi
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/croon-server:$version"
           docker pull --platform "linux/$ARCH" "$image"
-          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")" = "linux/$ARCH"
-          archive="croon-server_${version}_linux_${ARCH}.tar.gz"
-          docker image save "$image" | gzip -1 > "$archive"
+          platform="$(docker image inspect --platform "linux/$ARCH" --format '{{.Os}}/{{.Architecture}}' "$image")"
+          if [ "$platform" != "linux/$ARCH" ]; then
+            echo "::error::镜像架构应为 linux/$ARCH，实际为 $platform"
+            exit 1
+          fi
+          docker image save --platform "linux/$ARCH" "$image" | gzip -1 > "$archive"
           gzip -t "$archive"
           sha256sum "$archive" > "$archive.sha256"
-          gh release upload "$TAG" "$archive" "$archive.sha256"
+          gh release upload "$TAG" "$archive" "$archive.sha256" --clobber
