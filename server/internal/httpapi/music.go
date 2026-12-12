@@ -62,6 +62,23 @@ func viewSong(s catalog.Song) songView {
 	}
 }
 
+func (s *Server) musicRevision(w http.ResponseWriter, r *http.Request) {
+	s.scrapeMu.Lock()
+	batch := s.scrapeBatches[catalog.ContentMusic]
+	s.scrapeMu.Unlock()
+	running := false
+	if batch != nil {
+		batch.mu.Lock()
+		running = batch.status.Running
+		batch.mu.Unlock()
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{
+		"revision": s.musicLibraryRevision.Load(),
+		"running":  running,
+	})
+}
+
 func (s *Server) listMusicArtists(w http.ResponseWriter, r *http.Request) {
 	p, _ := auth.FromContext(r.Context())
 	limit := clamp(queryInt(r, "limit", 100), 1, 200)

@@ -166,7 +166,7 @@ async function api(path, opts = {}) {
       const data = await res.json();
       if (data && data.error && data.error.message) msg = data.error.message;
     } catch (_) { /* 非 JSON 响应 */ }
-    throw new Error(msg);
+    throw Object.assign(new Error(msg), { status: res.status });
   }
   if (res.status === 204) return null;
 
@@ -215,6 +215,8 @@ function logout() {
   musicLibraryAbort?.abort();
   musicSongsSnapshot = null;
   musicSourcesSnapshot = null;
+  musicLibraryRevision = null;
+  musicRevisionAvailable = true;
   closePodcastPlayback();
   clearSleepTimer();
   $('#sleep-dialog')?.close();
@@ -314,7 +316,8 @@ function showView(name, params = {}) {
   $('#book-layout').hidden = name !== 'shelf' || state.contentType !== 'audiobook' || Boolean(params.series);
   syncBookLayoutButton();
   // 回到媒体库时把输入框回填成当前内容类型正在用的搜索词。
-  if (name === 'shelf') {
+  if (name === 'shelf' &&
+      (document.activeElement !== search || previousView !== name || currentRoute?.type !== state.contentType)) {
     search.value = (state.contentType === 'music' ? state.musicQuery : state.shelfQuery) || '';
   } else if (name === 'podcasts') {
     search.value = podcastQuery || '';
@@ -353,7 +356,7 @@ async function restoreRoute(route) {
     if (state.contentType === 'music') state.musicSource = route.source || '';
     if (route.view === 'detail') await openWork(route.id);
     else if (route.view === 'shelf') {
-      if (route.album) await openMusicAlbum(route.album);
+      if (route.album) await openMusicAlbum(route.album, null, route.albumFrom);
       else if (route.series) {
         state.collections = (await api('/collections')).collections;
         await openSeries(route.series);
@@ -484,12 +487,12 @@ document.addEventListener('click', event => {
 
 async function listAll(path, key, params = {}, signal) {
   const result = [];
-  for (let offset = 0; ; offset += 200) {
-    const query = new URLSearchParams({ ...params, limit: '200', offset: String(offset) });
+  while (true) {
+    const query = new URLSearchParams({ ...params, limit: '200', offset: String(result.length) });
     const data = await api(`${path}?${query}`, { signal });
     const rows = data[key] || [];
     result.push(...rows);
-    if (rows.length < 200 || result.length >= data.total) return result;
+    if (!rows.length || (data.total == null ? rows.length < 200 : result.length >= data.total)) return result;
   }
 }
 
@@ -659,6 +662,59 @@ async function loadShelf({ navigate = true, q = navigate ? '' : state.shelfQuery
 
 let musicLibraryRequest = 0, musicLibraryAbort;
 let musicSongsSnapshot = null, musicSourcesSnapshot = null;
+let musicLibraryRevision = null, musicRevisionAvailable = true;
+let checkingMusicRevision = false, musicLibraryLoading = false;
+
+async function refreshMusicLibraryIfChanged(force = false) {
+  const route = currentRoute;
+  if (!state.token || document.hidden || state.contentType !== 'music' ||
+      route?.view !== 'shelf' || route.type !== 'music' ||
+      checkingMusicRevision || musicLibraryLoading ||
+      (!musicRevisionAvailable && !force) ||
+      $('#view-shelf .song-list.is-selecting')) return;
+  const request = musicLibraryRequest;
+  const token = state.token;
+  checkingMusicRevision = true;
+  try {
+    let revision;
+    if (musicRevisionAvailable) {
+      try {
+        const data = await api('/music/revision');
+        if (data.running && !force) return;
+        revision = data.revision;
+      } catch (error) {
+        if (error.status !== 404) throw error;
+        if (state.token !== token) return;
+        musicRevisionAvailable = false;
+        if (!force) return;
+      }
+    }
+    if (state.token !== token || currentRoute !== route || request !== musicLibraryRequest ||
+        $('#view-shelf .song-list.is-selecting')) return;
+    if (!force && (revision == null || musicLibraryRevision === revision)) return;
+    if (!force && musicLibraryRevision === null && revision === 0) {
+      musicLibraryRevision = revision;
+      return;
+    }
+    musicSongsSnapshot = null;
+    const openAlbum = $('#view-shelf .artist-album[open]')?.dataset.albumKey;
+    if (route.musicPlaylist) await openMusicPlaylist(route.musicPlaylist, route);
+    else if (route.album) await openMusicAlbum(route.album, route);
+    else await loadMusicLibrary(route.tab, route.artist ?? null, false, route.artistView, openAlbum);
+    if (state.token === token) {
+      musicLibraryRevision = revision;
+      const playback = displayedPlayback();
+      if (playback?.work.content_type === 'music') {
+        loadPlayingSongMetadata(playback, playback.tracks[playback.index], true);
+      }
+    }
+  } catch (_) {
+    // Keep the visible list when the connection is temporarily unavailable.
+  } finally {
+    checkingMusicRevision = false;
+  }
+}
+setInterval(refreshMusicLibraryIfChanged, 5000);
 
 function bindSearch(input, update, delay) {
   let timer;
@@ -687,7 +743,7 @@ function bindSearch(input, update, delay) {
   return cancel;
 }
 
-async function loadMusicLibrary(tab = state.musicTab || 'songs', artist = null, reuse = false, artistView = 'songs') {
+async function loadMusicLibrary(tab = state.musicTab || 'songs', artist = null, reuse = false, artistView = 'songs', openAlbum = null) {
   if (tab === 'albums') {
     tab = artist === null ? 'artists' : 'songs';
     artistView = 'albums';
@@ -695,14 +751,17 @@ async function loadMusicLibrary(tab = state.musicTab || 'songs', artist = null, 
   musicLibraryAbort?.abort();
   const controller = new AbortController();
   musicLibraryAbort = controller;
+  musicLibraryLoading = true;
   try {
-    await renderMusicLibrary(tab, artist, reuse, controller.signal, artistView);
+    await renderMusicLibrary(tab, artist, reuse, controller.signal, artistView, openAlbum);
   } catch (error) {
     if (!controller.signal.aborted) throw error;
+  } finally {
+    if (musicLibraryAbort === controller) musicLibraryLoading = false;
   }
 }
 
-async function renderMusicLibrary(tab, artist, reuse, signal, artistView) {
+async function renderMusicLibrary(tab, artist, reuse, signal, artistView, openAlbum) {
   const artistDetail = tab === 'songs' && artist !== null;
   state.musicTab = artistDetail ? 'artists' : tab;
   const request = ++musicLibraryRequest;
@@ -780,12 +839,13 @@ async function renderMusicLibrary(tab, artist, reuse, signal, artistView) {
     view.value = artistView === 'albums' ? 'albums' : 'songs';
     const renderArtistView = () => {
       if (!data.length) host.innerHTML = `<p class="empty compact-empty">${htmlText("暂无内容")}</p>`;
-      else if (view.value === 'albums') renderArtistAlbums(host, data, source, signal, albumTracks);
+      else if (view.value === 'albums') renderArtistAlbums(host, data, source, signal, albumTracks, openAlbum);
       else {
         host.innerHTML = songsHTML(data);
         bindSongs(host, data);
       }
       showView('shelf', {tab, artist, artistView: view.value, q, source});
+      openAlbum = null;
     };
     view.addEventListener('change', renderArtistView);
     renderArtistView();
@@ -803,8 +863,9 @@ async function renderMusicLibrary(tab, artist, reuse, signal, artistView) {
   }));
 }
 
-async function openMusicPlaylist(id) {
+async function openMusicPlaylist(id, expectedRoute) {
   const list = await api('/playlists/' + id);
+  if (expectedRoute && currentRoute !== expectedRoute) return;
   const songs = list.songs || [];
   const root = $('#music-content');
   root.innerHTML = `<div class="section-heading"><h2>${esc(list.playlist.title)}</h2><button id="back-playlists">${htmlText("返回歌单")}</button></div>
@@ -815,10 +876,13 @@ async function openMusicPlaylist(id) {
   showView('shelf', { tab: 'playlists', musicPlaylist: id, source: state.musicSource });
 }
 
-async function openMusicAlbum(song) {
+async function openMusicAlbum(song, expectedRoute, savedPreviousRoute) {
   const album = { album_key: song.album_key || '', work_id: song.work_id, album_title: song.album_title };
-  const from = currentRoute?.view === 'shelf' && !currentRoute.album ? currentRoute : null;
+  const from = savedPreviousRoute ?? (currentRoute?.view === 'shelf'
+    ? currentRoute.album ? currentRoute.albumFrom : currentRoute
+    : null);
   const visible = await loadMusicAlbumSongs(album, state.musicSource);
+  if (expectedRoute && currentRoute !== expectedRoute) return;
   const first = visible[0];
   const cover = visible.find(row => row.cover_path) || first;
   const root = $('#view-shelf');
@@ -832,7 +896,7 @@ async function openMusicAlbum(song) {
   $('#back-albums', root).onclick = () => loadMusicLibrary(from?.tab || 'songs', from?.artist ?? null, true, from?.artistView).catch(ex => toast(ex.message));
   $('#open-album-source', root).onclick = () => openWork(album.work_id);
   bindSongs(root, visible);
-  showView('shelf', { album, source: state.musicSource });
+  showView('shelf', { album, albumFrom: from, source: state.musicSource });
 }
 
 async function loadMusicAlbumSongs(album, source, signal) {
@@ -847,7 +911,7 @@ function groupMusicAlbums(songs) {
   const albums = new Map();
   for (const song of songs) {
     const key = song.album_key || 'directory:' + song.work_id;
-    if (!albums.has(key)) albums.set(key, { title: song.album_title, artist: song.album_artist || song.artist, songs: [] });
+    if (!albums.has(key)) albums.set(key, { key, title: song.album_title, artist: song.album_artist || song.artist, songs: [] });
     albums.get(key).songs.push(song);
   }
   return [...albums.values()].map((album, index) => ({ ...album, index }));
@@ -864,11 +928,11 @@ function coverQuery(hash) {
   return hash ? `?${token}&v=${encodeURIComponent(hash)}` : `?${token}`;
 }
 
-function renderArtistAlbums(root, songs, source, signal, cache) {
+function renderArtistAlbums(root, songs, source, signal, cache, openAlbum) {
   const albums = groupMusicAlbums(songs);
   root.innerHTML = albums.map(album => {
     const cover = album.songs.find(song => song.cover_path) || album.songs[0];
-    return `<details class="artist-album" name="artist-albums">
+    return `<details class="artist-album" name="artist-albums" data-album-key="${esc(album.key)}">
       <summary>
         ${songCoverHTML(cover, 'cover artist-album-cover', 'span')}
         <span class="artist-card-info"><strong>${esc(album.title || tr("未知专辑"))}</strong>
@@ -904,6 +968,7 @@ function renderArtistAlbums(root, songs, source, signal, cache) {
       for (const other of rows) if (other !== row) other.open = false;
       void load();
     });
+    if (row.dataset.albumKey === openAlbum) row.open = true;
   });
 }
 
@@ -2210,6 +2275,7 @@ function showPendingPlayback(request, presentation) {
   if (presentation.work.content_type === 'music') {
     loadPlayingSongMetadata(presentation, presentation.tracks[presentation.index]);
   }
+  highlightCurrentSong();
   updateHomePlayback();
   if (nowPlaying.open) updateNowPlaying();
 }
@@ -2229,6 +2295,7 @@ function restorePlaybackPresentation() {
     $('#player').hidden = true;
     if (nowPlaying.open) nowPlaying.close();
   }
+  highlightCurrentSong();
   updateHomePlayback();
   updateNowPlaying();
 }
@@ -2293,19 +2360,26 @@ function renderPlayerDetails(playback) {
   title.title = title.textContent;
 }
 
-function loadPlayingSongMetadata(playback, track) {
-  if (playback.musicMetadata?.id === track.id) return;
-  const request = {id: track.id, data: null};
+function loadPlayingSongMetadata(playback, track, refresh = false) {
+  const previous = playback.musicMetadata?.id === track.id ? playback.musicMetadata : null;
+  if (previous && !refresh) return;
+  const request = {id: track.id, data: previous?.data ?? null};
   playback.musicMetadata = request;
   api('/tracks/' + track.id + '/music-metadata').then(metadata => {
     request.data = metadata;
     const visible = displayedPlayback();
     if (visible?.musicMetadata !== request) return;
     renderPlayerDetails(visible);
+    if (metadata.cover_path) {
+      const artwork = songCoverHTML(playingSong(visible), 'cover song-cover', 'span');
+      for (const cover of $$('[data-song-id="' + track.id + '"] .song-cover')) {
+        if (cover.outerHTML !== artwork) cover.outerHTML = artwork;
+      }
+    }
     updateHomePlayback();
     if (nowPlaying.open) renderNowPlaying();
   }).catch(() => {
-    if (displayedPlayback()?.musicMetadata === request) displayedPlayback().musicMetadata = null;
+    if (displayedPlayback()?.musicMetadata === request) displayedPlayback().musicMetadata = previous;
   });
 }
 
@@ -2394,8 +2468,8 @@ function highlightTrack(index) {
 }
 
 function highlightCurrentSong(root = document) {
-  const playback = state.playback;
-  const id = !podcastPlayback && !audio.ended && playback?.work.content_type === 'music'
+  const playback = displayedPlayback();
+  const id = !podcastPlayback && (pendingPresentation || !audio.ended) && playback?.work.content_type === 'music'
     ? playback.tracks[playback.index]?.id : null;
   $$('[data-song-id]', root).forEach(row => {
     const current = id === Number(row.dataset.songId);
@@ -3570,7 +3644,7 @@ async function refreshScrapeBatches() {
     if (musicWasRunning && !scrapeBatches.get('music')?.running &&
         currentRoute?.view === 'shelf' && currentRoute.type === 'music' &&
         currentRoute.tab && !currentRoute.musicPlaylist) {
-      await loadMusicLibrary(currentRoute.tab, currentRoute.artist, false, currentRoute.artistView).catch(ex => toast(ex.message));
+      await refreshMusicLibraryIfChanged(true);
     }
   } catch (ex) {
     if (refreshID !== scrapeRefreshID) return;

@@ -321,6 +321,7 @@ func (s *Server) scrapeMusic(ctx context.Context, track catalog.Track, work cata
 		}
 	}
 	album := firstMusicValue(m.AlbumTitle, previous.AlbumTitle)
+	s.musicLibraryRevision.Add(1)
 	logger.Info("歌曲刮削成功", "plugins", sources, "album", album)
 	return musicScrapeResult{Matched: true, Plugin: sources[0], Sources: sources, Album: album, Failures: failures}, nil
 }
