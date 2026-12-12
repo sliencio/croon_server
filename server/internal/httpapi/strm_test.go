@@ -71,6 +71,9 @@ func TestStrmResolvesLocalTarget(t *testing.T) {
 	}
 
 	_, trackID := seedStrmLibrary(t, h, token, audioPath)
+	if resp := h.doJSON(t, http.MethodGet, "/tracks/"+itoa(trackID)+"/strm-target", nil, token); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("local target must not be disclosed: %d", resp.StatusCode)
+	}
 
 	resp := h.doJSON(t, http.MethodGet, "/tracks/"+itoa(trackID)+"/audio", nil, token)
 	if resp.StatusCode != http.StatusOK {
@@ -99,6 +102,24 @@ func TestStrmResolvesLocalTarget(t *testing.T) {
 	n, _ = rangeResp.Body.Read(part)
 	if string(part[:n]) != "2345" {
 		t.Fatalf("range body = %q", part[:n])
+	}
+}
+
+func TestStrmReturnsRemoteTargetToAuthorizedClient(t *testing.T) {
+	h := newHarness(t)
+	token := h.tokenFor(t, h.seedAdmin(t, "admin", "pw"))
+	const target = "https://media.example.test/song.mp3?key=example"
+	_, trackID := seedStrmLibrary(t, h, token, target)
+	path := "/tracks/" + itoa(trackID) + "/strm-target"
+	if resp := h.doJSON(t, http.MethodGet, path, nil, ""); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated target lookup: %d", resp.StatusCode)
+	}
+	reply := h.doJSON(t, http.MethodGet, path, nil, token)
+	if reply.StatusCode != http.StatusOK || reply.Header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("target status %d, headers %v", reply.StatusCode, reply.Header)
+	}
+	if got := decode[struct{ URL string }](t, reply); got.URL != target {
+		t.Fatalf("target = %q, want %q", got.URL, target)
 	}
 }
 

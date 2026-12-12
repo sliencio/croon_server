@@ -110,13 +110,7 @@
     <span id="p-dur">0:00</span>
   </div>
 
-  <select id="p-rate" title="倍速">
-    <option value="0.75">0.75×</option>
-    <option value="1" selected>1×</option>
-    <option value="1.25">1.25×</option>
-    <option value="1.5">1.5×</option>
-    <option value="2">2×</option>
-  </select>
+  <button id="p-rate" type="button" aria-label="倍速">1×</button>
 
   <button id="p-queue" class="ghost" title="查看播放队列">☷ <span>播放队列</span></button>
   <div class="player-volume">
@@ -161,9 +155,7 @@
         </div>
       </div>
       <div class="now-options">
-        <select id="now-rate" aria-label="倍速">
-          <option value="0.75">0.75×</option><option value="1">1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option>
-        </select>
+        <button id="now-rate" type="button" aria-label="倍速">1×</button>
         <button id="now-queue-button" aria-label="播放队列" aria-controls="now-content" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11m-16-12h.1m-.1 6h.1m-.1 6h.1"/></svg></button>
       </div>
     </div>
@@ -175,8 +167,23 @@
       </button>
       <h2 id="now-music-queue-title">播放队列</h2>
     </header>
+    <input id="now-music-queue-search" type="search" aria-label="搜索歌曲" placeholder="搜索歌曲">
     <div id="now-music-queue-list"></div>
   </dialog>
+</dialog>
+
+<dialog id="book-speed-dialog" class="modal" aria-labelledby="book-speed-heading">
+  <form method="dialog">
+    <h3 id="book-speed-heading">倍速</h3>
+    <div class="form-grid">
+      <label><span id="book-speed-label"></span><input id="book-speed" type="range" min="0.5" max="3" step="0.05"></label>
+      <label><span id="book-speed-max-label"></span><input id="book-speed-max" type="range" min="1" max="5" step="0.25"></label>
+    </div>
+    <div class="scrape-footer">
+      <button value="cancel" id="book-speed-cancel">取消</button>
+      <button value="save" id="book-speed-save" class="primary">保存</button>
+    </div>
+  </form>
 </dialog>
 
 <script src="messages.js"></script>

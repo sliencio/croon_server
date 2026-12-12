@@ -1864,13 +1864,13 @@ main {
 }
 #now-music-queue[open] {
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
   gap: clamp(8px, 2dvh, 20px);
   opacity: 1;
 }
 #now-music-queue::backdrop { background: transparent; }
 @starting-style { #now-music-queue[open] { opacity: 0; } }
-.now-queue-header, #now-music-queue-list {
+.now-queue-header, #now-music-queue-list, #now-music-queue-search {
   width: min(100%, 860px);
   min-width: 0;
   margin-inline: auto;

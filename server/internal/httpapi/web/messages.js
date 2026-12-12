@@ -1,6 +1,7 @@
 // Text catalogs keyed by the Simplified Chinese source message.
 const croonMessages = {
   "en": {
+    "最高倍速": "Maximum speed",
     "本地总时长": "Local duration",
     "确认新密码": "Confirm new password",
     "两次输入的密码不一致": "Passwords do not match",
@@ -511,6 +512,7 @@ const croonMessages = {
     "{0} 分钟": "{0} min",
   },
   "es": {
+    "最高倍速": "Velocidad máxima",
     "本地总时长": "Duración local",
     "确认新密码": "Confirmar la nueva contraseña",
     "两次输入的密码不一致": "Las contraseñas no coinciden",
@@ -951,6 +953,7 @@ const croonMessages = {
     "{0} 分钟": "{0} min",
   },
   "hi": {
+    "最高倍速": "अधिकतम गति",
     "本地总时长": "स्थानीय अवधि",
     "确认新密码": "नए पासवर्ड की पुष्टि करें",
     "两次输入的密码不一致": "पासवर्ड मेल नहीं खाते",
@@ -1391,6 +1394,7 @@ const croonMessages = {
     "{0} 分钟": "{0} मिनट",
   },
   "ar": {
+    "最高倍速": "السرعة القصوى",
     "本地总时长": "مدة الوسائط المحلية",
     "确认新密码": "تأكيد كلمة المرور الجديدة",
     "两次输入的密码不一致": "كلمتا المرور غير متطابقتين",
@@ -1831,6 +1835,7 @@ const croonMessages = {
     "{0} 分钟": "{0} دقيقة",
   },
   "fr": {
+    "最高倍速": "Vitesse maximale",
     "本地总时长": "Durée des médias locaux",
     "确认新密码": "Confirmer le nouveau mot de passe",
     "两次输入的密码不一致": "Les mots de passe ne correspondent pas",
@@ -2271,6 +2276,7 @@ const croonMessages = {
     "{0} 分钟": "{0} min",
   },
   "pt": {
+    "最高倍速": "Velocidade máxima",
     "本地总时长": "Duração da mídia local",
     "确认新密码": "Confirmar nova senha",
     "两次输入的密码不一致": "As senhas não coincidem",
@@ -2711,6 +2717,7 @@ const croonMessages = {
     "{0} 分钟": "{0} min",
   },
   "ru": {
+    "最高倍速": "Максимальная скорость",
     "本地总时长": "Длительность локальных файлов",
     "确认新密码": "Подтвердите новый пароль",
     "两次输入的密码不一致": "Пароли не совпадают",
@@ -3151,6 +3158,7 @@ const croonMessages = {
     "{0} 分钟": "{0} мин",
   },
   "ja": {
+    "最高倍速": "最大再生速度",
     "本地总时长": "ローカルの総再生時間",
     "确认新密码": "新しいパスワードを確認",
     "两次输入的密码不一致": "パスワードが一致しません",
@@ -3591,6 +3599,7 @@ const croonMessages = {
     "{0} 分钟": "{0}分",
   },
   "de": {
+    "最高倍速": "Maximale Geschwindigkeit",
     "本地总时长": "Dauer lokaler Medien",
     "确认新密码": "Neues Passwort bestätigen",
     "两次输入的密码不一致": "Die Passwörter stimmen nicht überein",
@@ -4031,6 +4040,7 @@ const croonMessages = {
     "{0} 分钟": "{0} Min.",
   },
   "zh-Hant": {
+    "最高倍速": "最高倍速",
     "本地总时长": "本機總時長",
     "确认新密码": "確認新密碼",
     "两次输入的密码不一致": "兩次輸入的密碼不一致",

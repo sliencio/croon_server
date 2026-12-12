@@ -121,6 +121,28 @@ func (s *Server) streamTrack(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, filepath.Base(track.FilePath), info.ModTime(), f)
 }
 
+func (s *Server) strmTarget(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	track, source, err := s.catalog.GetTrackWithSource(ctx, id)
+	p, _ := auth.FromContext(ctx)
+	path, isSTRM := strings.CutPrefix(track.FilePath, strmPrefix)
+	if err != nil || !isSTRM || !s.canAccessSource(ctx, p, source.ID) {
+		writeError(w, http.StatusNotFound, "not_found", "stream target is not available")
+		return
+	}
+	target, err := strm.Resolve(path)
+	if err != nil || !target.Remote {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]string{"url": target.Path})
+}
+
 // streamSTRM 每次播放都重新读 .strm 文件，所以链接过期后改文件即可生效。
 func (s *Server) streamSTRM(w http.ResponseWriter, r *http.Request, track catalog.Track) {
 	strmPath := strings.TrimPrefix(track.FilePath, strmPrefix)
