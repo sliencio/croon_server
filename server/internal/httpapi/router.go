@@ -299,6 +299,8 @@ func New(opts Options) http.Handler {
 	mux.HandleFunc("POST /plugins/official/install", s.requireAuth(requireAdmin(s.installOfficialPlugin)))
 	mux.HandleFunc("POST /plugins/official/install/stream", s.requireAuth(requireAdmin(s.installOfficialPluginStream)))
 	mux.HandleFunc("PATCH /plugins/{id}", s.requireAuth(requireAdmin(s.patchPlugin)))
+	mux.HandleFunc("GET /scrape/name-rules/{type}", s.requireAuth(requireAdmin(s.scrapeNameRules)))
+	mux.HandleFunc("PUT /scrape/name-rules/{type}", s.requireAuth(requireAdmin(s.scrapeNameRules)))
 	mux.HandleFunc("PUT /plugins/{id}/wasm", s.requireAuth(requireAdmin(s.replacePluginWasm)))
 	mux.HandleFunc("DELETE /plugins/{id}", s.requireAuth(requireAdmin(s.deletePlugin)))
 	mux.HandleFunc("POST /works/{id}/scrape", s.requireAuth(requireAdmin(s.scrapeWork)))

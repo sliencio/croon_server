@@ -3541,6 +3541,7 @@ async function loadPlugins() {
   root.innerHTML = `
     <div class="panel">
       <h2>${htmlText("刮削插件 {0}", (pluginHelpHTML()))}</h2>
+      <div class="row scrape-name-toolbar"><button type="button" data-scrape-name-rules>${htmlText("自定义匹配规则")}</button></div>
       <p class="muted">${htmlText("WASM 插件在服务端沙箱里执行；HTTP 插件是独立服务，实现 POST /scrape。\n        为有声书和音乐分别设置默认插件，详情页可选择其他适用插件。")}</p>
       <div class="row"><button data-scrape-all="audiobook" class="primary">${htmlText("刮削所有书籍")}</button><button data-scrape-all="music">${htmlText("一键刮削音乐")}</button></div>
       ${scrapeProgressHTML('audiobook')}
@@ -3598,6 +3599,7 @@ async function loadPlugins() {
   $$('[data-scrape-all]', root).forEach(button => {
     button.onclick = () => openBatchScrape(button.dataset.scrapeAll);
   });
+  $('[data-scrape-name-rules]', root).onclick = openScrapeNameRules;
   const openOfficial = $('[data-open-official]', root);
   if (openOfficial) {
     openOfficial.addEventListener('click', () => {
@@ -4330,6 +4332,187 @@ function openScrapeResults(work, result) {
 }
 
 // 官方插件改成弹窗列表：页面只留一个入口按钮，下载时在行内显示进度。
+function openScrapeNameRules() {
+  const back = showModal(`
+    <h3>${htmlText("自定义匹配规则")}</h3>
+    <div class="row">
+      <label for="name-rule-type">${htmlText("适用类型")}</label>
+      <select id="name-rule-type" disabled>
+        <option value="audiobook">${htmlText("有声书")}</option>
+        <option value="music">${htmlText("音乐")}</option>
+      </select>
+    </div>
+    <p class="muted">${htmlText("从上到下尝试规则。有声书匹配书名或文件夹名，音乐匹配不带扩展名的文件名。通配符可忽略任意文本，方块之间用固定文本分隔。")}</p>
+    <ol class="scrape-name-rules"></ol>
+    <p class="muted" data-name-rule-status role="status">${htmlText("加载中…")}</p>
+    <div class="row scrape-name-footer">
+      <button type="button" data-name-rule-add disabled>${htmlText("添加规则")}</button>
+      <span class="grow"></span>
+      <button type="button" data-name-rule-close>${htmlText("关闭")}</button>
+      <button type="button" class="primary" data-name-rule-save disabled>${htmlText("保存")}</button>
+    </div>
+  `, () => {});
+  back.querySelector('.modal').classList.add('scrape-name-modal');
+  const kind = $('#name-rule-type', back);
+  const list = $('.scrape-name-rules', back);
+  const status = $('[data-name-rule-status]', back);
+  const add = $('[data-name-rule-add]', back);
+  const save = $('[data-name-rule-save]', back);
+  const close = $('[data-name-rule-close]', back);
+  const rules = {};
+  const dirty = new Set();
+  let dragged = null;
+  let saving = false;
+  let ready = false;
+  const labels = {author: "作者", narrator: "演播者", artist: "歌手", literal: "分隔文本", wildcard: "通配符"};
+
+  function updateButtons() {
+    kind.disabled = !ready || saving;
+    add.disabled = !ready || saving || rules[kind.value].length >= 20;
+    save.disabled = !ready || saving || dirty.size === 0;
+    close.disabled = saving;
+  }
+
+  function changed() {
+    dirty.add(kind.value);
+    status.textContent = '';
+    updateButtons();
+  }
+
+  function move(from, to) {
+    if (from === to || from == null || to < 0 || to >= rules[kind.value].length) return;
+    const rows = rules[kind.value];
+    rows.splice(to, 0, rows.splice(from, 1)[0]);
+    changed();
+    render();
+  }
+
+  function render() {
+    const rows = rules[kind.value];
+    const title = kind.value === 'music' ? "歌名" : "书名";
+    const choices = kind.value === 'music' ? ['title', 'artist'] : ['title', 'author', 'narrator'];
+    choices.push('literal', 'wildcard');
+    const label = block => block === 'title' ? title : labels[block];
+    list.innerHTML = rows.map((row, index) => `
+      <li class="scrape-name-rule" data-rule="${index}">
+        <div class="scrape-name-heading">
+          <span class="scrape-name-grip" draggable="${!saving}" title="${htmlText("拖拽调整优先级")}" aria-hidden="true">⠿</span>
+          <div class="scrape-name-blocks">
+            ${row.map((block, i) => `<span class="scrape-name-block">
+              ${block.kind === 'literal'
+                ? `<input data-literal="${i}" aria-label="${htmlText("分隔文本")}" maxlength="80" value="${esc(block.text ?? '')}"${saving ? ' disabled' : ''}>`
+                : htmlText(label(block.kind))}
+              <button type="button" data-remove-block="${i}" aria-label="${htmlText("删除方块")}"${saving ? ' disabled' : ''}>×</button>
+            </span>`).join('')}
+          </div>
+          <div class="scrape-name-order">
+            <button type="button" data-rule-up aria-label="${htmlText("上移")}"${saving || index === 0 ? ' disabled' : ''}>↑</button>
+            <button type="button" data-rule-down aria-label="${htmlText("下移")}"${saving || index === rows.length - 1 ? ' disabled' : ''}>↓</button>
+          </div>
+        </div>
+        <div class="row scrape-name-actions">
+          <select data-add-block aria-label="${htmlText("添加方块")}"${saving || row.length >= 24 ? ' disabled' : ''}>
+            <option value="">${htmlText("添加方块")}</option>
+            ${choices.filter(choice => !['title', 'author', 'narrator'].includes(choice) || !row.some(block => block.kind === choice))
+              .map(choice => `<option value="${choice}">${htmlText(label(choice))}</option>`).join('')}
+          </select>
+          <button type="button" data-remove-rule${saving ? ' disabled' : ''}>${htmlText("删除规则")}</button>
+        </div>
+      </li>`).join('');
+
+    $$('[data-rule]', list).forEach((item, index) => {
+      const row = rows[index];
+      const grip = $('.scrape-name-grip', item);
+      grip.ondragstart = (event) => {
+        dragged = index;
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData('text/plain', String(index));
+      };
+      grip.ondragend = () => { dragged = null; };
+      item.ondragover = (event) => {
+        if (dragged != null && !saving) {
+          event.preventDefault();
+          event.dataTransfer.dropEffect = 'move';
+        }
+      };
+      item.ondrop = (event) => {
+        if (dragged == null || saving) return;
+        event.preventDefault();
+        move(dragged, index);
+        dragged = null;
+      };
+      $('[data-rule-up]', item).onclick = () => move(index, index - 1);
+      $('[data-rule-down]', item).onclick = () => move(index, index + 1);
+      $('[data-remove-rule]', item).onclick = () => {
+        rows.splice(index, 1);
+        changed();
+        render();
+      };
+      $('[data-add-block]', item).onchange = (event) => {
+        const block = event.target.value;
+        if (!block) return;
+        row.push(block === 'literal' ? {kind: block, text: ' - '} : {kind: block});
+        changed();
+        render();
+        if (block === 'literal') $(`[data-rule="${index}"] [data-literal="${row.length - 1}"]`, list)?.select();
+      };
+      $$('[data-remove-block]', item).forEach(button => {
+        button.onclick = () => {
+          row.splice(Number(button.dataset.removeBlock), 1);
+          changed();
+          render();
+        };
+      });
+      $$('[data-literal]', item).forEach(input => {
+        input.oninput = () => {
+          row[Number(input.dataset.literal)].text = input.value;
+          changed();
+        };
+      });
+    });
+    updateButtons();
+  }
+
+  kind.onchange = () => {
+    dragged = null;
+    status.textContent = '';
+    render();
+  };
+  add.onclick = () => {
+    rules[kind.value].push([{kind: 'title'}]);
+    changed();
+    render();
+  };
+  close.onclick = () => back.remove();
+  save.onclick = async () => {
+    saving = true;
+    render();
+    try {
+      for (const type of dirty) {
+        kind.value = type;
+        render();
+        await api('/scrape/name-rules/' + type, {method: 'PUT', body: {rules: rules[type]}});
+        dirty.delete(type);
+      }
+      back.remove();
+      toast(tr("匹配规则已保存"));
+    } catch (ex) {
+      status.textContent = ex.message;
+    } finally {
+      saving = false;
+      if (back.isConnected) render();
+    }
+  };
+  Promise.all(['audiobook', 'music'].map(async (type) => {
+    rules[type] = (await api('/scrape/name-rules/' + type)).rules;
+  })).then(() => {
+    if (!back.isConnected) return;
+    ready = true;
+    status.textContent = '';
+    render();
+  }).catch(ex => { status.textContent = ex.message; });
+}
+
 function openOfficialDialog(entries, installed, repo) {
   const rows = entries.length === 0
     ? `<p class="empty">${htmlText("没有可用的官方插件")}</p>`

@@ -327,8 +327,13 @@ func (s *Server) scrapeWork(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	rules, ok := s.readScrapeNameRules(w, r, work.ContentType)
+	if !ok {
+		return
+	}
+	request.nameRules = rules
 	providers := workScrapePlugins(plugins, work.ContentType, request)
-	candidates, failures := s.scrapeWorkCandidates(ctx, work, providers, request)
+	candidates, failures, _ := s.scrapeWorkCandidates(ctx, work, providers, request)
 	if work.ContentType == catalog.ContentAudiobook && len(providers) > 0 && len(candidates) == 0 && ctx.Err() == nil {
 		reason := scrapeFailureReason("没有匹配的有声书", failures, nil)
 		if err := s.recordScrapeResult(ctx, catalog.ScrapeTarget{WorkID: work.ID}, reason); err != nil {
@@ -340,8 +345,9 @@ func (s *Server) scrapeWork(w http.ResponseWriter, r *http.Request) {
 }
 
 type scrapeOptions struct {
-	PluginID int64 `json:"plugin_id"`
-	Fallback bool  `json:"fallback"`
+	PluginID  int64 `json:"plugin_id"`
+	Fallback  bool  `json:"fallback"`
+	nameRules []compiledScrapeNameRule
 }
 
 func workScrapePlugins(plugins []catalog.Plugin, contentType string, request scrapeOptions) []catalog.Plugin {
@@ -363,7 +369,7 @@ func workScrapePlugins(plugins []catalog.Plugin, contentType string, request scr
 	return sources
 }
 
-func (s *Server) scrapeWorkCandidates(ctx context.Context, work catalog.Work, sources []catalog.Plugin, request scrapeOptions) ([]plugin.Candidate, []string) {
+func (s *Server) scrapeWorkCandidates(ctx context.Context, work catalog.Work, sources []catalog.Plugin, request scrapeOptions) ([]plugin.Candidate, []string, *plugin.Query) {
 	s.logger.Info("开始刮削", "category", "plugin", "work_id", work.ID, "title", work.Title)
 	failures := []string{}
 	if len(sources) == 0 {
@@ -371,18 +377,34 @@ func (s *Server) scrapeWorkCandidates(ctx context.Context, work catalog.Work, so
 		s.logger.Warn("刮削失败：没有适用的已启用插件", "category", "plugin", "work_id", work.ID, "title", work.Title)
 	}
 	candidates := []plugin.Candidate{}
-	for _, p := range sources {
-		if ctx.Err() != nil {
-			break
-		}
-		src := plugin.Source{Plugin: p}
-		if p.Kind == catalog.PluginKindWasm {
-			bin, err := s.pluginWasm(ctx, p.ID)
+	for _, query := range workScrapeNameQueries(work, request.nameRules) {
+		for _, p := range sources {
+			if ctx.Err() != nil {
+				break
+			}
+			matches, err := s.scrapeNamedWork(ctx, work, p, query)
 			if err != nil {
 				failures = append(failures, p.Name+": "+err.Error())
 				continue
 			}
-			src.Wasm = bin
+			candidates = append(candidates, matches...)
+			if request.PluginID != 0 && request.Fallback && len(matches) > 0 {
+				break
+			}
+		}
+		if len(candidates) > 0 {
+			s.logger.Info("自定义规则找到刮削候选", "category", "plugin", "work_id", work.ID, "title", work.Title, "query_title", query.Title, "candidates", len(candidates))
+			return candidates, failures, &query
+		}
+	}
+	for _, p := range sources {
+		if ctx.Err() != nil {
+			break
+		}
+		src, err := s.workScrapeSource(ctx, p)
+		if err != nil {
+			failures = append(failures, p.Name+": "+err.Error())
+			continue
 		}
 		queries := []string{work.Title}
 		if key := scrapeTitleKey(work.Title); key != "" && !strings.EqualFold(key, strings.TrimSpace(work.Title)) {
@@ -455,7 +477,63 @@ func (s *Server) scrapeWorkCandidates(ctx context.Context, work catalog.Work, so
 		s.logger.Info("刮削完成：找到候选", "category", "plugin", "work_id", work.ID, "title", work.Title, "candidates", len(candidates))
 	}
 
-	return candidates, failures
+	return candidates, failures, nil
+}
+
+func (s *Server) scrapeNamedWork(ctx context.Context, work catalog.Work, p catalog.Plugin, query plugin.Query) ([]plugin.Candidate, error) {
+	source, err := s.workScrapeSource(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	author := query.Author
+	if author == "" {
+		query.Author = work.Author
+	}
+	items, err := s.plugins.ScrapeSource(ctx, source, query)
+	s.catalog.TouchPlugin(ctx, p.ID)
+	if err != nil {
+		return nil, err
+	}
+	var matches []plugin.Candidate
+	for _, item := range items {
+		if sameScrapeTitle(query.Title, item.Title) && matchesNameCredit(author, item.Author) &&
+			matchesNameCredit(query.Narrator, item.Narrator) {
+			matches = append(matches, item)
+		}
+	}
+	if len(matches) == 0 && query.Narrator != "" && supportsAudiobookCreditLookup(p) {
+		work.Author = query.Author
+		item, err := s.scrapeAudiobookByCredit(ctx, work, p, query.Title, query.Narrator)
+		if err != nil {
+			return nil, err
+		}
+		if item != nil && matchesNameCredit(author, item.Author) {
+			matches = append(matches, *item)
+		}
+	}
+	return matches, nil
+}
+
+func matchesNameCredit(wanted, actual string) bool {
+	return wanted == "" || similarScrapeCredit(normalizeScrapeScore(wanted), normalizeScrapeScore(actual))
+}
+
+func matchesNamedWorkTitle(work catalog.Work, title string, rules []compiledScrapeNameRule) bool {
+	for _, query := range workScrapeNameQueries(work, rules) {
+		if sameScrapeTitle(query.Title, title) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) workScrapeSource(ctx context.Context, p catalog.Plugin) (plugin.Source, error) {
+	source := plugin.Source{Plugin: p}
+	var err error
+	if p.Kind == catalog.PluginKindWasm {
+		source.Wasm, err = s.pluginWasm(ctx, p.ID)
+	}
+	return source, err
 }
 
 func supportsAudiobookCreditLookup(p catalog.Plugin) bool {
@@ -482,11 +560,12 @@ func (s *Server) scrapeAudiobookByCredit(ctx context.Context, work catalog.Work,
 }
 
 type scrapeWorkUpdate struct {
-	Title    string `json:"title"`
-	Author   string `json:"author"`
-	Narrator string `json:"narrator"`
-	Summary  string `json:"summary"`
-	CoverURL string `json:"cover_url"`
+	Title           string `json:"title"`
+	Author          string `json:"author"`
+	Narrator        string `json:"narrator"`
+	Summary         string `json:"summary"`
+	CoverURL        string `json:"cover_url"`
+	ReplaceMetadata bool   `json:"replace_metadata"`
 }
 
 func (s *Server) applyScrape(w http.ResponseWriter, r *http.Request) {
@@ -508,8 +587,14 @@ func (s *Server) applyScrape(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !sameScrapeTitle(work.Title, body.Title) {
-		writeError(w, 400, "title_mismatch", "candidate title does not match work")
-		return
+		rules, ok := s.readScrapeNameRules(w, r, work.ContentType)
+		if !ok {
+			return
+		}
+		if !matchesNamedWorkTitle(work, body.Title, rules) {
+			writeError(w, 400, "title_mismatch", "candidate title does not match work")
+			return
+		}
 	}
 	ctx := r.Context()
 	updated, err := s.applyWorkScrape(ctx, work, body)
@@ -537,13 +622,13 @@ func (e *scrapeCoverError) Error() string { return "could not download cover: " 
 
 func (s *Server) applyWorkScrape(ctx context.Context, work catalog.Work, body scrapeWorkUpdate) (catalog.Work, error) {
 	patch := catalog.WorkPatch{}
-	if strings.TrimSpace(work.Author) == "" && strings.TrimSpace(body.Author) != "" {
+	if (body.ReplaceMetadata || strings.TrimSpace(work.Author) == "") && strings.TrimSpace(body.Author) != "" {
 		patch.Author = &body.Author
 	}
-	if strings.TrimSpace(work.Narrator) == "" && strings.TrimSpace(body.Narrator) != "" {
+	if (body.ReplaceMetadata || strings.TrimSpace(work.Narrator) == "") && strings.TrimSpace(body.Narrator) != "" {
 		patch.Narrator = &body.Narrator
 	}
-	if strings.TrimSpace(work.Summary) == "" && strings.TrimSpace(body.Summary) != "" {
+	if (body.ReplaceMetadata || strings.TrimSpace(work.Summary) == "") && strings.TrimSpace(body.Summary) != "" {
 		patch.Summary = &body.Summary
 	}
 	if body.CoverURL != "" {

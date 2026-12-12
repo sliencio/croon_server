@@ -171,6 +171,11 @@ func (s *Server) startScrapeBatch(w http.ResponseWriter, r *http.Request) {
 	} else {
 		providers = workScrapePlugins(enabled, contentType, req.scrapeOptions)
 	}
+	rules, ok := s.readScrapeNameRules(w, r, contentType)
+	if !ok {
+		return
+	}
+	req.nameRules = rules
 	s.scrapeMu.Lock()
 	defer s.scrapeMu.Unlock()
 	if batch := s.scrapeBatches[contentType]; batch != nil && batch.snapshot().Running {
@@ -308,7 +313,7 @@ func (s *Server) scrapeBatchItem(ctx context.Context, target catalog.ScrapeTarge
 		}
 		item.Title, item.File, item.Album = displayTrackTitle(track.FilePath, track.Title), filepath.Base(track.FilePath), work.Title
 		onTitle(item.Title)
-		result, err := s.scrapeMusic(ctx, track, work, providers)
+		result, err := s.scrapeMusic(ctx, track, work, providers, options.nameRules)
 		if result.Matched {
 			return item, scrapeMatched
 		}
@@ -321,7 +326,7 @@ func (s *Server) scrapeBatchItem(ctx context.Context, target catalog.ScrapeTarge
 
 	item.Title = work.Title
 	onTitle(item.Title)
-	candidates, failures := s.scrapeWorkCandidates(ctx, work, providers, options)
+	candidates, failures, custom := s.scrapeWorkCandidates(ctx, work, providers, options)
 	if len(candidates) == 0 {
 		item.Reason = scrapeFailureReason("没有匹配的有声书", failures, nil)
 		if len(failures) == 0 {
@@ -337,9 +342,19 @@ func (s *Server) scrapeBatchItem(ctx context.Context, target catalog.ScrapeTarge
 		item.Reason = err.Error()
 		return item, scrapeFailed
 	}
-	best := bestWorkScrapeCandidate(latest, candidates)
+	scoringWork := latest
+	if custom != nil {
+		scoringWork.Title = custom.Title
+		if custom.Author != "" {
+			scoringWork.Author = custom.Author
+		}
+		if custom.Narrator != "" {
+			scoringWork.Narrator = custom.Narrator
+		}
+	}
+	best := bestWorkScrapeCandidate(scoringWork, candidates)
 	title, credit := audiobookCompatibilityLookup(latest.Title, latest.Narrator)
-	if len(candidates) > 1 && title != strings.TrimSpace(latest.Title) &&
+	if custom == nil && len(candidates) > 1 && title != strings.TrimSpace(latest.Title) &&
 		!similarScrapeCredit(normalizeScrapeScore(best.Narrator), normalizeScrapeScore(credit)) {
 		for _, p := range providers {
 			if !supportsAudiobookCreditLookup(p) || !slices.ContainsFunc(candidates, func(c plugin.Candidate) bool { return c.Plugin == p.Name }) {
@@ -370,7 +385,7 @@ func (s *Server) scrapeBatchItem(ctx context.Context, target catalog.ScrapeTarge
 			break
 		}
 	}
-	if !sameScrapeTitle(latest.Title, best.Title) {
+	if !sameScrapeTitle(latest.Title, best.Title) && !(custom != nil && matchesNamedWorkTitle(latest, best.Title, options.nameRules)) {
 		item.Reason = "作品资料在刮削期间已更新"
 		return item, scrapeFailed
 	}
