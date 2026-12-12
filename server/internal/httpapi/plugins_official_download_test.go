@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -9,9 +10,62 @@ import (
 	"strings"
 	"testing"
 
+	"croon/server/internal/catalog"
 	"croon/server/internal/httpapi"
 	"croon/server/internal/wasmtest"
 )
+
+func TestOfficialPluginListShowsLatestStableVersionPerPlugin(t *testing.T) {
+	const book = "croon-audiobook-scraper"
+	const music = "croon-china-music-scraper"
+	github := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`[
+			{"tag_name":"v0.3.9","assets":[{"id":1,"name":"croon-audiobook-scraper.croonplugin","size":128}]},
+			{"tag_name":"v0.4.0","prerelease":true,"assets":[{"id":2,"name":"croon-audiobook-scraper.croonplugin","size":128}]},
+			{"tag_name":"v0.5.0","draft":true,"assets":[{"id":3,"name":"croon-china-music-scraper.croonplugin","size":128}]},
+			{"tag_name":"v0.3.10","assets":[{"id":4,"name":"croon-audiobook-scraper.croonplugin","size":128}]},
+			{"tag_name":"v0.3.8","assets":[
+				{"id":5,"name":"croon-audiobook-scraper.croonplugin","size":128},
+				{"id":6,"name":"croon-china-music-scraper.croonplugin","size":128}
+			]}
+		]`))
+	}))
+	defer github.Close()
+
+	h := newHarnessConfigured(t, func(opts *httpapi.Options) { opts.OfficialPluginAPI = github.URL })
+	token := h.tokenFor(t, h.seedAdmin(t, "admin", "pw"))
+	wasm := wasmtest.Static(`{"candidates":[]}`)
+	for _, p := range []struct{ id, kind, version string }{
+		{book, catalog.ContentAudiobook, "0.3.9"},
+		{music, catalog.ContentMusic, "v0.3.9"},
+	} {
+		if _, err := h.cat.CreateOfficialPlugin(context.Background(), p.id, wasm, "{}", p.kind, p.id, p.version); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	listed := decode[struct {
+		Releases []struct {
+			Tag    string `json:"tag"`
+			Assets []struct {
+				ID     string `json:"id"`
+				Update bool   `json:"update_available"`
+			} `json:"assets"`
+		} `json:"releases"`
+	}](t, h.doJSON(t, http.MethodGet, "/plugins/official", nil, token))
+	if len(listed.Releases) != 2 {
+		t.Fatalf("expected two stable releases, got %+v", listed)
+	}
+	bookRelease, musicRelease := listed.Releases[0], listed.Releases[1]
+	if bookRelease.Tag != "v0.3.10" || len(bookRelease.Assets) != 1 ||
+		bookRelease.Assets[0].ID != book || !bookRelease.Assets[0].Update {
+		t.Fatalf("expected audiobook update to v0.3.10, got %+v", bookRelease)
+	}
+	if musicRelease.Tag != "v0.3.8" || len(musicRelease.Assets) != 1 ||
+		musicRelease.Assets[0].ID != music || musicRelease.Assets[0].Update {
+		t.Fatalf("expected music v0.3.8 without a downgrade action, got %+v", musicRelease)
+	}
+}
 
 func TestOfficialPluginDownloadAndInstall(t *testing.T) {
 	wasm := wasmtest.Static(`{"candidates":[{"title":"三体","author":"刘慈欣"}]}`)

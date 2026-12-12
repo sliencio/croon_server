@@ -431,29 +431,16 @@ func (s *Server) scrapeWorkCandidates(ctx context.Context, work catalog.Work, so
 				if ctx.Err() != nil {
 					break
 				}
-				// Older plugins ignore this opt-in query. They cannot mark a
-				// result as verified by the compatibility matcher.
-				if p.OfficialID != "audiobook" {
+				if !supportsAudiobookCreditLookup(p) {
 					continue
 				}
-				bin, err := s.pluginWasm(ctx, p.ID)
-				if err != nil {
-					continue
-				}
-				items, err := s.plugins.ScrapeSource(ctx, plugin.Source{Plugin: p, Wasm: bin}, plugin.Query{
-					Title: title, Author: work.Author, Narrator: credit, Compatibility: true,
-				})
+				item, err := s.scrapeAudiobookByCredit(ctx, work, p, title, credit)
 				if err != nil {
 					failures = append(failures, p.Name+": "+err.Error())
 					continue
 				}
-				for _, item := range items {
-					if item.Compatibility && strings.EqualFold(item.Title, title) {
-						item.Title = work.Title
-						candidates = append(candidates, item)
-					}
-				}
-				if len(candidates) > 0 {
+				if item != nil {
+					candidates = append(candidates, *item)
 					break
 				}
 			}
@@ -469,6 +456,29 @@ func (s *Server) scrapeWorkCandidates(ctx context.Context, work catalog.Work, so
 	}
 
 	return candidates, failures
+}
+
+func supportsAudiobookCreditLookup(p catalog.Plugin) bool {
+	return p.Kind == catalog.PluginKindWasm && (p.OfficialID == "croon-audiobook-scraper" || p.OfficialID == "audiobook")
+}
+
+func (s *Server) scrapeAudiobookByCredit(ctx context.Context, work catalog.Work, p catalog.Plugin, title, credit string) (*plugin.Candidate, error) {
+	bin, err := s.pluginWasm(ctx, p.ID)
+	if err != nil {
+		return nil, err
+	}
+	items, err := s.plugins.ScrapeSource(ctx, plugin.Source{Plugin: p, Wasm: bin}, plugin.Query{
+		Title: title, Author: work.Author, Narrator: credit, Compatibility: true,
+	})
+	if err != nil {
+		return nil, err
+	}
+	// Older official versions may ignore the query flag.
+	if len(items) == 1 && items[0].Compatibility && strings.EqualFold(items[0].Title, title) {
+		items[0].Title = work.Title
+		return &items[0], nil
+	}
+	return nil, nil
 }
 
 type scrapeWorkUpdate struct {
