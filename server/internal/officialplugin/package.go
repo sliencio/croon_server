@@ -6,11 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"go/version"
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 )
 
 const magic = "CROONPK\x01"
@@ -22,24 +20,6 @@ type Manifest struct {
 	ID          string `json:"id"`
 	Version     string `json:"version"`
 	ContentType string `json:"content_type"`
-	MinServer   string `json:"min_server"`
-}
-
-func (m Manifest) CheckServer(current string) error {
-	if m.MinServer == "" || current == "dev" || current == "" {
-		return nil
-	}
-	minimum := "go" + strings.TrimPrefix(m.MinServer, "v")
-	stable, _, pre := strings.Cut(current, "-")
-	actual := "go" + strings.TrimPrefix(stable, "v")
-	if !version.IsValid(actual) || !version.IsValid(minimum) {
-		return fmt.Errorf("无法验证官方插件要求的服务端版本 %s", m.MinServer)
-	}
-	comparison := version.Compare(actual, minimum)
-	if comparison < 0 || (comparison == 0 && pre) {
-		return fmt.Errorf("官方插件需要 Croon Server %s 或更新版本", m.MinServer)
-	}
-	return nil
 }
 
 type Decoder struct {

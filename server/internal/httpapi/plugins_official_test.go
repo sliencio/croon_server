@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"croon/server/internal/httpapi"
 	"croon/server/internal/wasmtest"
 )
 
@@ -38,7 +39,9 @@ func TestOfficialPluginNativeRoundTrip(t *testing.T) {
 		return pkg
 	}
 	pkg := pack("croon-integration", "v1.0.0", "audiobook")
-	h := newHarness(t)
+	h := newHarnessConfigured(t, func(options *httpapi.Options) {
+		options.Version = "v0.1.0"
+	})
 	token := h.tokenFor(t, h.seedAdmin(t, "admin", "pw"))
 	tampered := bytes.Clone(pkg)
 	tampered[len(tampered)-1] ^= 1
