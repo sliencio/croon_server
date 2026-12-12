@@ -130,6 +130,51 @@ func TestShelfSortsBeforePaginationAndIncludesProgress(t *testing.T) {
 	}
 }
 
+func TestShelfMarksBooksReadOnlyAfterAllChaptersAreMarked(t *testing.T) {
+	h := newHarness(t)
+	token := h.tokenFor(t, h.seedAdmin(t, "admin", "pw"))
+	other := h.tokenFor(t, h.seedAdmin(t, "other", "pw"))
+	seedLibrary(t, h, token)
+	readComplete := func(session string) bool {
+		t.Helper()
+		result := decode[struct {
+			Works []struct {
+				ShelfProgress *struct {
+					ReadComplete bool `json:"read_complete"`
+					Finished     bool `json:"finished"`
+				} `json:"shelf_progress"`
+			} `json:"works"`
+		}](t, h.doJSON(t, http.MethodGet, "/works?content_type=audiobook&sort=recent", nil, session))
+		if len(result.Works) != 1 {
+			t.Fatalf("shelf works: %+v", result.Works)
+		}
+		progress := result.Works[0].ShelfProgress
+		if progress != nil && progress.Finished {
+			t.Fatal("manual read marks altered playback completion")
+		}
+		return progress != nil && progress.ReadComplete
+	}
+	mark := func(method, chapter string) {
+		t.Helper()
+		resp := h.doJSON(t, method, "/works/1/read-marks/"+chapter, nil, token)
+		if resp.StatusCode != http.StatusNoContent {
+			t.Fatalf("read mark: %d", resp.StatusCode)
+		}
+	}
+	mark(http.MethodPut, "1")
+	if readComplete(token) {
+		t.Fatal("book marked read with an unread chapter")
+	}
+	mark(http.MethodPut, "2")
+	if !readComplete(token) || readComplete(other) {
+		t.Fatal("completed read state was missing or shared across accounts")
+	}
+	mark(http.MethodDelete, "1")
+	if readComplete(token) {
+		t.Fatal("book stayed marked read after removing a chapter mark")
+	}
+}
+
 func TestBookmarksLifecycle(t *testing.T) {
 	h := newHarness(t)
 	admin := h.seedAdmin(t, "admin", "pw")

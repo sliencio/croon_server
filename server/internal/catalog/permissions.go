@@ -9,7 +9,10 @@ import (
 const shelfProgressColumns = `, COALESCE(l.touched_at, a.touched_at),
 	COALESCE(t.ordinal, 0), COALESCE(l.offset_ms, a.offset_ms, 0), COALESCE(l.finished, 0),
 	COALESCE((SELECT SUM(p.duration_ms) FROM tracks p WHERE p.work_id = w.id
-	AND (p.ordinal < t.ordinal OR (p.ordinal = t.ordinal AND p.id < t.id))), 0)`
+	AND (p.ordinal < t.ordinal OR (p.ordinal = t.ordinal AND p.id < t.id))), 0),
+	w.content_type = 'audiobook' AND w.track_count > 0 AND NOT EXISTS (
+		SELECT 1 FROM tracks ch WHERE ch.work_id = w.id AND NOT EXISTS (
+			SELECT 1 FROM read_marks rm WHERE rm.member_id = viewer.member_id AND rm.track_id = ch.id))`
 
 const shelfProgressJoin = ` CROSS JOIN (SELECT ? AS member_id) viewer
 	LEFT JOIN listening l ON l.work_id = w.id AND l.member_id = viewer.member_id
@@ -26,10 +29,10 @@ func scanShelfWork(rows *sql.Rows, work *Work, withProgress bool) error {
 	var stamp sql.NullString
 	var progress ShelfProgress
 	if err := scanAliasedWork(rows, work, &stamp, &progress.Ordinal, &progress.OffsetMS,
-		&progress.Finished, &progress.CompletedMS); err != nil {
+		&progress.Finished, &progress.CompletedMS, &progress.ReadComplete); err != nil {
 		return err
 	}
-	if stamp.Valid {
+	if stamp.Valid || progress.ReadComplete {
 		progress.TouchedAt = stamp.String
 		work.ShelfProgress = &progress
 	}
