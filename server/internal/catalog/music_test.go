@@ -1,6 +1,8 @@
 package catalog
 
 import (
+	"database/sql"
+	"errors"
 	"testing"
 )
 
@@ -64,6 +66,9 @@ func TestListMusicArtistsAndSongs(t *testing.T) {
 		}
 	}
 
+	if err := r.SaveMusicArtistAvatar(ctx, "Artist X", "covers/artist-x.jpg", "avatar-hash"); err != nil {
+		t.Fatalf("save avatar: %v", err)
+	}
 	artists, total, err := r.ListMusicArtists(ctx, "", nil, 50, 0)
 	if err != nil {
 		t.Fatalf("list artists: %v", err)
@@ -79,6 +84,16 @@ func TestListMusicArtistsAndSongs(t *testing.T) {
 	}
 	if artists[1].Name != "Artist Y" || artists[1].TrackCount != 1 {
 		t.Fatalf("artist Y = %+v", artists[1])
+	}
+	if artists[0].AvatarHash != "avatar-hash" || artists[1].AvatarHash != "" {
+		t.Fatalf("artist list lost its avatar association: %+v", artists)
+	}
+	path, hash, err := r.MusicArtistAvatar(ctx, "Artist X", []int64{music.ID})
+	if err != nil || path != "covers/artist-x.jpg" || hash != "avatar-hash" {
+		t.Fatalf("read avatar: %q %q %v", path, hash, err)
+	}
+	if _, _, err := r.MusicArtistAvatar(ctx, "Artist X", []int64{book.ID}); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("avatar was available outside the permitted music source: %v", err)
 	}
 
 	// 歌手搜索。

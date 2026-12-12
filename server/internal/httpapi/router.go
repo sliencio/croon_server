@@ -47,37 +47,38 @@ type Options struct {
 }
 
 type Server struct {
-	background    context.Context
-	workers       *sync.WaitGroup
-	scrapeMu      sync.Mutex
-	scrapeBatches map[string]*scrapeBatch
-	podcastFiles  sync.Mutex
-	db            *store.DB
-	members       *account.Repo
-	catalog       *catalog.Repo
-	scanner       *scanner.Scanner
-	tok           *auth.Tokenizer
-	events        *events.Hub
-	hooks         *webhook.Dispatcher
-	hls           *hls.Manager
-	logs          *logbuf.Buffer
-	logger        *slog.Logger
-	transcodeTest sync.Mutex
-	plugins       *plugin.Client
-	official      officialplugin.Decoder
-	officialRepo  string
-	officialAPI   string
-	officialHTTP  *http.Client
-	officialMu    sync.Mutex
-	officialCache []officialPluginRelease
-	officialAt    time.Time
-	vaultKey      []byte
-	dataDir       string
-	allowSignup   bool
-	version       string
-	serverID      string
-	gatewayPrefix string
-	shutdown      func()
+	background            context.Context
+	workers               *sync.WaitGroup
+	scrapeMu              sync.Mutex
+	artistAvatarDownloads sync.Map
+	scrapeBatches         map[string]*scrapeBatch
+	podcastFiles          sync.Mutex
+	db                    *store.DB
+	members               *account.Repo
+	catalog               *catalog.Repo
+	scanner               *scanner.Scanner
+	tok                   *auth.Tokenizer
+	events                *events.Hub
+	hooks                 *webhook.Dispatcher
+	hls                   *hls.Manager
+	logs                  *logbuf.Buffer
+	logger                *slog.Logger
+	transcodeTest         sync.Mutex
+	plugins               *plugin.Client
+	official              officialplugin.Decoder
+	officialRepo          string
+	officialAPI           string
+	officialHTTP          *http.Client
+	officialMu            sync.Mutex
+	officialCache         []officialPluginRelease
+	officialAt            time.Time
+	vaultKey              []byte
+	dataDir               string
+	allowSignup           bool
+	version               string
+	serverID              string
+	gatewayPrefix         string
+	shutdown              func()
 }
 
 // emit 是 webhook 的安全包装：测试里没挂派发器时什么都不做。
@@ -185,6 +186,7 @@ func New(opts Options) http.Handler {
 
 	// --- 音乐浏览：专辑即作品，这里补歌手聚合与歌曲平铺 ---
 	mux.HandleFunc("GET /music/artists", s.requireAuth(s.listMusicArtists))
+	mux.HandleFunc("GET /music/artists/avatar", s.requireAudioAuth(s.serveMusicArtistAvatar))
 	mux.HandleFunc("GET /music/songs", s.requireAuth(s.listMusicSongs))
 
 	// --- 进度 ---

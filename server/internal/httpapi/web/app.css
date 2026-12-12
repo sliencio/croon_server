@@ -1578,8 +1578,10 @@ main {
 }
 .artist-initial {
   display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%;
+  position: relative; overflow: hidden;
   font-size: 18px; font-weight: 700; color: var(--accent); background: var(--panel-3);
 }
+.artist-initial img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .artist-card > :last-child, .music-playlist-row > :last-child { color: var(--muted); }
 
 .music-list { background: var(--panel); border-radius: 16px; padding: 6px 14px; }
