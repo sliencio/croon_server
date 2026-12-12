@@ -4342,7 +4342,7 @@ function openScrapeNameRules() {
         <option value="music">${htmlText("音乐")}</option>
       </select>
     </div>
-    <p class="muted">${htmlText("从上到下尝试规则。有声书匹配书名或文件夹名，音乐匹配不带扩展名的文件名。通配符可忽略任意文本，方块之间用固定文本分隔。")}</p>
+    <p class="muted">${htmlText("规则从上到下尝试。拖动左侧手柄调整优先级，拖动字段调整顺序。通配符可忽略任意文本。")}</p>
     <ol class="scrape-name-rules"></ol>
     <p class="muted" data-name-rule-status role="status">${htmlText("加载中…")}</p>
     <div class="row scrape-name-footer">
@@ -4352,7 +4352,8 @@ function openScrapeNameRules() {
       <button type="button" class="primary" data-name-rule-save disabled>${htmlText("保存")}</button>
     </div>
   `, () => {});
-  back.querySelector('.modal').classList.add('scrape-name-modal');
+  const modal = $('.modal', back);
+  modal.classList.add('scrape-name-modal');
   const kind = $('#name-rule-type', back);
   const list = $('.scrape-name-rules', back);
   const status = $('[data-name-rule-status]', back);
@@ -4361,7 +4362,8 @@ function openScrapeNameRules() {
   const close = $('[data-name-rule-close]', back);
   const rules = {};
   const dirty = new Set();
-  let dragged = null;
+  let drag = null;
+  let scrollFrame = 0;
   let saving = false;
   let ready = false;
   const labels = {author: "作者", narrator: "演播者", artist: "歌手", literal: "分隔文本", wildcard: "通配符"};
@@ -4379,13 +4381,91 @@ function openScrapeNameRules() {
     updateButtons();
   }
 
-  function move(from, to) {
-    if (from === to || from == null || to < 0 || to >= rules[kind.value].length) return;
-    const rows = rules[kind.value];
-    rows.splice(to, 0, rows.splice(from, 1)[0]);
+  function move(row, field, to) {
+    const from = field ?? row;
+    const items = field == null ? rules[kind.value] : rules[kind.value][row];
+    if (from === to || to < 0 || to >= items.length) return;
+    items.splice(to, 0, items.splice(from, 1)[0]);
     changed();
     render();
   }
+
+  function markDrop(target, after = false) {
+    if (drag.target) delete drag.target.dataset.reorderSide;
+    drag.target = target;
+    drag.after = after;
+    if (target) target.dataset.reorderSide = after ? 'after' : 'before';
+  }
+
+  function updateDrop() {
+    const hit = document.elementFromPoint(drag.x, drag.y);
+    const row = hit?.closest('[data-rule]');
+    if (!row || !list.contains(row) || (drag.field != null && Number(row.dataset.rule) !== drag.row)) {
+      markDrop(null);
+      return;
+    }
+    const target = drag.field == null ? row : hit.closest('[data-field]');
+    if (!target) return;
+    const rect = target.getBoundingClientRect();
+    const after = drag.field == null
+      ? drag.y > (rect.top + rect.bottom) / 2
+      : drag.x > (rect.left + rect.right) / 2;
+    markDrop(target, after);
+  }
+
+  function scrollWhileDragging() {
+    scrollFrame = 0;
+    if (!drag || !back.isConnected) return;
+    const rect = modal.getBoundingClientRect();
+    const direction = drag.y < rect.top + 36 ? -1 : drag.y > rect.bottom - 36 ? 1 : 0;
+    if (direction === 0) return;
+    const before = modal.scrollTop;
+    modal.scrollTop += direction * 12;
+    if (before !== modal.scrollTop) {
+      updateDrop();
+      scrollFrame = requestAnimationFrame(scrollWhileDragging);
+    }
+  }
+
+  function finishDrag(event, apply) {
+    if (!drag || drag.pointer !== event.pointerId) return;
+    const {row, field, target, after, source} = drag;
+    markDrop(null);
+    delete source.dataset.reordering;
+    drag = null;
+    cancelAnimationFrame(scrollFrame);
+    scrollFrame = 0;
+    if (list.hasPointerCapture(event.pointerId)) list.releasePointerCapture(event.pointerId);
+    if (!apply || !target) return;
+    const from = field ?? row;
+    const index = Number(field == null ? target.dataset.rule : target.dataset.field);
+    const insertion = index + Number(after);
+    move(row, field, insertion > from ? insertion - 1 : insertion);
+  }
+
+  list.onpointerdown = (event) => {
+    if (saving || drag || event.button !== 0 || event.target.closest('input, button, select')) return;
+    const row = event.target.closest('[data-rule]');
+    const field = event.target.closest('[data-field]');
+    if (!row || (!field && !event.target.closest('[data-reorder-rule]'))) return;
+    drag = {
+      pointer: event.pointerId, row: Number(row.dataset.rule),
+      field: field ? Number(field.dataset.field) : null, source: field || row,
+      x: event.clientX, y: event.clientY, target: null, after: false,
+    };
+    drag.source.dataset.reordering = '';
+    list.setPointerCapture(event.pointerId);
+    event.preventDefault();
+  };
+  list.onpointermove = (event) => {
+    if (!drag || drag.pointer !== event.pointerId) return;
+    drag.x = event.clientX;
+    drag.y = event.clientY;
+    updateDrop();
+    if (!scrollFrame) scrollFrame = requestAnimationFrame(scrollWhileDragging);
+  };
+  list.onpointerup = (event) => finishDrag(event, true);
+  list.onpointercancel = list.onlostpointercapture = (event) => finishDrag(event, false);
 
   function render() {
     const rows = rules[kind.value];
@@ -4396,53 +4476,45 @@ function openScrapeNameRules() {
     list.innerHTML = rows.map((row, index) => `
       <li class="scrape-name-rule" data-rule="${index}">
         <div class="scrape-name-heading">
-          <span class="scrape-name-grip" draggable="${!saving}" title="${htmlText("拖拽调整优先级")}" aria-hidden="true">⠿</span>
+          <span class="scrape-name-grip" data-reorder-rule tabindex="${saving ? -1 : 0}" title="${htmlText("拖拽调整优先级")}" aria-label="${htmlText("调整规则顺序")}">⠿</span>
           <div class="scrape-name-blocks">
-            ${row.map((block, i) => `<span class="scrape-name-block">
+            ${row.map((block, i) => `<span class="scrape-name-block" data-field="${i}" tabindex="${saving ? -1 : 0}" title="${htmlText("拖拽调整字段顺序")}">
               ${block.kind === 'literal'
-                ? `<input data-literal="${i}" aria-label="${htmlText("分隔文本")}" maxlength="80" value="${esc(block.text ?? '')}"${saving ? ' disabled' : ''}>`
+                ? `<span class="scrape-name-field-grip" aria-hidden="true">⠿</span><input data-literal="${i}" aria-label="${htmlText("分隔文本")}" maxlength="80" value="${esc(block.text ?? '')}"${saving ? ' disabled' : ''}>`
                 : htmlText(label(block.kind))}
-              <button type="button" data-remove-block="${i}" aria-label="${htmlText("删除方块")}"${saving ? ' disabled' : ''}>×</button>
+              <button type="button" data-remove-block="${i}" aria-label="${htmlText("删除字段")}"${saving ? ' disabled' : ''}>×</button>
             </span>`).join('')}
           </div>
-          <div class="scrape-name-order">
-            <button type="button" data-rule-up aria-label="${htmlText("上移")}"${saving || index === 0 ? ' disabled' : ''}>↑</button>
-            <button type="button" data-rule-down aria-label="${htmlText("下移")}"${saving || index === rows.length - 1 ? ' disabled' : ''}>↓</button>
-          </div>
+          <button type="button" data-remove-rule title="${htmlText("删除规则")}" aria-label="${htmlText("删除规则")}"${saving ? ' disabled' : ''}>×</button>
         </div>
         <div class="row scrape-name-actions">
-          <select data-add-block aria-label="${htmlText("添加方块")}"${saving || row.length >= 24 ? ' disabled' : ''}>
-            <option value="">${htmlText("添加方块")}</option>
+          <select data-add-block aria-label="${htmlText("添加匹配字段")}"${saving || row.length >= 24 ? ' disabled' : ''}>
+            <option value="">${htmlText("添加匹配字段")}</option>
             ${choices.filter(choice => !['title', 'author', 'narrator'].includes(choice) || !row.some(block => block.kind === choice))
               .map(choice => `<option value="${choice}">${htmlText(label(choice))}</option>`).join('')}
           </select>
-          <button type="button" data-remove-rule${saving ? ' disabled' : ''}>${htmlText("删除规则")}</button>
         </div>
       </li>`).join('');
 
     $$('[data-rule]', list).forEach((item, index) => {
       const row = rows[index];
-      const grip = $('.scrape-name-grip', item);
-      grip.ondragstart = (event) => {
-        dragged = index;
-        event.dataTransfer.effectAllowed = 'move';
-        event.dataTransfer.setData('text/plain', String(index));
-      };
-      grip.ondragend = () => { dragged = null; };
-      item.ondragover = (event) => {
-        if (dragged != null && !saving) {
-          event.preventDefault();
-          event.dataTransfer.dropEffect = 'move';
-        }
-      };
-      item.ondrop = (event) => {
-        if (dragged == null || saving) return;
+      item.onkeydown = (event) => {
+        if (saving || drag) return;
+        const field = event.target.dataset.field;
+        const offset = field != null
+          ? ({ArrowLeft: -1, ArrowRight: 1})[event.key]
+          : event.target.hasAttribute('data-reorder-rule')
+            ? ({ArrowUp: -1, ArrowDown: 1})[event.key]
+            : 0;
+        if (!offset) return;
         event.preventDefault();
-        move(dragged, index);
-        dragged = null;
+        const from = field == null ? index : Number(field);
+        const to = from + offset;
+        if (to < 0 || to >= (field == null ? rows.length : row.length)) return;
+        move(index, field == null ? null : from, to);
+        const moved = $(`[data-rule="${field == null ? to : index}"]`, list);
+        $(field == null ? '[data-reorder-rule]' : `[data-field="${to}"]`, moved)?.focus();
       };
-      $('[data-rule-up]', item).onclick = () => move(index, index - 1);
-      $('[data-rule-down]', item).onclick = () => move(index, index + 1);
       $('[data-remove-rule]', item).onclick = () => {
         rows.splice(index, 1);
         changed();
@@ -4474,7 +4546,7 @@ function openScrapeNameRules() {
   }
 
   kind.onchange = () => {
-    dragged = null;
+    if (drag) finishDrag({pointerId: drag.pointer}, false);
     status.textContent = '';
     render();
   };

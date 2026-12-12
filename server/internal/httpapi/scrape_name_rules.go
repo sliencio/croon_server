@@ -45,7 +45,7 @@ func compileScrapeNameRules(contentType string, rules []scrapeNameRule) ([]compi
 func compileScrapeNameRule(contentType string, rule scrapeNameRule) (compiledScrapeNameRule, error) {
 	var matcher compiledScrapeNameRule
 	if len(rule) > 24 {
-		return matcher, errors.New("每条规则最多包含 24 个方块")
+		return matcher, errors.New("每条规则最多包含 24 个匹配字段")
 	}
 	var pattern strings.Builder
 	pattern.WriteString("(?s)^")
@@ -71,7 +71,7 @@ func compileScrapeNameRule(contentType string, rule scrapeNameRule) (compiledScr
 		if block.Kind != "title" &&
 			!(contentType == catalog.ContentAudiobook && (block.Kind == "author" || block.Kind == "narrator")) &&
 			!(contentType == catalog.ContentMusic && block.Kind == "artist") {
-			return matcher, errors.New("规则包含不适用于该媒体类型的方块")
+			return matcher, errors.New("规则包含不适用于该媒体类型的匹配字段")
 		}
 		if seen[block.Kind] && block.Kind != "artist" {
 			return matcher, errors.New("标题、作者和演播者各只能使用一次")
