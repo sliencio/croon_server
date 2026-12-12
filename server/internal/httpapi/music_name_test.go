@@ -1,12 +1,56 @@
 package httpapi
 
 import (
+	"slices"
 	"testing"
 
 	"croon/server/internal/catalog"
 	"croon/server/internal/plugin"
 	"croon/server/internal/scanner"
 )
+
+func TestCompatibilityMusicQueries(t *testing.T) {
+	for _, tc := range []struct{ filename, title, artist string }{
+		{"幻听 - 许嵩", "幻听", "许嵩"},
+		{"李翊君 -永远永远", "永远永远", "李翊君"},
+		{"Groove Coverage-Far Away From Home", "Far Away From Home", "Groove Coverage"},
+		{"鷺巣詩郎_高橋洋子 - 残酷な天使のテーゼ_lt", "残酷な天使のテーゼ", "高橋洋子"},
+		{"Mine - Illenium Remix", "Mine (Illenium Remix)", ""},
+	} {
+		t.Run(tc.filename, func(t *testing.T) {
+			track := catalog.Track{DurationMS: 230000}
+			tags := scanner.MusicTags{Album: "Known album"}
+			original, alternatives := musicQueries(tc.filename, catalog.MusicMetadata{}, track, tags)
+			retries := compatibilityMusicQueries(tc.filename, original, catalog.MusicMetadata{}, tags, alternatives)
+			want := plugin.Query{Title: tc.title, Author: tc.artist, Album: tags.Album, DurationMS: track.DurationMS, ContentType: "music", Compatibility: true}
+			if !slices.Contains(retries, want) {
+				t.Fatalf("retries = %#v, wanted %#v", retries, want)
+			}
+			if tc.filename == "Mine - Illenium Remix" && len(retries) != 1 {
+				t.Fatalf("explicit remix must not fall back to the base title: %#v", retries)
+			}
+		})
+	}
+}
+
+func TestCompatibilityMusicRequiresVerifiedRemixAndUnambiguousCredit(t *testing.T) {
+	remix := plugin.Query{Title: "Mine (Illenium Remix)", Compatibility: true}
+	candidate := plugin.Candidate{Title: remix.Title, Author: "ILLENIUM & Phoebe Ryan"}
+	if _, status := matchMusicTrack(remix, []plugin.Candidate{candidate}); status == musicMatched {
+		t.Fatal("older plugin can relabel a different version")
+	}
+	candidate.Compatibility = true
+	if _, status := matchMusicTrack(remix, []plugin.Candidate{candidate}); status != musicMatched {
+		t.Fatalf("verified remix status = %v", status)
+	}
+	retries := []plugin.Query{{Title: "Song", Author: "Artist"}, {Title: "Artist", Author: "Song"}}
+	_, _, status := matchCompatibleMusic(retries, func(q plugin.Query) ([]plugin.Candidate, error) {
+		return []plugin.Candidate{{Title: q.Title, Author: q.Author}}, nil
+	})
+	if status != musicAmbiguous {
+		t.Fatalf("both filename orientations matched, status = %v", status)
+	}
+}
 
 func TestSongDisplayTitle(t *testing.T) {
 	for _, tc := range []struct {

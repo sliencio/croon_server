@@ -7,11 +7,80 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"croon/server/internal/catalog"
 	"croon/server/internal/plugin"
 )
+
+func TestMusicScrapeOnlyUsesCompatibilityAfterOriginalMiss(t *testing.T) {
+	h := newHarness(t)
+	token := h.tokenFor(t, h.seedAdmin(t, "admin", "pw"))
+	root := t.TempDir()
+	writeAudio(t, filepath.Join(root, "Singer - Normal.mp3"), "normal")
+	writeAudio(t, filepath.Join(root, "Title - Singer.mp3"), "reversed")
+	resp := h.doJSON(t, "POST", "/library/sources", map[string]string{
+		"title": "Music", "root_path": root, "content_type": "music",
+	}, token)
+	src := decode[struct{ ID int64 }](t, resp)
+	resp = h.doJSON(t, "POST", "/library/sources/"+itoa(src.ID)+"/scan", nil, token)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("scan: %d", resp.StatusCode)
+	}
+
+	queries := make(chan plugin.Query, 20)
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var q plugin.Query
+		if err := json.NewDecoder(r.Body).Decode(&q); err != nil {
+			http.Error(w, "bad query", http.StatusBadRequest)
+			return
+		}
+		queries <- q
+		var candidates []plugin.Candidate
+		if q.Author == "Singer" && (q.Title == "Normal" && !q.Compatibility || q.Title == "Title" && q.Compatibility) {
+			candidates = append(candidates, plugin.Candidate{Title: q.Title, Author: q.Author})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"candidates": candidates})
+	}))
+	defer provider.Close()
+	ctx := context.Background()
+	p, err := h.cat.CreatePlugin(ctx, "music", provider.URL, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	music := catalog.ContentMusic
+	if _, err := h.cat.UpdatePlugin(ctx, p.ID, catalog.PluginPatch{ContentType: &music}); err != nil {
+		t.Fatal(err)
+	}
+	songs := decode[struct {
+		Songs []struct {
+			ID    int64
+			Title string
+		}
+	}](t, h.doJSON(t, "GET", "/music/songs", nil, token)).Songs
+	if len(songs) != 2 {
+		t.Fatalf("songs = %v", songs)
+	}
+	for _, song := range songs {
+		response := h.doJSON(t, "POST", "/tracks/"+itoa(song.ID)+"/scrape", map[string]any{}, token)
+		result := decode[struct{ Matched bool }](t, response)
+		if response.StatusCode != http.StatusOK || !result.Matched {
+			t.Fatalf("scrape %q: %d, %+v", song.Title, response.StatusCode, result)
+		}
+		var calls []plugin.Query
+		for len(queries) > 0 {
+			calls = append(calls, <-queries)
+		}
+		if strings.Contains(song.Title, "Normal") {
+			if len(calls) != 1 || calls[0].Compatibility {
+				t.Fatalf("original match should end lookup: %#v", calls)
+			}
+		} else if len(calls) < 2 || calls[0].Compatibility || !calls[len(calls)-1].Compatibility {
+			t.Fatalf("fallback should follow the original lookup: %#v", calls)
+		}
+	}
+}
 
 func TestMusicScrapeGroupsTracksWithoutMovingFiles(t *testing.T) {
 	h := newHarness(t)

@@ -2,6 +2,20 @@ package httpapi
 
 import "testing"
 
+func TestAudiobookCompatibilityLookup(t *testing.T) {
+	for _, test := range []struct{ title, narrator, wantTitle, wantCredit string }{
+		{"44号棺材铺 - 雁栖鸣工作室", "", "44号棺材铺", "雁栖鸣工作室"},
+		{"李哪吒上学记｜一二年级 - 东海小学广播站", "", "李哪吒上学记｜一二年级", "东海小学广播站"},
+		{"4-7岁睡前故事 - 宝宝巴士", "已确认演播者", "4-7岁睡前故事", "已确认演播者"},
+		{"1980巴山猎耕记", "", "1980巴山猎耕记", ""},
+	} {
+		title, credit := audiobookCompatibilityLookup(test.title, test.narrator)
+		if title != test.wantTitle || credit != test.wantCredit {
+			t.Errorf("%q -> (%q, %q), want (%q, %q)", test.title, title, credit, test.wantTitle, test.wantCredit)
+		}
+	}
+}
+
 func TestScrapeTitleMatch(t *testing.T) {
 	tests := []struct {
 		a, b string

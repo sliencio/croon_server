@@ -5,6 +5,19 @@ import (
 	"unicode"
 )
 
+func audiobookCompatibilityLookup(title, narrator string) (string, string) {
+	if book, credit, ok := strings.Cut(title, " - "); ok {
+		credit = strings.TrimSpace(credit)
+		if book = strings.TrimSpace(book); book != "" && credit != "" {
+			if strings.TrimSpace(narrator) != "" {
+				credit = strings.TrimSpace(narrator)
+			}
+			return book, credit
+		}
+	}
+	return strings.TrimSpace(title), strings.TrimSpace(narrator)
+}
+
 // scrapeTitleKey 保留完整的英文单词；中文标题后常带作者、演播或序号。
 func scrapeTitleKey(title string) string {
 	title = strings.TrimSpace(title)

@@ -157,94 +157,111 @@ func (s *Server) scrapeMusic(ctx context.Context, track catalog.Track, work cata
 	}
 	var m catalog.MusicMetadata
 	var matchStatus musicMatchStatus
-	for _, p := range ordered {
-		if scrapeCtx.Err() != nil {
-			break
-		}
-		src := plugin.Source{Plugin: p}
-		if p.Kind == catalog.PluginKindWasm {
-			src.Wasm, err = s.pluginWasm(ctx, p.ID)
-			if err != nil {
-				failures = append(failures, p.Name+": "+err.Error())
-				logger.Warn("无法读取插件文件", "plugin", p.Name, "err", err)
+	tryProviders := func(query plugin.Query, alternativeQueries []plugin.Query) {
+		for _, p := range ordered {
+			if scrapeCtx.Err() != nil {
+				break
+			}
+			src := plugin.Source{Plugin: p}
+			if p.Kind == catalog.PluginKindWasm {
+				src.Wasm, err = s.pluginWasm(ctx, p.ID)
+				if err != nil {
+					failures = append(failures, p.Name+": "+err.Error())
+					logger.Warn("无法读取插件文件", "plugin", p.Name, "err", err)
+					continue
+				}
+			}
+			var c plugin.Candidate
+			var status musicMatchStatus
+			matchedQuery := query
+			if query.Compatibility {
+				c, matchedQuery, status = matchCompatibleMusic(append([]plugin.Query{query}, alternativeQueries...), func(q plugin.Query) ([]plugin.Candidate, error) {
+					return s.plugins.ScrapeSource(scrapeCtx, src, q)
+				})
+				matchStatus = max(matchStatus, status)
+			} else {
+				items, err := s.plugins.ScrapeSource(scrapeCtx, src, query)
+				s.catalog.TouchPlugin(ctx, p.ID)
+				if err != nil {
+					failures = append(failures, p.Name+": "+err.Error())
+					logger.Warn("歌曲刮削失败", "plugin", p.Name, "err", err)
+					continue
+				}
+				c, status = matchMusicTrack(query, items)
+				matchStatus = max(matchStatus, status)
+				if status != musicMatched && len(sources) == 0 {
+					for _, alternative := range alternativeQueries {
+						items, err = s.plugins.ScrapeSource(scrapeCtx, src, alternative)
+						if err == nil {
+							c, status = matchMusicTrack(alternative, items)
+							if status == musicMatched && query.Album != "" && alternative.Album == "" && c.DurationMS <= 0 {
+								status = musicMetadataMismatch
+							}
+							matchStatus = max(matchStatus, status)
+							matchedQuery = alternative
+							if status == musicMatched {
+								break
+							}
+						}
+						if scrapeCtx.Err() != nil {
+							break
+						}
+					}
+				}
+			}
+			if status != musicMatched {
 				continue
 			}
-		}
-		items, err := s.plugins.ScrapeSource(scrapeCtx, src, query)
-		s.catalog.TouchPlugin(ctx, p.ID)
-		if err != nil {
-			failures = append(failures, p.Name+": "+err.Error())
-			logger.Warn("歌曲刮削失败", "plugin", p.Name, "err", err)
-			continue
-		}
-		c, status := matchMusicTrack(query, items)
-		matchStatus = max(matchStatus, status)
-		matchedQuery := query
-		if status != musicMatched && len(sources) == 0 {
-			for _, alternative := range alternativeQueries {
-				items, err = s.plugins.ScrapeSource(scrapeCtx, src, alternative)
-				if err == nil {
-					c, status = matchMusicTrack(alternative, items)
-					if status == musicMatched && query.Album != "" && alternative.Album == "" && c.DurationMS <= 0 {
-						status = musicMetadataMismatch
-					}
-					matchStatus = max(matchStatus, status)
-					matchedQuery = alternative
-					if status == musicMatched {
-						break
-					}
-				}
-				if scrapeCtx.Err() != nil {
-					break
-				}
-			}
-		}
-		if status != musicMatched {
-			continue
-		}
-		artist, album, lyrics := strings.TrimSpace(c.Author), strings.TrimSpace(c.Album), strings.TrimSpace(c.Lyrics)
-		primary := len(sources) == 0
-		contributed := false
-		if m.Artist == "" && artist != "" && (primary || firstMusicValue(matchedQuery.Author, previous.Artist) == "") {
-			m.Artist = artist
-			contributed = true
-		}
-		if m.AlbumTitle == "" && album != "" && (primary || previous.AlbumTitle == "") {
-			m.AlbumTitle = album
-			m.AlbumArtist = strings.TrimSpace(c.AlbumArtist)
-			m.AlbumKey = musicAlbumKey(work.ID, p.ID, c)
-			contributed = true
-		}
-		if lyrics != "" && !hasTimedLyrics(m.Lyrics) &&
-			(hasTimedLyrics(lyrics) || (m.Lyrics == "" && (previous.Lyrics == "" || primary && !hasTimedLyrics(previous.Lyrics)))) {
-			m.Lyrics = lyrics
-			contributed = true
-		}
-		expectedAlbum := firstMusicValue(m.AlbumTitle, matchedQuery.Album)
-		if c.CoverURL != "" && m.CoverPath == nil && (primary || previous.CoverPath == nil) &&
-			(expectedAlbum == "" || musicKey(album) == musicKey(expectedAlbum)) {
-			coverCtx, cancelCover := context.WithTimeout(scrapeCtx, 6*time.Second)
-			path, hash, err := s.storeScrapeCover(coverCtx, fmt.Sprintf("track-%d", track.ID), c.CoverURL)
-			cancelCover()
-			if err != nil {
-				failures = append(failures, p.Name+": 无法下载歌曲封面")
-				logger.Warn("歌曲封面下载失败", "plugin", p.Name)
-			} else {
-				m.CoverPath = &path
-				m.CoverHash = hash
+			artist, album, lyrics := strings.TrimSpace(c.Author), strings.TrimSpace(c.Album), strings.TrimSpace(c.Lyrics)
+			primary := len(sources) == 0
+			contributed := false
+			if m.Artist == "" && artist != "" && (primary || firstMusicValue(matchedQuery.Author, previous.Artist) == "") {
+				m.Artist = artist
 				contributed = true
 			}
+			if m.AlbumTitle == "" && album != "" && (primary || previous.AlbumTitle == "") {
+				m.AlbumTitle = album
+				m.AlbumArtist = strings.TrimSpace(c.AlbumArtist)
+				m.AlbumKey = musicAlbumKey(work.ID, p.ID, c)
+				contributed = true
+			}
+			if lyrics != "" && !hasTimedLyrics(m.Lyrics) &&
+				(hasTimedLyrics(lyrics) || (m.Lyrics == "" && (previous.Lyrics == "" || primary && !hasTimedLyrics(previous.Lyrics)))) {
+				m.Lyrics = lyrics
+				contributed = true
+			}
+			expectedAlbum := firstMusicValue(m.AlbumTitle, matchedQuery.Album)
+			if c.CoverURL != "" && m.CoverPath == nil && (primary || previous.CoverPath == nil) &&
+				(expectedAlbum == "" || musicKey(album) == musicKey(expectedAlbum)) {
+				coverCtx, cancelCover := context.WithTimeout(scrapeCtx, 6*time.Second)
+				path, hash, err := s.storeScrapeCover(coverCtx, fmt.Sprintf("track-%d", track.ID), c.CoverURL)
+				cancelCover()
+				if err != nil {
+					failures = append(failures, p.Name+": 无法下载歌曲封面")
+					logger.Warn("歌曲封面下载失败", "plugin", p.Name)
+				} else {
+					m.CoverPath = &path
+					m.CoverHash = hash
+					contributed = true
+				}
+			}
+			if !contributed {
+				continue
+			}
+			sources = append(sources, p.Name)
+			query = matchedQuery
+			query.Author = firstMusicValue(query.Author, m.Artist)
+			query.Album = firstMusicValue(query.Album, m.AlbumTitle)
+			if query.Compatibility || firstMusicValue(m.Artist, previous.Artist) != "" && firstMusicValue(m.AlbumTitle, previous.AlbumTitle) != "" &&
+				(m.CoverPath != nil || previous.CoverPath != nil) && hasTimedLyrics(firstMusicValue(m.Lyrics, previous.Lyrics)) {
+				break
+			}
 		}
-		if !contributed {
-			continue
-		}
-		sources = append(sources, p.Name)
-		query = matchedQuery
-		query.Author = firstMusicValue(query.Author, m.Artist)
-		query.Album = firstMusicValue(query.Album, m.AlbumTitle)
-		if firstMusicValue(m.Artist, previous.Artist) != "" && firstMusicValue(m.AlbumTitle, previous.AlbumTitle) != "" &&
-			(m.CoverPath != nil || previous.CoverPath != nil) && hasTimedLyrics(firstMusicValue(m.Lyrics, previous.Lyrics)) {
-			break
+	}
+	tryProviders(query, alternativeQueries)
+	if len(sources) == 0 && matchStatus != musicAmbiguous && scrapeCtx.Err() == nil {
+		if queries := compatibilityMusicQueries(title, query, previous, tags, alternativeQueries); len(queries) > 0 {
+			tryProviders(queries[0], queries[1:])
 		}
 	}
 	if len(sources) == 0 {
@@ -500,6 +517,84 @@ func musicQueries(title string, previous catalog.MusicMetadata, track catalog.Tr
 	return query, alternatives
 }
 
+var musicCompatibilitySuffix = regexp.MustCompile(`(?i)_lt$`)
+var musicRemixSuffix = regexp.MustCompile(`(?i)\bremix$`)
+var musicRemixVersion = regexp.MustCompile(`(?i)\bremix\)$`)
+
+// Keep these guesses out of the normal pass. Embedded tags, existing artist
+// metadata, and the original album and duration still constrain the retry.
+func compatibilityMusicQueries(title string, original plugin.Query, previous catalog.MusicMetadata, tags scanner.MusicTags, alternatives []plugin.Query) []plugin.Query {
+	name := musicCompatibilitySuffix.ReplaceAllString(cleanMusicName(title), "")
+	left, right, found := strings.Cut(name, " - ")
+	if !found && strings.Count(name, "-") == 1 {
+		left, right, found = strings.Cut(name, "-")
+	}
+	if !found || strings.TrimSpace(left) == "" || strings.TrimSpace(right) == "" {
+		return nil
+	}
+	left, right = strings.TrimSpace(left), strings.TrimSpace(right)
+	knownArtist := musicCreditForQuery(firstMusicValue(tags.Artist, previous.Artist))
+	seen := make(map[plugin.Query]bool, len(alternatives)+1)
+	seen[original] = true
+	for _, query := range alternatives {
+		seen[query] = true
+	}
+	var queries []plugin.Query
+	add := func(song, artist string) {
+		song = decodeMusicInitials(song)
+		artist = musicCreditForQuery(artist)
+		if tag := strings.TrimSpace(tags.Title); tag != "" && musicTitleKey(tag) != musicTitleKey(song) {
+			return
+		}
+		if knownArtist != "" && artist != "" && !sameMusicCredit(knownArtist, artist) {
+			return
+		}
+		query := original
+		query.Title, query.Author = song, firstMusicValue(knownArtist, artist)
+		if !seen[query] {
+			seen[query] = true
+			query.Compatibility = true
+			queries = append(queries, query)
+		}
+	}
+	if musicRemixSuffix.MatchString(right) {
+		add(left+" ("+right+")", "")
+		return queries
+	}
+	add(right, left)
+	add(left, right)
+	if musicCompatibilitySuffix.MatchString(cleanMusicName(title)) && knownArtist == "" {
+		for _, artist := range strings.Split(left, "_") {
+			if strings.TrimSpace(artist) != "" {
+				add(right, artist)
+			}
+		}
+	}
+	return queries
+}
+
+func matchCompatibleMusic(queries []plugin.Query, load func(plugin.Query) ([]plugin.Candidate, error)) (plugin.Candidate, plugin.Query, musicMatchStatus) {
+	var best plugin.Candidate
+	var chosen plugin.Query
+	var outcome musicMatchStatus
+	for _, q := range queries {
+		items, err := load(q)
+		if err != nil {
+			continue
+		}
+		candidate, status := matchMusicTrack(q, items)
+		if status == musicAmbiguous || status == musicMatched && outcome == musicMatched &&
+			(musicTitleKey(candidate.Title) != musicTitleKey(best.Title) || !sameMusicCredit(candidate.Author, best.Author)) {
+			return plugin.Candidate{}, plugin.Query{}, musicAmbiguous
+		}
+		if status == musicMatched && outcome != musicMatched {
+			best, chosen = candidate, q
+		}
+		outcome = max(outcome, status)
+	}
+	return best, chosen, outcome
+}
+
 func musicKey(value string) string {
 	return strings.ToLower(strings.Join(strings.Fields(cleanMusicName(value)), " "))
 }
@@ -546,9 +641,11 @@ func matchMusicTrack(query plugin.Query, items []plugin.Candidate) (plugin.Candi
 	var best plugin.Candidate
 	bestScore := 0
 	ambiguous := false
+	strictRemix := query.Compatibility && musicRemixVersion.MatchString(query.Title)
 	for _, c := range items {
 		candidateAlbum := musicKey(c.Album)
-		if title != musicTitleKey(c.Title) || musicArtistKey(c.Author) == "" ||
+		if (strictRemix && !c.Compatibility) ||
+			title != musicTitleKey(c.Title) || musicArtistKey(c.Author) == "" ||
 			(artist != "" && !sameMusicCredit(artist, c.Author)) ||
 			(album != "" && candidateAlbum != "" && album != candidateAlbum) {
 			continue
