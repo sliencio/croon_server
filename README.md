@@ -66,7 +66,7 @@
 ```yaml
 services:
   croon-server:
-    image: ghcr.io/sliencio/croon-server:0.2.2
+    image: ghcr.io/sliencio/croon-server:latest
     restart: unless-stopped
     ports:
       - "4966:4966"
@@ -77,18 +77,18 @@ services:
       CROON_JWT_SECRET: ${CROON_JWT_SECRET:-}
 ```
 
-把 `./data` 和 `./media` 改成 NAS 上的实际目录。升级时沿用当前容器的数据挂载和 `CROON_JWT_SECRET`，并将 `image` 的标签改为目标版本。
+把 `./data` 和 `./media` 改成 NAS 上的实际目录。`latest` 跟随 GHCR 上最新的正式 Docker 镜像。升级时沿用原来的数据挂载和已设置的密钥，然后重新拉取并启动容器。
 
 ```bash
 docker compose pull
 docker compose up -d --no-build
 ```
 
-想跟随最新的正式 Docker 镜像，可以把 `image` 改成 `ghcr.io/sliencio/croon-server:latest`。每次发布正式 Docker 版本时，GHCR 会同时更新具体版本号和 `latest`。升级时重新拉取镜像并启动容器。
+`CROON_JWT_SECRET` 用于签名和验证登录令牌。`${CROON_JWT_SECRET:-}` 会读取 Compose 环境或同目录 `.env` 中的值，缺省时传空字符串。空值可以直接部署，服务端每次启动会生成临时密钥，已有会话需要重新登录。要在重启后保留登录会话，运行 `openssl rand -hex 32`，将生成的值填入 Compose 项目环境变量或同目录 `.env` 的 `CROON_JWT_SECRET`，后续升级继续使用同一个值。
 
 在浏览器打开 `http://NAS_IP:4966`，默认管理员为 `croon / croon123`，**登录后立刻改密码**。在「媒体源」添加 `/media` 后，首次扫描大媒体库仍可能需要较长时间。
 
-如果 NAS 拉取 GHCR 太慢或提示无权访问，可以从 [GitHub Release](https://github.com/sliencio/croon_server/releases) 获取该版本对应架构的离线镜像包。也可以在网络较快的电脑下载后传到 NAS，再导入并用上面的 Compose 配置启动。镜像标签要和离线包版本一致。
+如果 NAS 拉取 GHCR 太慢或提示无权访问，可以下载对应架构的离线镜像包，传到 NAS 后导入。先把 Compose 的 `image` 改为离线包的版本标签，例如 `ghcr.io/sliencio/croon-server:0.2.2`，再执行下面的命令。[GitHub Release](https://github.com/sliencio/croon_server/releases)
 
 ```bash
 # x86_64 示例。ARM64 用文件名带 linux_arm64 的包。
@@ -155,7 +155,7 @@ sudo ../deploy/install.sh bin/croon-server-linux-amd64
 
 - **不要给音频流设 `WriteTimeout`**，长连接会被掐断。
 - SQLite 开 WAL：读并发、写串行，不支持多实例共享同一库。
-- 生产必须设 `CROON_JWT_SECRET`。留空也能启动，但每次重启都会随机生成、所有登录失效；占位值 `change_me_in_production` 会被拒绝启动。
+- 需要在重启后保留登录会话时，请设置固定的随机 `CROON_JWT_SECRET`。占位值 `change_me_in_production` 会被拒绝启动。
 - `secret.key` 丢失后，已存的 WebDAV 口令无法解密，需要重新填。
 - 转码缓存放在 `data/transcode` 和 `data/hls`，备份时自动跳过，可随时清空。
 
