@@ -59,13 +59,42 @@
 
 刮削插件不内置：在「刮削插件」上传自定义 `.wasm`，或从[刮削器下载页](https://github.com/sliencio/croon_scraper_releases/releases)安装官方插件。构建与部署细节见 [`deploy/`](deploy/)。
 
-### Docker
+### Docker / NAS
 
-```bash
-docker compose up -d --build
+在 NAS 的容器管理器中新建 Compose 项目，粘贴下面的配置。使用 SSH 时，把它保存为 `compose.yaml`。预构建镜像支持 x86_64 和 ARM64。
+
+```yaml
+services:
+  croon-server:
+    image: ghcr.io/sliencio/croon-server:0.2.2
+    restart: unless-stopped
+    ports:
+      - "4966:4966"
+    volumes:
+      - ./data:/app/data
+      - ./media:/media:ro
+    environment:
+      CROON_JWT_SECRET: ${CROON_JWT_SECRET:-}
 ```
 
-打开 <http://127.0.0.1:4966>，默认管理员 `croon / croon123`，**登录后立刻改密码**。
+把 `./data` 和 `./media` 改成 NAS 上的实际目录。升级时沿用当前容器的数据挂载和 `CROON_JWT_SECRET`，并将 `image` 的标签改为目标版本。
+
+```bash
+docker compose pull
+docker compose up -d --no-build
+```
+
+在浏览器打开 `http://NAS_IP:4966`，默认管理员为 `croon / croon123`，**登录后立刻改密码**。在「媒体源」添加 `/media` 后，首次扫描大媒体库仍可能需要较长时间。
+
+如果 NAS 拉取 GHCR 太慢或提示无权访问，可以从 [GitHub Release](https://github.com/sliencio/croon_server/releases) 获取该版本对应架构的离线镜像包。也可以在网络较快的电脑下载后传到 NAS，再导入并用上面的 Compose 配置启动。镜像标签要和离线包版本一致。
+
+```bash
+# x86_64 示例。ARM64 用文件名带 linux_arm64 的包。
+docker load -i croon-server_0.2.2_linux_amd64.tar.gz
+docker compose up -d --no-build --pull never
+```
+
+仓库根目录的 `docker-compose.yml` 用于源码构建和开发调试。执行 `docker compose up -d --build` 会在当前设备上编译服务端，NAS 部署可直接使用上面的预构建镜像。
 
 ### 本地（Windows / macOS / Linux）
 
