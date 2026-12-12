@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"strings"
-	"time"
 
 	"croon/server/internal/auth"
 	"croon/server/internal/catalog"
@@ -16,13 +15,12 @@ import (
 // 这里补的是按歌手聚合和按歌曲平铺两种视图。
 
 type musicArtistView struct {
-	Name         string `json:"name"`
-	DisplayName  string `json:"display_name,omitempty"`
-	AlbumCount   int    `json:"album_count"`
-	TrackCount   int    `json:"track_count"`
-	TotalMS      int64  `json:"total_ms"`
-	AvatarHash   string `json:"avatar_hash,omitempty"`
-	AvatarLookup bool   `json:"avatar_lookup,omitempty"`
+	Name        string `json:"name"`
+	DisplayName string `json:"display_name,omitempty"`
+	AlbumCount  int    `json:"album_count"`
+	TrackCount  int    `json:"track_count"`
+	TotalMS     int64  `json:"total_ms"`
+	AvatarHash  string `json:"avatar_hash,omitempty"`
 }
 
 type songView struct {
@@ -91,15 +89,26 @@ func (s *Server) listMusicArtists(w http.ResponseWriter, r *http.Request) {
 	}
 
 	views := make([]musicArtistView, 0, len(artists))
-	now := time.Now().Unix()
+	var fallbackNames []string
 	for _, a := range artists {
 		first := firstAvatarArtist(a.Name)
+		if a.AvatarHash == "" && first != a.Name {
+			fallbackNames = append(fallbackNames, first)
+		}
 		views = append(views, musicArtistView{
 			Name: a.Name, DisplayName: first, AlbumCount: a.AlbumCount,
 			TrackCount: a.TrackCount, TotalMS: a.TotalMS, AvatarHash: a.AvatarHash,
-			AvatarLookup: a.AvatarHash == "" && musicArtistKey(first) != "" &&
-				(first != a.Name || a.AvatarRetryAfter <= now),
 		})
+	}
+	hashes, err := s.catalog.MusicArtistAvatarHashes(r.Context(), fallbackNames)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "could not load artist avatars")
+		return
+	}
+	for i := range views {
+		if views[i].AvatarHash == "" {
+			views[i].AvatarHash = hashes[views[i].DisplayName]
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"artists": views, "total": total, "limit": limit, "offset": offset,
@@ -128,11 +137,11 @@ func (s *Server) serveMusicArtistAvatar(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	first := firstAvatarArtist(name)
-	if avatar.Path == "" && musicArtistKey(first) != "" &&
-		(first != name || avatar.RetryAfter <= time.Now().Unix()) {
-		avatar, err = s.resolveMusicArtistAvatar(ctx, first, "")
+	if avatar.Path == "" && first != name {
+		avatar, err = s.catalog.StoredMusicArtistAvatar(ctx, first)
 		if err != nil {
-			s.logger.Debug("歌手头像查询失败", "error", err)
+			writeError(w, http.StatusInternalServerError, "internal_error", "could not load artist avatar")
+			return
 		}
 	}
 	if avatar.Path == "" {

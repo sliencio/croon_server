@@ -45,20 +45,33 @@ func TestCollaborationArtistAvatarUsesCachedGroupThenFirstArtist(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	addAvatar(first, "first.gif", "first-hash")
-	list := decode[struct {
+	type artistsPage struct {
 		Artists []struct {
 			Name        string
 			DisplayName string `json:"display_name"`
-			Lookup      bool   `json:"avatar_lookup"`
+			Hash        string `json:"avatar_hash"`
 		}
-	}](t, h.doJSON(t, "GET", "/music/artists", nil, token))
-	if len(list.Artists) != 1 || list.Artists[0].Name != credit ||
-		list.Artists[0].DisplayName != first || !list.Artists[0].Lookup {
-		t.Fatalf("artist list: %+v", list.Artists)
+	}
+	loadArtists := func() artistsPage {
+		return decode[artistsPage](t, h.doJSON(t, "GET", "/music/artists", nil, token))
 	}
 	avatarURL := func(name string) string {
 		return "/music/artists/avatar?name=" + url.QueryEscape(name)
+	}
+	if list := loadArtists(); len(list.Artists) != 1 || list.Artists[0].Hash != "" {
+		t.Fatalf("uncached artist should show a placeholder: %+v", list.Artists)
+	}
+	if image := h.doJSON(t, "GET", avatarURL(credit), nil, token); image.StatusCode != http.StatusNotFound {
+		t.Fatalf("uncached artist avatar should return 404: %d", image.StatusCode)
+	}
+	if cached, err := h.cat.StoredMusicArtistAvatar(ctx, first); err != nil || cached != (catalog.MusicArtistAvatar{}) {
+		t.Fatalf("browsing populated the avatar cache: %+v, %v", cached, err)
+	}
+	addAvatar(first, "first.gif", "first-hash")
+	list := loadArtists()
+	if len(list.Artists) != 1 || list.Artists[0].Name != credit ||
+		list.Artists[0].DisplayName != first || list.Artists[0].Hash != "first-hash" {
+		t.Fatalf("artist list: %+v", list.Artists)
 	}
 	if image := h.doJSON(t, "GET", avatarURL(first), nil, token); image.StatusCode != http.StatusNotFound {
 		t.Fatalf("a cached singer without a direct credit should not have a standalone endpoint: %d", image.StatusCode)

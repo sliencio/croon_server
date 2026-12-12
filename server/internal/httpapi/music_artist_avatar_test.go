@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 )
 
@@ -19,23 +20,24 @@ func TestFirstAvatarArtist(t *testing.T) {
 	}
 }
 
-func TestQQAvatarRequiresOneExactSingerIdentity(t *testing.T) {
+func TestQQArtistAvatarPrefersLibraryTrackThenFallsBackToSearchRank(t *testing.T) {
 	var result qqAvatarSearch
 	if err := json.Unmarshal([]byte(`{"data":{"song":{"list":[
-		{"singer":[{"name":"G.E.M. 邓紫棋","mid":"correct"}]},
-		{"singer":[{"name":"G.E.M.邓紫棋","mid":"correct"},{"name":"Other","mid":"other"}]},
-		{"singer":[{"name":"G.E.M.邓紫棋","mid":"invalid/path"}]}
+		{"songname":"Tag","singer":[{"name":"Tank","mid":"first"}]},
+		{"songname":"Another","singer":[{"name":"Tank","mid":"second"}]},
+		{"songname":"三国恋2022","singer":[{"name":"Tank吕建忠","mid":"track"},{"name":"F.I.R.飞儿乐团","mid":"collaborator"}]},
+		{"songname":"三国恋2022","singer":[{"name":"Tank","mid":"invalid/path"}]}
 	]}}}`), &result); err != nil {
 		t.Fatal(err)
 	}
-	if got := result.avatarFor("G.E.M.邓紫棋"); got != qqArtistAvatarPrefix+"correct.jpg" {
-		t.Fatalf("avatar = %q", got)
+	want := []string{qqArtistAvatarPrefix + "track.jpg", qqArtistAvatarPrefix + "first.jpg", qqArtistAvatarPrefix + "second.jpg"}
+	if got := result.avatarCandidates("Tank", "三国恋2022"); !slices.Equal(got, want) {
+		t.Fatalf("song title should identify the singer before using namesakes: %v", got)
 	}
-	if got := result.avatarFor("邓紫棋"); got != "" {
-		t.Fatalf("used an unverified partial match: %q", got)
+	if got := result.avatarCandidates("Tank", "Unavailable"); !slices.Equal(got, want[1:]) {
+		t.Fatalf("missing song should leave matching singer names in search order: %v", got)
 	}
-	result.Data.Song.List[1].Singer[0].MID = "ambiguous"
-	if got := result.avatarFor("G.E.M.邓紫棋"); got != "" {
-		t.Fatalf("chose between multiple identities: %q", got)
+	if got := result.avatarCandidates("Tan", "三国恋2022"); len(got) != 0 {
+		t.Fatalf("used an unverified partial match: %v", got)
 	}
 }
