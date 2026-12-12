@@ -313,7 +313,7 @@ function showView(name, params = {}) {
   const search = $('#search');
   const searchable = !['library', 'plugins', 'admin', 'logs', 'diagnostics'].includes(name);
   search.hidden = !searchable;
-  $('#book-layout').hidden = name !== 'shelf' || state.contentType !== 'audiobook' || Boolean(params.series);
+  $('#book-layout').hidden = name !== 'shelf' || state.contentType !== 'audiobook';
   syncBookLayoutButton();
   // 回到媒体库时把输入框回填成当前内容类型正在用的搜索词。
   if (name === 'shelf' &&
@@ -485,14 +485,23 @@ document.addEventListener('click', event => {
 
 /* ---------- 主页 ---------- */
 
-async function listAll(path, key, params = {}, signal) {
+async function listAll(path, key, params = {}, signal, expectedTotal = 0) {
   const result = [];
+  const trackIDs = key === 'tracks' ? new Set() : null;
+  let offset = 0;
   while (true) {
-    const query = new URLSearchParams({ ...params, limit: '200', offset: String(result.length) });
+    const query = new URLSearchParams({ ...params, limit: '200', offset: String(offset) });
     const data = await api(`${path}?${query}`, { signal });
     const rows = data[key] || [];
-    result.push(...rows);
-    if (!rows.length || (data.total == null ? rows.length < 200 : result.length >= data.total)) return result;
+    const before = result.length;
+    for (const row of rows) {
+      if (trackIDs?.has(row.id)) continue;
+      trackIDs?.add(row.id);
+      result.push(row);
+    }
+    offset += rows.length;
+    const total = Math.max(data.total || 0, expectedTotal);
+    if (result.length === before || (total ? offset >= total : rows.length < 200)) return result;
   }
 }
 
@@ -1303,6 +1312,10 @@ function syncBookLayoutButton() {
   button.title = label;
 }
 
+function bookGridClass() {
+  return `grid library-book-grid${bookListMode ? ' book-list-layout' : ''}`;
+}
+
 $('#book-layout').onclick = () => {
   bookListMode = !bookListMode;
   try { localStorage.setItem('croon.bookListMode', bookListMode ? '1' : '0'); } catch (_) { /* Storage is optional. */ }
@@ -1438,7 +1451,7 @@ function renderShelf() {
     </div>
     ${shelfBarHTML()}
     ${cards.length
-      ? `<div class="grid library-book-grid${bookListMode ? ' book-list-layout' : ''}">${cards.join('')}</div>`
+      ? `<div class="${bookGridClass()}">${cards.join('')}</div>`
       : "<p class=\"empty\">" + htmlText("书库是空的。到「管理」里添加媒体源并扫描。") + "</p>"}
   `;
 
@@ -1536,19 +1549,21 @@ async function removeFromSeries() {
 
 async function openSeries(id) {
   const collection = state.collections.find((c) => c.id === id);
-  const data = await api(`/collections/${id}/works?limit=200`);
-  if (state.shelfSource) data.works = data.works.filter(w => w.source_id === Number(state.shelfSource));
+  const works = await listAll(`/collections/${id}/works`, 'works', {
+    content_type: 'audiobook',
+    ...(state.shelfSource ? { source_id: state.shelfSource } : {}),
+  });
 
   const root = $('#view-shelf');
   root.innerHTML = `
     <div class="section-heading series-heading">
       <button id="back-shelf" class="ghost">${htmlText("← 书架")}</button>
       <strong style="font-size:16px">${esc(collection ? collection.title : '')}</strong>
-      <span class="muted">${htmlText("{0} 部", (state.shelfSource ? data.works.length : data.total))}</span>
+      <span class="muted">${htmlText("{0} 部", works.length)}</span>
       ${state.member.admin && collection ? `<button id="edit-series" class="primary">${htmlText("编辑")}</button>` : ''}
     </div>
-    ${data.works.length
-      ? `<div class="grid">${data.works.map((w) => cardHTML(w)).join('')}</div>`
+    ${works.length
+      ? `<div class="${bookGridClass()}">${works.map((w) => cardHTML(w)).join('')}</div>`
       : "<p class=\"empty\">" + htmlText("这个系列下还没有作品") + "</p>"}`;
 
   $('#back-shelf').addEventListener('click', () => loadShelf().catch(ex => toast(ex.message)));
@@ -1775,29 +1790,32 @@ async function openPlaylist(id) {
 
 /* ---------- 详情 ---------- */
 
+let workDetailRequest = 0;
+
 async function openWork(id) {
+  const request = ++workDetailRequest;
+  const route = currentRoute;
   try {
     const detail = await api('/works/' + id);
+    const path = `/works/${id}/tracks`;
+    const [tracks, readData, collectionData] = await Promise.all([
+      detail.work.content_type === 'audiobook'
+        ? listAll(path, 'tracks', {}, undefined, detail.work.track_count)
+        : api(path).then(data => data.tracks),
+      api(`/works/${id}/read-marks`).catch(() => ({ track_ids: [] })),
+      state.member.admin ? api('/collections').catch(() => null) : null,
+    ]);
+    if (request !== workDetailRequest || route !== currentRoute) return false;
+    const collections = collectionData?.collections ?? [];
     state.current = detail.work;
     state.position = detail.position;
-
-    const trackData = await api(`/works/${id}/tracks`);
-    state.tracks = trackData.tracks;
-
-    const readData = await api(`/works/${id}/read-marks`).catch(() => ({ track_ids: [] }));
+    state.tracks = tracks;
     state.readMarks = new Set(readData.track_ids || []);
     state.chapterEdit = false;
     state.detailPage = 0;
     state.detailQuery = '';
     state.detailSummaryExpanded = false;
 
-    // 管理员在详情页可以直接改系列，这里把可选系列一起拿下来。
-    let collections = [];
-    if (state.member.admin) {
-      try {
-        collections = (await api('/collections')).collections;
-      } catch (_) { /* 拿不到就先不给选，不影响播放 */ }
-    }
     state.detailCollections = collections;
 
     renderDetail(detail, collections);
@@ -1837,9 +1855,11 @@ function renderDetail(detail, collections = state.detailCollections || []) {
         <p class="muted">${esc(w.author || tr("未知作者"))}${w.narrator ? tr(" · 演播 ") + esc(w.narrator) : ''}</p>
         <p class="muted">${htmlText(music ? "{0} 首歌曲" : "{0} 章", w.track_count)} · ${fmtDur(w.total_ms)}</p>
         ${labels ? `<p>${labels}</p>` : ''}
-        ${w.summary ? music ? `<p>${esc(w.summary)}</p>` : `
-          <p id="detail-summary" class="detail-summary">${esc(w.summary.trim())}</p>
-          <button type="button" id="toggle-detail-summary" class="text-button" aria-controls="detail-summary" hidden></button>
+        ${w.summary?.trim() ? music ? `<p>${esc(w.summary)}</p>` : `
+          <div class="detail-summary-card">
+            <p id="detail-summary" class="detail-summary">${esc(w.summary.trim())}</p>
+            <button type="button" id="toggle-detail-summary" class="text-button" aria-controls="detail-summary" hidden></button>
+          </div>
         ` : ''}
         <div class="detail-actions">
           <button class="primary" id="play-from-start">${htmlText("从头播放")}</button>
