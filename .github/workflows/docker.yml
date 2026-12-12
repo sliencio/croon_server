@@ -1,9 +1,11 @@
 name: Docker
 
 on:
-  # 只在打标签和手动触发时构建镜像；日常提交不跑，省 Actions 分钟数。
+  # 标签推送也保留：由 GITHUB_TOKEN 创建的 Release 不会触发其他工作流。
   push:
     tags: ['v*']
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
       export_version:
@@ -12,12 +14,38 @@ on:
         required: false
 
 concurrency:
-  group: docker-${{ inputs.export_version || github.ref }}
-  cancel-in-progress: true
+  group: docker-${{ inputs.export_version || github.ref_name }}
+  queue: max
 
 jobs:
+  prepare:
+    if: inputs.export_version == '' && (github.event_name != 'release' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      build: ${{ steps.check.outputs.build }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          build=true
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]]; then
+            previous="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/docker.yml/runs" \
+              -f branch="$GITHUB_REF_NAME" -f head_sha="$GITHUB_SHA" -f status=success \
+              --jq '[.workflow_runs[] | select(.event == "push" or .event == "release")] | length')"
+            if (( previous > 0 )); then
+              echo "此标签的 Docker 镜像已发布"
+              build=false
+            fi
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+
   build:
-    if: inputs.export_version == ''
+    needs: prepare
+    if: needs.prepare.outputs.build == 'true'
     strategy:
       matrix:
         include:
@@ -104,6 +132,9 @@ jobs:
   publish:
     needs: build
     runs-on: ubuntu-latest
+    concurrency:
+      group: croon-server-ghcr-publication
+      queue: max
     permissions:
       contents: read
       packages: write
@@ -125,16 +156,16 @@ jobs:
         uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
         with:
           images: ghcr.io/${{ github.repository_owner }}/croon-server
-          # 正式版本同时发布版本号和 latest，分支构建只使用分支名。
-          flavor: latest=auto
+          flavor: latest=false
           tags: |
             type=ref,event=branch
             type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
 
       - name: 发布双架构镜像
         env:
           TAGS: ${{ steps.meta.outputs.tags }}
+          GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ github.event.release.prerelease }}
         run: |
           set -euo pipefail
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/croon-server"
@@ -142,6 +173,19 @@ jobs:
           while IFS= read -r tag; do
             if [ -n "$tag" ]; then tags+=(--tag "$tag"); fi
           done <<< "$TAGS"
+
+          if [[ "$GITHUB_REF_TYPE" == tag && "$PRERELEASE" != true && "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            # 共享标签只由对应范围内版本号最高的正式标签更新。
+            versions="$(gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v" \
+              --jq '.[].ref | ltrimstr("refs/tags/") | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))')"
+            minor="${GITHUB_REF_NAME%.*}"
+            if [[ "$GITHUB_REF_NAME" == "$(sort -V <<< "$versions" | tail -n 1)" ]]; then
+              tags+=(--tag "$image:latest")
+            fi
+            if [[ "$GITHUB_REF_NAME" == "$(awk -v prefix="$minor." 'index($0, prefix) == 1' <<< "$versions" | sort -V | tail -n 1)" ]]; then
+              tags+=(--tag "$image:${minor#v}")
+            fi
+          fi
           docker buildx imagetools create "${tags[@]}" \
             "$image@$(cat amd64.digest)" "$image@$(cat arm64.digest)"
 
