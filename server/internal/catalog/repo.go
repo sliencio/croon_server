@@ -414,9 +414,22 @@ func (r *Repo) ListTracks(ctx context.Context, workID int64) ([]Track, error) {
 }
 
 func (r *Repo) ListTracksPage(ctx context.Context, workID int64, limit, offset int) ([]Track, error) {
-	rows, err := r.db.QueryContext(ctx,
-		`SELECT id, work_id, ordinal, title, file_path, byte_size, duration_ms
-		 FROM tracks WHERE work_id = ? ORDER BY ordinal, id LIMIT ? OFFSET ?`, workID, limit, offset)
+	return r.listTracks(ctx, workID, limit, offset, 0)
+}
+
+func (r *Repo) FindWorkChapter(ctx context.Context, workID int64, chapter int) ([]Track, error) {
+	return r.listTracks(ctx, workID, 1, 0, chapter)
+}
+
+func (r *Repo) listTracks(ctx context.Context, workID int64, limit, offset, chapter int) ([]Track, error) {
+	query := `SELECT id, work_id, ordinal, title, file_path, byte_size, duration_ms
+		FROM tracks WHERE work_id = ?`
+	args := []any{workID}
+	if chapter > 0 {
+		query += " AND ordinal = ?"
+		args = append(args, chapter)
+	}
+	rows, err := r.db.QueryContext(ctx, query+" ORDER BY ordinal, id LIMIT ? OFFSET ?", append(args, limit, offset)...)
 	if err != nil {
 		return nil, err
 	}

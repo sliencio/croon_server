@@ -219,7 +219,19 @@ func (s *Server) listWorkTracks(w http.ResponseWriter, r *http.Request) {
 		limit = clamp(queryInt(r, "limit", 60), 1, 200)
 		offset = clamp(queryInt(r, "offset", 0), 0, 1<<20)
 	}
-	tracks, err := s.catalog.ListTracksPage(r.Context(), id, limit, offset)
+	var tracks []catalog.Track
+	total := work.TrackCount
+	if raw := r.URL.Query().Get("chapter"); r.URL.Query().Has("chapter") {
+		chapter, parseErr := strconv.Atoi(raw)
+		if parseErr != nil || chapter < 1 {
+			writeError(w, http.StatusBadRequest, "bad_request", "invalid chapter number")
+			return
+		}
+		tracks, err = s.catalog.FindWorkChapter(r.Context(), id, chapter)
+		total, offset = len(tracks), 0
+	} else {
+		tracks, err = s.catalog.ListTracksPage(r.Context(), id, limit, offset)
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "could not list tracks")
 		return
@@ -229,5 +241,5 @@ func (s *Server) listWorkTracks(w http.ResponseWriter, r *http.Request) {
 	for _, t := range tracks {
 		views = append(views, viewTrack(t))
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"tracks": views, "total": work.TrackCount, "offset": offset})
+	writeJSON(w, http.StatusOK, map[string]any{"tracks": views, "total": total, "offset": offset})
 }
