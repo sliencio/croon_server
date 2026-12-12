@@ -4335,8 +4335,8 @@ function openOfficialDialog(entries, installed, repo) {
     ? `<p class="empty">${htmlText("没有可用的官方插件")}</p>`
     : entries.map(({release, asset}) => {
         const existing = installed.get(asset.id);
-        const upToDate = existing && existing.official_version === release.tag;
-        const label = existing ? (upToDate ? "重新安装" : "更新") : "安装";
+        const sameVersion = existing && existing.official_version === release.tag;
+        const label = !existing ? "安装" : asset.update_available ? "更新" : sameVersion ? "重新安装" : "";
         const size = Math.max(1, Math.round(asset.size / 1024));
         return `<article class="official-item" data-official-row="${esc(asset.id)}">
           <div class="official-item-main">
@@ -4347,7 +4347,7 @@ function openOfficialDialog(entries, installed, repo) {
             <div class="muted">${esc(release.tag)} · ${size} KB</div>
           </div>
           <div class="official-item-side">
-            <button data-install-official="${esc(release.tag)}" data-official-asset="${esc(asset.name)}"${existing ? ` data-official-replace="${existing.id}"` : ''} class="${existing ? '' : 'primary'}">${htmlText(label)}</button>
+            ${label ? `<button data-install-official="${esc(release.tag)}" data-official-asset="${esc(asset.name)}"${existing ? ` data-official-replace="${existing.id}"` : ''} class="${existing ? '' : 'primary'}">${htmlText(label)}</button>` : ''}
             <div class="official-progress" hidden>
               <div class="progress-track"><div class="progress-fill" style="width:0%"></div></div>
               <span class="official-progress-text muted">${htmlText("准备中…")}</span>

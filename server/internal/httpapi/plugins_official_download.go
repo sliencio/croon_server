@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"croon/server/internal/catalog"
+	"golang.org/x/mod/semver"
 )
 
 const (
@@ -23,22 +24,26 @@ const (
 // officialPluginAsset 是 Release 里一个可安装的 .croonplugin。
 // ID 由文件名去掉扩展名得到，和插件清单里的 official_id 一致。
 type officialPluginAsset struct {
-	ID    string `json:"id"`
-	Name  string `json:"name"`
-	Size  int64  `json:"size"`
-	asset int64
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	Size            int64  `json:"size"`
+	UpdateAvailable bool   `json:"update_available"`
+	asset           int64
 }
 
 type officialPluginRelease struct {
-	Tag    string                `json:"tag"`
-	Name   string                `json:"name"`
-	Assets []officialPluginAsset `json:"assets"`
+	Tag     string                `json:"tag"`
+	Name    string                `json:"name"`
+	Assets  []officialPluginAsset `json:"assets"`
+	preview bool
 }
 
 type githubRelease struct {
-	TagName string `json:"tag_name"`
-	Name    string `json:"name"`
-	Assets  []struct {
+	TagName    string `json:"tag_name"`
+	Name       string `json:"name"`
+	Draft      bool   `json:"draft"`
+	Prerelease bool   `json:"prerelease"`
+	Assets     []struct {
 		ID   int64  `json:"id"`
 		Name string `json:"name"`
 		Size int64  `json:"size"`
@@ -53,7 +58,53 @@ func (s *Server) listOfficialPlugins(w http.ResponseWriter, r *http.Request) {
 			"could not load official plugins: "+err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"repo": s.officialRepo, "releases": releases})
+	plugins, err := s.catalog.ListPlugins(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "could not list installed plugins")
+		return
+	}
+	installed := make(map[string]string, len(plugins))
+	for _, p := range plugins {
+		installed[p.OfficialID] = officialPluginVersion(p.OfficialVersion)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"repo": s.officialRepo, "releases": latestOfficialPlugins(releases, installed)})
+}
+
+func officialPluginVersion(tag string) string {
+	return "v" + strings.TrimPrefix(tag, "v")
+}
+
+func latestOfficialPlugins(releases []officialPluginRelease, installed map[string]string) []officialPluginRelease {
+	newest := make(map[string]int)
+	for i, release := range releases {
+		version := officialPluginVersion(release.Tag)
+		if release.preview || !semver.IsValid(version) || semver.Prerelease(version) != "" {
+			continue
+		}
+		for _, asset := range release.Assets {
+			previous, found := newest[asset.ID]
+			if !found || semver.Compare(version, officialPluginVersion(releases[previous].Tag)) > 0 {
+				newest[asset.ID] = i
+			}
+		}
+	}
+
+	listed := make([]officialPluginRelease, 0)
+	for i, release := range releases {
+		entry := officialPluginRelease{Tag: release.Tag, Name: release.Name}
+		for _, asset := range release.Assets {
+			if selected, found := newest[asset.ID]; !found || selected != i {
+				continue
+			}
+			current := installed[asset.ID]
+			asset.UpdateAvailable = semver.IsValid(current) && semver.Compare(officialPluginVersion(release.Tag), current) > 0
+			entry.Assets = append(entry.Assets, asset)
+		}
+		if len(entry.Assets) > 0 {
+			listed = append(listed, entry)
+		}
+	}
+	return listed
 }
 
 // officialProgress 把安装过程的进度按 NDJSON 逐行写给浏览器。
@@ -298,7 +349,9 @@ func (s *Server) fetchOfficialPlugins(ctx context.Context) ([]officialPluginRele
 		if len(assets) == 0 {
 			continue
 		}
-		releases = append(releases, officialPluginRelease{Tag: release.TagName, Name: release.Name, Assets: assets})
+		releases = append(releases, officialPluginRelease{
+			Tag: release.TagName, Name: release.Name, Assets: assets, preview: release.Draft || release.Prerelease,
+		})
 	}
 	return releases, nil
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -337,6 +338,38 @@ func (s *Server) scrapeBatchItem(ctx context.Context, target catalog.ScrapeTarge
 		return item, scrapeFailed
 	}
 	best := bestWorkScrapeCandidate(latest, candidates)
+	title, credit := audiobookCompatibilityLookup(latest.Title, latest.Narrator)
+	if len(candidates) > 1 && title != strings.TrimSpace(latest.Title) &&
+		!similarScrapeCredit(normalizeScrapeScore(best.Narrator), normalizeScrapeScore(credit)) {
+		for _, p := range providers {
+			if !supportsAudiobookCreditLookup(p) || !slices.ContainsFunc(candidates, func(c plugin.Candidate) bool { return c.Plugin == p.Name }) {
+				continue
+			}
+			verified, err := s.scrapeAudiobookByCredit(ctx, latest, p, title, credit)
+			if err != nil {
+				item.Reason = err.Error()
+				return item, scrapeFailed
+			}
+			if verified == nil {
+				item.Reason = "有多个同名候选，无法核对演播署名，请手动选择"
+				return item, scrapeMissed
+			}
+			current, err := s.catalog.GetWork(ctx, work.ID)
+			if errors.Is(err, catalog.ErrNotFound) || (err == nil && current.ContentType != contentType) {
+				return item, scrapeSkipped
+			}
+			if err != nil {
+				item.Reason = err.Error()
+				return item, scrapeFailed
+			}
+			if current.Title != latest.Title || current.Narrator != latest.Narrator || current.Author != latest.Author {
+				item.Reason = "作品资料在刮削期间已更新"
+				return item, scrapeFailed
+			}
+			latest, best = current, *verified
+			break
+		}
+	}
 	if !sameScrapeTitle(latest.Title, best.Title) {
 		item.Reason = "作品资料在刮削期间已更新"
 		return item, scrapeFailed
