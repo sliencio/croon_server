@@ -219,6 +219,7 @@ function logout() {
   history.replaceState(null, '');
   state.token = '';
   state.member = null;
+  homeSelections.clear();
   state.current = null;
   state.tracks = [];
   state.playback = null;
@@ -526,34 +527,49 @@ function homeResumeHTML(item, music, chapter = '') {
     </div><button id="resume-btn" class="home-play" aria-label="${htmlText("继续播放")}">▶</button></div>`;
 }
 
-function currentHomeSong() {
-  const playback = state.playback;
-  if (playback?.work.content_type !== 'music') return null;
+const homeSelections = new Map();
+
+function currentHomeItem(type) {
+  const playback = displayedPlayback();
+  if (playback?.work.content_type !== type) return null;
+  const track = playback.tracks[playback.index];
   return {
     work: playback.work,
-    song: playingSong(playback),
-    position: {offset_ms: Math.round(audio.currentTime * 1000)},
+    song: type === 'music' ? playingSong(playback) : null,
+    chapter_ordinal: track.ordinal,
+    position: {offset_ms: pendingPlayback ? 0 : Math.round(audio.currentTime * 1000)},
   };
 }
+
+function currentHomeSong() { return currentHomeItem('music'); }
 
 function syncHomeMusicButton() {
   if (state.contentType !== 'music') return;
   const button = $('#resume-btn', $('#view-home'));
   if (!button || !currentHomeSong()) return;
-  button.textContent = audio.paused ? '▶' : '⏸';
-  button.setAttribute('aria-label', tr(audio.paused ? "继续播放" : "暂停"));
+  button.disabled = pendingPlayback !== null;
+  button.classList.toggle('is-loading', button.disabled);
+  button.textContent = button.disabled || audio.paused ? '▶' : '⏸';
+  button.setAttribute('aria-label', tr(button.disabled ? "加载中…" : audio.paused ? "继续播放" : "暂停"));
 }
 
-function updateHomeSong() {
-  if (currentRoute?.view !== 'home' || state.contentType !== 'music') return;
-  const item = currentHomeSong();
+function updateHomePlayback() {
+  if (currentRoute?.view !== 'home') return;
+  const type = state.contentType;
+  const music = type === 'music';
+  const item = currentHomeItem(type) || homeSelections.get(type);
   const root = $('#view-home');
   const card = $('.home-continue, .home-empty', root);
-  if (!item || !card) return;
-  card.outerHTML = homeResumeHTML(item, true);
-  $('#resume-btn', root).onclick = () => resumeItem(item);
+  if (!card) return;
+  card.outerHTML = homeResumeHTML(item, music, item ? chapterText(item.chapter_ordinal, item.work.track_count) : '');
+  const resume = $('#resume-btn', root);
+  if (resume) {
+    resume.disabled = pendingPresentation?.work.content_type === type;
+    resume.onclick = () => resumeItem(item);
+  }
+  $('#home-library', root)?.addEventListener('click', () => loadShelf().catch(ex => toast(ex.message)));
   const open = $('#home-open', root);
-  if (open) open.onclick = () => openWork(item.work.id);
+  if (item && open) open.onclick = () => openWork(item.work.id);
   syncHomeMusicButton();
 }
 
@@ -574,7 +590,13 @@ async function loadHome() {
   const chapterOf = (row) => music ? '' : chapterText(row.chapter_ordinal || chapters.get(row.work.id), row.work.track_count);
   const root = $('#view-home');
   const music = type === 'music';
-  const item = (music ? currentHomeSong() : null) || (recent.items || [])[0];
+  const remote = (recent.items || [])[0];
+  const remembered = homeSelections.get(type);
+  if (!remembered || (remote?.position?.touched_at &&
+      Date.parse(remote.position.touched_at) > (remembered.selectedAt || 0))) {
+    homeSelections.set(type, remote);
+  }
+  const item = currentHomeItem(type) || homeSelections.get(type);
   const hour = new Date().getHours();
   const greeting = hour < 11 ? tr("早上好") : hour < 18 ? tr("下午好") : tr("晚上好");
   root.innerHTML = `<div class="page-heading"><div><h1>${htmlText("{0}，欢迎回来", (greeting))}</h1><p class="muted">${htmlText("让喜欢的声音，陪伴每一天。")}</p></div>${modeSwitch()}</div>
@@ -891,7 +913,14 @@ function bindSongs(root, songs) {
 async function playSong(song, queue, { alreadySaved = false, resume = false } = {}) {
   if (!song) return;
   const request = ++playbackRequest;
-  showPendingPlayback(request, song.title);
+  showPendingPlayback(request, {
+    work: {
+      id: song.work_id, content_type: 'music', title: song.album_title || song.title,
+      author: song.artist, cover_path: song.cover_path,
+      cover_hash: song.track_cover ? '' : song.cover_hash,
+    },
+    tracks: [song], index: 0, song,
+  });
   try {
     if (state.playback && !alreadySaved) await savePosition();
     const [detail, tracks, recent] = await Promise.all([
@@ -916,10 +945,7 @@ async function playSong(song, queue, { alreadySaved = false, resume = false } = 
     updateNowPlaying();
   } catch (ex) {
     if (request !== playbackRequest) return;
-    clearPendingPlayback();
-    setPlayerLoading(false);
-    if (state.playback) renderPlayerDetails(state.playback);
-    else $('#player').hidden = true;
+    restorePlaybackPresentation();
     toast(ex.message);
   }
 }
@@ -1011,13 +1037,25 @@ async function resumeItem(item) {
     } catch (_) { /* Fall back to the song in recent history. */ }
     return playSong(item.song, queue, { resume: true });
   }
-  if (await openWork(item.work.id)) await resumeCurrentWork(item.work.id);
+  const request = ++playbackRequest;
+  showPendingPlayback(request, {
+    work: item.work, tracks: [{ ordinal: item.chapter_ordinal }], index: 0,
+  });
+  try {
+    if (await openWork(item.work.id) && request === playbackRequest) {
+      await resumeCurrentWork(item.work.id, request);
+    }
+  } finally {
+    if (pendingPlayback === request) restorePlaybackPresentation();
+  }
 }
 
-async function resumeCurrentWork(workId) {
-  const request = ++playbackRequest;
+async function resumeCurrentWork(workId, request = ++playbackRequest) {
   const route = currentRoute;
-  showPendingPlayback(request, state.current.title);
+  const currentIndex = state.tracks.findIndex(track => track.id === state.position?.track_id);
+  showPendingPlayback(request, {
+    work: state.current, tracks: state.tracks.length ? state.tracks : [{}], index: Math.max(0, currentIndex),
+  });
   try {
     await savePosition();
     const pos = await api('/works/' + workId + '/position');
@@ -1028,12 +1066,7 @@ async function resumeCurrentWork(workId) {
   } catch (ex) {
     if (request === playbackRequest) toast(ex.message);
   } finally {
-    if (pendingPlayback === request) {
-      clearPendingPlayback();
-      setPlayerLoading(false);
-      if (state.playback) renderPlayerDetails(state.playback);
-      else $('#player').hidden = true;
-    }
+    if (pendingPlayback === request) restorePlaybackPresentation();
   }
 }
 
@@ -1982,7 +2015,8 @@ async function setChaptersRead(detail, read, ids = $$('.pick-ch').filter(b => b.
 /* ---------- 播放 ---------- */
 
 const audio = $('#audio');
-let playbackRequest = 0, pendingPlayback = null;
+let playbackRequest = 0, pendingPlayback = null, pendingPresentation = null;
+function displayedPlayback() { return pendingPresentation || state.playback; }
 
 function setPlayerLoading(loading) {
   for (const button of [$('#p-toggle'), $('.now-toggle')]) {
@@ -1991,18 +2025,46 @@ function setPlayerLoading(loading) {
   }
 }
 
-function showPendingPlayback(request, title) {
+function showPendingPlayback(request, presentation) {
+  if (!pendingPresentation && state.playback) {
+    const type = state.playback.work.content_type;
+    homeSelections.set(type, { ...currentHomeItem(type), selectedAt: Date.now() });
+  }
   pendingPlayback = request;
+  pendingPresentation = presentation;
   $('#p-toggle').disabled = true;
-  $('#p-title').textContent = title;
-  $('#p-chapter').textContent = tr("加载中…");
+  $('#p-seek').disabled = true;
+  state.seeking = false;
+  $('#p-cur').textContent = fmtDur(0);
+  $('#p-dur').textContent = fmtDur(presentation.tracks[presentation.index].duration_ms);
+  setSeekValue(0);
   $('#player').hidden = false;
   setPlayerLoading(true);
+  renderPlayerDetails(presentation);
+  if (presentation.work.content_type === 'music') {
+    loadPlayingSongMetadata(presentation, presentation.tracks[presentation.index]);
+  }
+  updateHomePlayback();
+  if (nowPlaying.open) updateNowPlaying();
 }
 
 function clearPendingPlayback() {
   pendingPlayback = null;
+  pendingPresentation = null;
   $('#p-toggle').disabled = false;
+  $('#p-seek').disabled = false;
+}
+
+function restorePlaybackPresentation() {
+  clearPendingPlayback();
+  setPlayerLoading(false);
+  if (state.playback) renderPlayerDetails(state.playback);
+  else {
+    $('#player').hidden = true;
+    if (nowPlaying.open) nowPlaying.close();
+  }
+  updateHomePlayback();
+  updateNowPlaying();
 }
 
 function playingSong(playback) {
@@ -2010,7 +2072,7 @@ function playingSong(playback) {
   const track = playback.tracks[playback.index];
   const song = playback.song?.id === track.id ? playback.song : {};
   const metadata = playback.musicMetadata?.id === track.id ? playback.musicMetadata.data : null;
-  const filename = track.title.trim();
+  const filename = (track.title || '').trim();
   const cleanTitle = filename.replace(/_(?:h|hq|sq)$/i, '').trim() || filename;
   const parts = cleanTitle.match(/^(.+?)\s+-\s+(.+)$/);
   const artist = metadata?.artist || song.artist || work.author;
@@ -2024,6 +2086,8 @@ function playingSong(playback) {
     artist: artist || (hasArtistPrefix ? prefix : ''),
     album_title: metadata?.album_title || song.album_title || work.title,
     cover_path: work.cover_path,
+    cover_hash: metadata?.cover_path ? metadata.cover_hash
+      : song.track_cover ? song.cover_hash : work.cover_hash,
     track_cover: Boolean(metadata?.cover_path || song.track_cover),
   };
 }
@@ -2040,8 +2104,8 @@ function renderPlayerDetails(playback) {
   const music = playback.work.content_type === 'music';
   const cover = $('#p-cover');
   const title = $('#p-title');
-  cover.hidden = !music;
-  $('#p-details').classList.toggle('player-meta-with-cover', music);
+  cover.hidden = false;
+  $('#p-details').classList.add('player-meta-with-cover');
   if (music) {
     const song = playingSong(playback);
     title.textContent = song.title;
@@ -2057,7 +2121,8 @@ function renderPlayerDetails(playback) {
     $('#p-chapter').textContent = chapterText(chapterNo(tracks[index], index), work.track_count || tracks.length);
     if (!podcastPlayback) publishPlaybackArtwork(work.title, work.author || '', $('#p-chapter').textContent,
       work.cover_path ? `works/${work.id}/cover` : null, work.cover_hash);
-    cover.replaceChildren();
+    const artwork = coverHTML(work, 'cover player-song-cover', 'span');
+    if (cover.innerHTML !== artwork) cover.innerHTML = artwork;
   }
   title.title = title.textContent;
 }
@@ -2067,13 +2132,14 @@ function loadPlayingSongMetadata(playback, track) {
   const request = {id: track.id, data: null};
   playback.musicMetadata = request;
   api('/tracks/' + track.id + '/music-metadata').then(metadata => {
-    if (state.playback !== playback || playback.musicMetadata !== request) return;
     request.data = metadata;
-    renderPlayerDetails(playback);
-    if (audio.readyState > HTMLMediaElement.HAVE_NOTHING) updateHomeSong();
+    const visible = displayedPlayback();
+    if (visible?.musicMetadata !== request) return;
+    renderPlayerDetails(visible);
+    updateHomePlayback();
     if (nowPlaying.open) renderNowPlaying();
   }).catch(() => {
-    if (playback.musicMetadata === request) playback.musicMetadata = null;
+    if (displayedPlayback()?.musicMetadata === request) displayedPlayback().musicMetadata = null;
   });
 }
 
@@ -2082,10 +2148,11 @@ async function startPlayback(index, offsetMs, fromPlayer = false, suppliedSource
   if (!source || !source.tracks[index]) return false;
   request ??= ++playbackRequest;
   if (state.playback && !saved) {
-    showPendingPlayback(request, source.work.content_type === 'music' ? source.tracks[index].title : source.work.title);
+    showPendingPlayback(request, { ...source, index });
     await savePosition();
   }
   if (request !== playbackRequest) return false;
+  const previewMetadata = pendingPresentation?.musicMetadata;
   clearPendingPlayback();
   if (!fromPlayer && !suppliedSource && state.current?.id === source.work.id) source.position = state.position;
   if (!fromPlayer) {
@@ -2097,14 +2164,19 @@ async function startPlayback(index, offsetMs, fromPlayer = false, suppliedSource
   state.playback.index = index;
   state.playback.startRecorded = false;
   const track = source.tracks[index];
+  if (previewMetadata?.id === track.id) state.playback.musicMetadata = previewMetadata;
   const music = source.work.content_type === 'music';
   const resumeAt = Math.max(0, (offsetMs || 0) / 1000);
+  setSeekValue(0);
+  $('#p-cur').textContent = fmtDur(offsetMs);
   audio.defaultPlaybackRate = music ? 1 : bookSpeed;
   loadTrackSource(track, resumeAt, false);
   audio.playbackRate = audio.defaultPlaybackRate;
   $('#player').hidden = false;
   renderPlayerDetails(state.playback);
   if (music) loadPlayingSongMetadata(state.playback, track);
+  homeSelections.set(source.work.content_type, { ...currentHomeItem(source.work.content_type), selectedAt: Date.now() });
+  updateHomePlayback();
   $('#p-dur').textContent = fmtDur(track.duration_ms);
   $('#p-mode').hidden = !music;
   $('#p-back15').hidden = music;
@@ -2273,8 +2345,8 @@ async function movePlayback(direction, automatic = false) {
 }
 $('#p-prev').addEventListener('click', () => movePlayback(-1));
 $('#p-next').addEventListener('click', () => movePlayback(1));
-$('#p-back15').addEventListener('click', () => { audio.currentTime = Math.max(0, audio.currentTime - 15); });
-$('#p-forward15').addEventListener('click', () => { audio.currentTime = Math.min(audio.duration || Infinity, audio.currentTime + 15); });
+$('#p-back15').addEventListener('click', () => { if (!pendingPlayback) audio.currentTime = Math.max(0, audio.currentTime - 15); });
+$('#p-forward15').addEventListener('click', () => { if (!pendingPlayback) audio.currentTime = Math.min(audio.duration || Infinity, audio.currentTime + 15); });
 const playbackModes = ['sequence', 'single', 'shuffle'];
 try {
   const savedMode = localStorage.getItem('croon.playMode');
@@ -2316,11 +2388,12 @@ $('#p-queue').addEventListener('click', () => {
 });
 
 audio.addEventListener('playing', () => {
+  if (pendingPlayback) return;
   highlightCurrentSong();
-  if (!pendingPlayback) setPlayerLoading(false);
+  setPlayerLoading(false);
   const playback = state.playback;
   if (playback?.work.content_type === 'music') {
-    updateHomeSong();
+    updateHomePlayback();
     if (!playback.startRecorded) {
       playback.startRecorded = true;
       void savePosition();
@@ -2343,7 +2416,7 @@ audio.addEventListener('pause', () => {
 });
 
 audio.addEventListener('timeupdate', () => {
-  if (state.seeking) return;
+  if (pendingPlayback || state.seeking) return;
   const dur = audio.duration || 0;
   if (!dur) return;
   $('#p-cur').textContent = fmtDur(audio.currentTime * 1000);
@@ -2467,7 +2540,7 @@ let nowTab, nowTrackID, nowLyrics = [], nowQueue, nowQueueIndex;
 let nowQueueOpener;
 
 function openNowMusicQueue() {
-  if (state.playback?.work.content_type !== 'music' || nowMusicQueue.open) return;
+  if (pendingPlayback || state.playback?.work.content_type !== 'music' || nowMusicQueue.open) return;
   nowQueueOpener = document.activeElement;
   history.pushState({ croon: currentRoute, playing: true, musicQueue: true }, '');
   openNowPlaying();
@@ -2542,7 +2615,7 @@ nowMusicQueueList.onclick = event => {
 };
 
 function openNowPlaying() {
-  if (!state.playback || nowPlaying.open) return;
+  if (!displayedPlayback() || nowPlaying.open) return;
   nowTab = null;
   nowTrackID = null;
   nowPlaying.classList.remove('now-expanded');
@@ -2551,7 +2624,7 @@ function openNowPlaying() {
 }
 
 $('#p-details').onclick = () => {
-  if (!state.playback || nowPlaying.open) return;
+  if (!displayedPlayback() || nowPlaying.open) return;
   history.pushState({ croon: currentRoute, playing: true }, '');
   openNowPlaying();
 };
@@ -2664,12 +2737,13 @@ nowPlaying.addEventListener('close', () => {
 });
 
 function syncNowControls() {
-  if (!nowPlaying.open) return;
-  const music = state.playback.work.content_type === 'music';
+  if (!nowPlaying.open || !displayedPlayback()) return;
+  const music = displayedPlayback().work.content_type === 'music';
   nowPlaying.classList.toggle('now-music', music);
   nowPlaying.classList.toggle('now-paused', audio.paused);
   const toggle = $('[data-player-control="p-toggle"]', nowPlaying);
-  toggle.setAttribute('aria-label', audio.paused ? tr("播放") : tr("暂停"));
+  toggle.disabled = pendingPlayback !== null;
+  toggle.setAttribute('aria-label', pendingPlayback ? tr("加载中…") : audio.paused ? tr("播放") : tr("暂停"));
   const mode = $('[data-player-control="p-mode"]', nowPlaying);
   mode.textContent = $('#p-mode').textContent;
   mode.title = state.playMode === 'sequence' ? tr("列表循环") : $('#p-mode').title;
@@ -2685,11 +2759,13 @@ function syncNowControls() {
 function syncNowProgress() {
   if (!nowPlaying.open) return;
   const seek = $('#now-seek');
-  const duration = Number.isFinite(audio.duration) ? audio.duration : 0;
-  const value = duration ? Math.round(audio.currentTime / duration * 1000) : 0;
+  const time = pendingPlayback ? 0 : audio.currentTime;
+  const duration = !pendingPlayback && Number.isFinite(audio.duration) ? audio.duration : 0;
+  seek.disabled = pendingPlayback !== null;
+  const value = duration ? Math.round(time / duration * 1000) : 0;
   seek.value = value;
   seek.style.setProperty('--fill', value / 10 + '%');
-  $('#now-elapsed').textContent = fmtDur(audio.currentTime * 1000);
+  $('#now-elapsed').textContent = fmtDur(time * 1000);
   $('#now-duration').textContent = fmtDur(duration * 1000);
   if (nowTab === 'chapters') {
     const rows = $$('[data-chapter-offset]', nowPlaying);
@@ -2726,7 +2802,15 @@ function parseLyrics(text) {
 }
 
 function updateNowPlaying() {
-  if (!nowPlaying.open || !state.playback) return;
+  if (!nowPlaying.open || !displayedPlayback()) return;
+  if (pendingPresentation) {
+    nowTrackID = null;
+    nowTab = pendingPresentation.work.content_type === 'music' ? 'lyrics' : 'chapters';
+    renderNowPlaying();
+    syncNowControls();
+    syncNowProgress();
+    return;
+  }
   const playback = state.playback;
   const track = playback.tracks[playback.index];
   const music = playback.work.content_type === 'music';
@@ -2772,7 +2856,8 @@ function selectNowPanel(tab) {
 }
 
 function renderNowPlaying() {
-  const playback = state.playback;
+  const playback = displayedPlayback();
+  if (!playback) return;
   const work = playback.work;
   const track = playback.tracks[playback.index];
   const music = work.content_type === 'music';
@@ -2822,7 +2907,7 @@ function renderNowPlaying() {
   } else {
     content.innerHTML = playback.tracks.map((item, i) => `<button class="now-row" data-now-index="${i}" ${i === playback.index ? 'aria-current="true"' : ''}><span>${i + 1}</span><strong>${esc(chapterText(chapterNo(item, i)))}</strong><small>${fmtDur(item.duration_ms)}</small></button>`).join('');
     $$('[data-now-index]', content).forEach(button => button.onclick = () => {
-      startPlayback(Number(button.dataset.nowIndex), 0, true);
+      if (!pendingPlayback) startPlayback(Number(button.dataset.nowIndex), 0, true);
     });
     const row = content.querySelector('[aria-current]');
     if (row) content.scrollTop = row.offsetTop - 48;
