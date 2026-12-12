@@ -149,16 +149,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - arch: amd64
-            runner: ubuntu-latest
-          - arch: arm64
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
+        arch: [amd64, arm64]
+    runs-on: ubuntu-latest
     permissions:
       contents: write
       packages: read
     steps:
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: '1.26.x'
+          cache: false
+
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io
@@ -183,13 +184,13 @@ jobs:
             exit 0
           fi
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/croon-server:$version"
-          docker pull --platform "linux/$ARCH" "$image"
-          platform="$(docker image inspect --platform "linux/$ARCH" --format '{{.Os}}/{{.Architecture}}' "$image")"
-          if [ "$platform" != "linux/$ARCH" ]; then
-            echo "::error::镜像架构应为 linux/$ARCH，实际为 $platform"
-            exit 1
-          fi
-          docker image save --platform "linux/$ARCH" "$image" | gzip -1 > "$archive"
+          go install github.com/google/go-containerregistry/cmd/crane@v0.20.7
+          tarball="${archive%.gz}"
+          "$(go env GOPATH)/bin/crane" pull --platform "linux/$ARCH" "$image" "$tarball"
+          config="$(tar -xOf "$tarball" manifest.json | jq -er --arg image "$image" \
+            'if length == 1 and .[0].RepoTags == [$image] then .[0].Config else error("unexpected image tag") end')"
+          tar -xOf "$tarball" "$config" | jq -e --arg arch "$ARCH" '.os == "linux" and .architecture == $arch'
+          gzip -1 "$tarball"
           gzip -t "$archive"
           sha256sum "$archive" > "$archive.sha256"
           gh release upload "$TAG" "$archive" "$archive.sha256" --clobber
