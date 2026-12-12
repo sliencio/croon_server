@@ -3541,7 +3541,10 @@ async function loadPlugins() {
   root.innerHTML = `
     <div class="panel">
       <h2>${htmlText("刮削插件 {0}", (pluginHelpHTML()))}</h2>
-      <div class="row scrape-name-toolbar"><button type="button" data-scrape-name-rules>${htmlText("自定义匹配规则")}</button></div>
+      <section class="scrape-name-toolbar">
+        <div class="row"><button type="button" data-scrape-name-rules>${htmlText("自定义匹配规则")}</button></div>
+        <div class="scrape-name-saved" data-saved-name-rules hidden></div>
+      </section>
       <p class="muted">${htmlText("WASM 插件在服务端沙箱里执行；HTTP 插件是独立服务，实现 POST /scrape。\n        为有声书和音乐分别设置默认插件，详情页可选择其他适用插件。")}</p>
       <div class="row"><button data-scrape-all="audiobook" class="primary">${htmlText("刮削所有书籍")}</button><button data-scrape-all="music">${htmlText("一键刮削音乐")}</button></div>
       ${scrapeProgressHTML('audiobook')}
@@ -3599,7 +3602,18 @@ async function loadPlugins() {
   $$('[data-scrape-all]', root).forEach(button => {
     button.onclick = () => openBatchScrape(button.dataset.scrapeAll);
   });
-  $('[data-scrape-name-rules]', root).onclick = openScrapeNameRules;
+  const nameRulesSummary = $('[data-saved-name-rules]', root);
+  const savedNameRules = {};
+  const showSavedRules = (type, rules) => {
+    savedNameRules[type] = rules;
+    if (nameRulesSummary.isConnected) renderSavedScrapeNameRules(nameRulesSummary, savedNameRules);
+  };
+  $('[data-scrape-name-rules]', root).onclick = () => openScrapeNameRules(showSavedRules);
+  for (const type of ['audiobook', 'music']) {
+    void api('/scrape/name-rules/' + type).then(({rules}) => {
+      if (!Object.hasOwn(savedNameRules, type)) showSavedRules(type, rules);
+    }).catch(() => {});
+  }
   const openOfficial = $('[data-open-official]', root);
   if (openOfficial) {
     openOfficial.addEventListener('click', () => {
@@ -4332,7 +4346,31 @@ function openScrapeResults(work, result) {
 }
 
 // 官方插件改成弹窗列表：页面只留一个入口按钮，下载时在行内显示进度。
-function openScrapeNameRules() {
+function scrapeNameFieldLabels(type) {
+  return {
+    title: type === 'music' ? "歌名" : "书名",
+    author: "作者", narrator: "演播者", artist: "歌手", literal: "分隔文本", wildcard: "通配符",
+  };
+}
+
+function renderSavedScrapeNameRules(root, saved) {
+  root.innerHTML = ['audiobook', 'music'].filter(type => saved[type]?.length).map(type => {
+    const labels = scrapeNameFieldLabels(type);
+    return `<section>
+      <h4>${htmlText(type === 'music' ? "音乐" : "有声书")}</h4>
+      <ol>${saved[type].map(rule => `<li><div class="scrape-name-example-parts">${rule.map(block => {
+        if (block.kind !== 'literal') return `<span>${htmlText(labels[block.kind])}</span>`;
+        const value = /^ +$/.test(block.text)
+          ? block.text.length === 1 ? htmlText("空格") : htmlText("{0} 个空格", block.text.length)
+          : esc(block.text);
+        return `<span class="scrape-name-saved-literal" title="${htmlText("分隔文本")}">${value}</span>`;
+      }).join('')}</div></li>`).join('')}</ol>
+    </section>`;
+  }).join('');
+  root.hidden = !root.firstElementChild;
+}
+
+function openScrapeNameRules(onSave) {
   const back = showModal(`
     <h3 class="scrape-name-title">
       ${htmlText("自定义匹配规则")}
@@ -4376,7 +4414,6 @@ function openScrapeNameRules() {
   let scrollFrame = 0;
   let saving = false;
   let ready = false;
-  const labels = {author: "作者", narrator: "演播者", artist: "歌手", literal: "分隔文本", wildcard: "通配符"};
   const examples = {
     audiobook: [
       ['轮回乐园-悦音涟漪丶不倾', ['title', '-', 'narrator']],
@@ -4389,7 +4426,7 @@ function openScrapeNameRules() {
   };
 
   function renderExamples() {
-    const fields = {...labels, title: kind.value === 'music' ? "歌名" : "书名"};
+    const fields = scrapeNameFieldLabels(kind.value);
     const rows = examples[kind.value];
     exampleList.innerHTML = rows.map(([sample, parts], i) => `
       <div class="scrape-name-example">
@@ -4511,10 +4548,10 @@ function openScrapeNameRules() {
 
   function render() {
     const rows = rules[kind.value];
-    const title = kind.value === 'music' ? "歌名" : "书名";
+    const labels = scrapeNameFieldLabels(kind.value);
     const choices = kind.value === 'music' ? ['title', 'artist'] : ['title', 'author', 'narrator'];
     choices.push('literal', 'wildcard');
-    const label = block => block === 'title' ? title : labels[block];
+    const label = block => labels[block];
     list.innerHTML = rows.map((row, index) => `
       <li class="scrape-name-rule" data-rule="${index}">
         <div class="scrape-name-heading">
@@ -4609,8 +4646,10 @@ function openScrapeNameRules() {
     try {
       for (const type of dirty) {
         kind.value = type;
+        renderExamples();
         render();
-        await api('/scrape/name-rules/' + type, {method: 'PUT', body: {rules: rules[type]}});
+        const saved = await api('/scrape/name-rules/' + type, {method: 'PUT', body: {rules: rules[type]}});
+        onSave(type, saved.rules);
         dirty.delete(type);
       }
       back.remove();

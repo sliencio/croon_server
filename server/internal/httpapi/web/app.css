@@ -803,6 +803,11 @@ main {
 .scrape-footer { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 18px; }
 .scrape-footer .grow { flex: 1; }
 .scrape-name-toolbar { padding-block: 6px 12px; margin-block-end: 12px; border-bottom: 1px solid var(--line); }
+.scrape-name-saved section { margin-block-start: 10px; }
+.scrape-name-saved h4 { margin: 0 0 5px; }
+.scrape-name-saved ol { margin: 0; padding-inline-start: 1.65em; }
+.scrape-name-saved li + li { margin-block-start: 5px; }
+.scrape-name-saved .scrape-name-saved-literal { color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
 .scrape-name-modal { width: min(690px, 100%); }
 .scrape-name-title { display: flex; align-items: center; gap: 8px; }
 .scrape-name-title button { width: 27px; height: 27px; padding: 0; border-radius: 50%; }
