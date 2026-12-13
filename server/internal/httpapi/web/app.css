@@ -1623,8 +1623,8 @@ main {
 .music-tabs { display: flex; flex-wrap: wrap; gap: 8px 24px; border-bottom: 1px solid var(--line); }
 .music-tabs button { height: auto; min-height: 40px; border: 0; background: transparent; border-radius: 0; padding: 8px 3px; color: var(--muted); }
 .music-tabs button.active { color: var(--text); box-shadow: inset 0 -3px 0 var(--accent); font-weight: 700; }
-.music-library-toolbar { align-items: center; gap: 4px 8px; }
-.music-library-toolbar button[data-tab] { min-width: 60px; min-height: 32px; padding: 4px 9px; border-radius: 16px; }
+.music-library-toolbar { align-items: center; gap: 4px 5px; }
+.music-library-toolbar button[data-tab] { min-width: 54px; min-height: 32px; padding: 4px 8px; border-radius: 16px; }
 .music-library-toolbar button[data-tab].active { background: var(--category-fill); color: var(--category-ink); box-shadow: none; font-weight: 500; }
 #music-source, .book-library-toolbar #shelf-source {
   max-width: min(35%, 136px);
@@ -1790,7 +1790,7 @@ main {
   .library-book-grid .card-body { padding-inline: 5px; }
   .library-book-grid .card-title { font-size: 13px; }
   .music-library-toolbar { gap: 3px; }
-  .music-library-toolbar button[data-tab] { min-width: clamp(40px, 13.5vw, 56px); padding-inline: 6px; }
+  .music-library-toolbar button[data-tab] { min-width: clamp(40px, 12vw, 50px); padding-inline: 6px; }
 }
 .recent-list-row { height: auto; justify-content: flex-start; text-align: start; background: transparent; border: 0; border-bottom: 1px solid var(--line-soft); }
 .recent-list-body > span { display: block; }
