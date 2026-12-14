@@ -19,7 +19,7 @@ const maxRemoteDepth = 8
 // scanWebDAV 用 PROPFIND 递归列目录，然后走和本地一样的增量同步逻辑。
 //
 // 远程不做时长探测（那等于把每个文件都拉一遍），所以 duration 记为 0；
-// 也因此指纹只能靠「路径 + 大小」，比本地少一个 mtime 维度。
+// 服务端未返回修改时间时，指纹退回路径与大小。
 func (s *Scanner) scanWebDAV(ctx context.Context, src catalog.Source, ignored []string) (Result, error) {
 	if len(s.vaultKey) == 0 {
 		return Result{}, errors.New("vault key is not configured, cannot read remote credentials")
@@ -56,7 +56,7 @@ func (s *Scanner) scanWebDAV(ctx context.Context, src catalog.Source, ignored []
 				continue
 			}
 			if audioExts[strings.ToLower(path.Ext(entry.Path))] {
-				files = append(files, fileEntry{Path: entry.Path, Size: entry.Size})
+				files = append(files, fileEntry{Path: entry.Path, Size: entry.Size, ModTime: entry.ModTime})
 			}
 		}
 		return nil
@@ -116,7 +116,7 @@ func (s *Scanner) scanWebDAV(ctx context.Context, src catalog.Source, ignored []
 				Ordinal:  i + 1,
 				Title:    remoteTrackTitle(e.Path),
 				FilePath: remotePrefix + e.Path,
-				ByteSize: e.Size,
+				ByteSize: e.Size, SourceMTime: e.ModTime,
 			})
 		}
 

@@ -82,7 +82,12 @@ func (r *Repo) SyncTracks(ctx context.Context, workID int64, tracks []Track) err
 
 	existing := map[string]existingTrack{}
 	var sourceID int64
-	if err := tx.QueryRowContext(ctx, `SELECT source_id FROM works WHERE id = ?`, workID).Scan(&sourceID); err != nil {
+	var contentType string
+	var autoScrape bool
+	if err := tx.QueryRowContext(ctx, `SELECT source_id, content_type, EXISTS(
+			SELECT 1 FROM maintenance_jobs
+			WHERE key = 'scan:' || works.source_id AND interval_minutes > 0 AND auto_scrape = 1
+		) FROM works WHERE id = ?`, workID).Scan(&sourceID, &contentType, &autoScrape); err != nil {
 		return fmt.Errorf("load work source: %w", err)
 	}
 	rows, err := tx.QueryContext(ctx,
@@ -136,6 +141,22 @@ func (r *Repo) SyncTracks(ctx context.Context, workID int64, tracks []Track) err
 		}
 	}
 
+	// 新增和替换才进入待刮削队列，章节重排与删除不触发刮削。
+	queuedBook := false
+	changed := func(id int64) error {
+		if autoScrape && !queuedBook {
+			var track any
+			if contentType == ContentMusic {
+				track = id
+			} else {
+				queuedBook = true
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO pending_scrapes(work_id,track_id) VALUES(?,?)`, workID, track); err != nil {
+				return err
+			}
+		}
+		return writeChange(ctx, tx, Change{Entity: "track", EntityID: id, WorkID: workID, SourceID: sourceID, Kind: ChangeUpsert})
+	}
 	// 3) 按 file_path 更新或插入，保持已有行的 id 不变。
 	for _, t := range tracks {
 		state := ProbePending
@@ -153,21 +174,23 @@ func (r *Repo) SyncTracks(ctx context.Context, workID int64, tracks []Track) err
 			if err != nil {
 				return fmt.Errorf("insert track %q: %w", t.FilePath, err)
 			}
-			if id, err := res.LastInsertId(); err == nil {
-				if err := writeChange(ctx, tx, Change{
-					Entity: "track", EntityID: id, WorkID: workID, SourceID: sourceID, Kind: ChangeUpsert,
-				}); err != nil {
-					return fmt.Errorf("record track %q: %w", t.FilePath, err)
-				}
+			id, err := res.LastInsertId()
+			if err != nil {
+				return err
+			}
+			if err := changed(id); err != nil {
+				return fmt.Errorf("record track %q: %w", t.FilePath, err)
 			}
 			continue
 		}
 
-		if ex.size == t.ByteSize && ex.modTime == t.SourceMTime {
+		// 老版本远程条目没有修改时间。首次获取时只补基准，不把整库当作替换。
+		remoteBaseline := strings.HasPrefix(t.FilePath, remotePrefix) && (ex.modTime == 0 || t.SourceMTime == 0)
+		if ex.size == t.ByteSize && (ex.modTime == t.SourceMTime || remoteBaseline) {
 			// 文件没动：只更新展示字段，时长和探测状态原样保留。
 			if _, err := tx.ExecContext(ctx,
-				`UPDATE tracks SET ordinal = ?, title = ? WHERE id = ?`,
-				t.Ordinal, t.Title, ex.id,
+				`UPDATE tracks SET ordinal = ?, title = ?, source_mtime = COALESCE(NULLIF(?,0),source_mtime) WHERE id = ?`,
+				t.Ordinal, t.Title, t.SourceMTime, ex.id,
 			); err != nil {
 				return fmt.Errorf("update track %q: %w", t.FilePath, err)
 			}
@@ -185,9 +208,7 @@ func (r *Repo) SyncTracks(ctx context.Context, workID int64, tracks []Track) err
 			return fmt.Errorf("update track %q: %w", t.FilePath, err)
 		}
 		// 音频文件被替换过，客户端缓存的这一条也应该重新取。
-		if err := writeChange(ctx, tx, Change{
-			Entity: "track", EntityID: ex.id, WorkID: workID, SourceID: sourceID, Kind: ChangeUpsert,
-		}); err != nil {
+		if err := changed(ex.id); err != nil {
 			return fmt.Errorf("record track %q: %w", t.FilePath, err)
 		}
 	}

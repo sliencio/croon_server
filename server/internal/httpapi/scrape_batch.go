@@ -21,6 +21,7 @@ type scrapeBatchRequest struct {
 	ContentType string `json:"content_type"`
 	WorkID      int64  `json:"work_id,omitempty"`
 	FailedOnly  bool   `json:"failed_only"`
+	ScanFirst   bool   `json:"scan_first"`
 	Parallel    int    `json:"parallel"`
 }
 
@@ -29,6 +30,8 @@ type scrapeBatchStatus struct {
 	ContentType string `json:"content_type"`
 	WorkID      int64  `json:"work_id,omitempty"`
 	FailedOnly  bool   `json:"failed_only"`
+	Scanning    bool   `json:"scanning,omitempty"`
+	Automatic   bool   `json:"automatic,omitempty"`
 	Running     bool   `json:"running"`
 	Total       int    `json:"total"`
 	Done        int    `json:"done"`
@@ -131,7 +134,7 @@ func (s *Server) startScrapeBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	contentType, valid := catalog.ParseContentType(req.ContentType)
-	if !valid || req.WorkID < 0 || req.Parallel < 0 || req.Parallel > 32 || req.PluginID < 0 {
+	if !valid || (req.ScanFirst && req.WorkID != 0) || req.WorkID < 0 || req.Parallel < 0 || req.Parallel > 32 || req.PluginID < 0 {
 		writeError(w, 400, "bad_request", "invalid scrape batch options")
 		return
 	}
@@ -176,30 +179,145 @@ func (s *Server) startScrapeBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.nameRules = rules
-	s.scrapeMu.Lock()
-	defer s.scrapeMu.Unlock()
-	if batch := s.scrapeBatches[contentType]; batch != nil && batch.snapshot().Running {
+	batch := s.reserveScrape(scrapeBatchStatus{ContentType: contentType, WorkID: req.WorkID, FailedOnly: req.FailedOnly, Scanning: req.ScanFirst})
+	if batch == nil {
 		writeError(w, 409, "scrape_running", "已有刮削正在进行")
+		return
+	}
+	if req.ScanFirst {
+		writeJSON(w, http.StatusAccepted, batch.snapshot())
+		s.launchScrape(func() {
+			ctx := s.background
+			sources, err := s.catalog.ListSources(ctx)
+			if err != nil {
+				batch.finishScan(err)
+				return
+			}
+			for _, source := range sources {
+				if source.Enabled && source.ContentType == contentType {
+					if err := s.scanLibrary(ctx, source.ID); err != nil {
+						batch.finishScan(err)
+						return
+					}
+				}
+			}
+			targets, err := s.catalog.ScrapeTargets(ctx, contentType, 0, req.FailedOnly)
+			if err != nil {
+				batch.finishScan(err)
+				return
+			}
+			batch.setTotal(len(targets))
+			s.runScrapeBatch(batch, targets, providers, req.scrapeOptions, parallel)
+		})
 		return
 	}
 	targets, err := s.catalog.ScrapeTargets(ctx, contentType, req.WorkID, req.FailedOnly)
 	if err != nil {
+		batch.finishScan(err)
 		writeError(w, 500, "internal_error", "could not load scrape targets")
 		return
 	}
-	status := scrapeBatchStatus{
-		ID: time.Now().UTC().Format(time.RFC3339Nano), ContentType: contentType, WorkID: req.WorkID,
-		FailedOnly: req.FailedOnly, Total: len(targets), Running: true,
+	batch.setTotal(len(targets))
+	writeJSON(w, http.StatusAccepted, batch.snapshot())
+	s.launchScrape(func() { s.runScrapeBatch(batch, targets, providers, req.scrapeOptions, parallel) })
+}
+
+var errScrapeBusy = errors.New("已有刮削正在进行")
+
+// 扫描和刮削共用同一任务位置，避免同步期间另一个批次抢先启动。
+func (s *Server) reserveScrape(status scrapeBatchStatus) *scrapeBatch {
+	s.scrapeMu.Lock()
+	defer s.scrapeMu.Unlock()
+	if batch := s.scrapeBatches[status.ContentType]; batch != nil && batch.snapshot().Running {
+		return nil
 	}
+	status.ID = time.Now().UTC().Format(time.RFC3339Nano)
+	status.Running = true
 	batch := &scrapeBatch{status: status, active: make(map[int]string)}
-	s.scrapeBatches[contentType] = batch
-	run := func() { s.runScrapeBatch(batch, targets, providers, req.scrapeOptions, parallel) }
+	s.scrapeBatches[status.ContentType] = batch
+	return batch
+}
+
+func (b *scrapeBatch) setTotal(n int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.status.Scanning = false
+	b.status.Total = n
+}
+
+func (b *scrapeBatch) finishScan(err error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.status.Scanning = false
+	b.status.Running = false
+	if err != nil {
+		b.status.Error = err.Error()
+	}
+}
+
+func (s *Server) launchScrape(run func()) {
 	if s.workers == nil {
 		go run()
 	} else {
 		s.workers.Go(run)
 	}
-	writeJSON(w, http.StatusAccepted, status)
+}
+
+func (s *Server) scanAndScrape(ctx context.Context, id int64) (err error) {
+	source, err := s.catalog.GetSource(ctx, id)
+	if err != nil {
+		return err
+	}
+	kind := source.ContentType
+	batch := s.reserveScrape(scrapeBatchStatus{ContentType: kind, Scanning: true, Automatic: true})
+	if batch == nil {
+		return errScrapeBusy
+	}
+	defer func() {
+		if err != nil {
+			batch.finishScan(err)
+		}
+	}()
+	if err = s.scanLibrary(ctx, id); err != nil {
+		return err
+	}
+	targets, err := s.catalog.PendingScrapeTargets(ctx, kind, id)
+	if err != nil {
+		return err
+	}
+	if len(targets) == 0 {
+		batch.finishScan(nil)
+		return nil
+	}
+	enabled, err := s.catalog.EnabledPlugins(ctx)
+	if err != nil {
+		return err
+	}
+	options := scrapeOptions{Fallback: true}
+	for _, p := range enabled {
+		if p.ContentType == kind && p.ScrapeDefault {
+			options.PluginID = p.ID
+			break
+		}
+	}
+	providers := workScrapePlugins(enabled, kind, options)
+	if kind == catalog.ContentMusic {
+		providers = musicScrapePlugins(enabled, options)
+	}
+	if len(providers) == 0 {
+		return errors.New("扫描完成，等待启用适用的刮削插件")
+	}
+	rules, err := s.loadScrapeNameRules(ctx, kind)
+	if err != nil {
+		return err
+	}
+	options.nameRules, err = compileScrapeNameRules(kind, rules)
+	if err != nil {
+		return err
+	}
+	batch.setTotal(len(targets))
+	s.launchScrape(func() { s.runScrapeBatch(batch, targets, providers, options, 1) })
+	return nil
 }
 
 func (b *scrapeBatch) claim(total int) (int, bool) {

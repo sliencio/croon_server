@@ -863,7 +863,7 @@ main {
 .scrape-inline input { width: 88px; }
 .scrape-inline span { font-size: 12.5px; font-weight: 500; color: var(--muted); }
 .scrape-options { display: grid; gap: 10px; }
-.scrape-option {
+label.scrape-option {
   display: flex;
   align-items: flex-start;
   gap: 10px;

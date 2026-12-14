@@ -88,14 +88,15 @@ func New(cfg SourceConfig, password string) (*Client, error) {
 }
 
 type Entry struct {
-	Path  string // 相对于 base 的路径，不带开头斜杠
-	IsDir bool
-	Size  int64
+	Path    string // 相对于 base 的路径，不带开头斜杠
+	IsDir   bool
+	Size    int64
+	ModTime int64
 }
 
 const propfindBody = `<?xml version="1.0" encoding="utf-8"?>
 <d:propfind xmlns:d="DAV:">
-  <d:prop><d:resourcetype/><d:getcontentlength/></d:prop>
+  <d:prop><d:resourcetype/><d:getcontentlength/><d:getlastmodified/></d:prop>
 </d:propfind>`
 
 type multistatus struct {
@@ -107,6 +108,7 @@ type multistatus struct {
 					Collection *struct{} `xml:"collection"`
 				} `xml:"resourcetype"`
 				ContentLength string `xml:"getcontentlength"`
+				LastModified  string `xml:"getlastmodified"`
 			} `xml:"prop"`
 		} `xml:"propstat"`
 	} `xml:"response"`
@@ -171,17 +173,20 @@ func (c *Client) parseMultistatus(body []byte, requested string) ([]Entry, error
 		}
 
 		isDir := strings.HasSuffix(href, "/")
-		var size int64
+		var size, mtime int64
 		for _, ps := range r.Propstat {
 			if ps.Prop.ResourceType.Collection != nil {
 				isDir = true
+			}
+			if modified, err := http.ParseTime(strings.TrimSpace(ps.Prop.LastModified)); err == nil {
+				mtime = modified.UnixNano()
 			}
 			if ps.Prop.ContentLength != "" {
 				size, _ = strconv.ParseInt(ps.Prop.ContentLength, 10, 64)
 			}
 		}
 
-		out = append(out, Entry{Path: rel, IsDir: isDir, Size: size})
+		out = append(out, Entry{Path: rel, IsDir: isDir, Size: size, ModTime: mtime})
 	}
 	return out, nil
 }

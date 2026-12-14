@@ -106,7 +106,7 @@ type Result struct {
 type fileEntry struct {
 	Path    string
 	Size    int64
-	ModTime int64 // UnixNano；远程文件为 0
+	ModTime int64 // UnixNano；远程端未提供时为 0
 }
 
 var ErrScanRunning = errors.New("a scan is already running for this source")

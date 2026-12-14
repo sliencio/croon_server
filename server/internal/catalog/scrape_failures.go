@@ -7,15 +7,32 @@ import (
 
 // ScrapeTarget identifies a work for audiobook scraping or a track for music scraping.
 type ScrapeTarget struct {
-	WorkID  int64 `json:"work_id"`
-	TrackID int64 `json:"track_id,omitempty"`
+	PendingID int64 `json:"-"`
+	WorkID    int64 `json:"work_id"`
+	TrackID   int64 `json:"track_id,omitempty"`
 }
 
 // ScrapeTargets snapshots the batch before any metadata updates can affect its selection.
 func (r *Repo) ScrapeTargets(ctx context.Context, contentType string, workID int64, failedOnly bool) ([]ScrapeTarget, error) {
-	query := "SELECT w.id, 0 FROM works w"
+	return r.scrapeTargets(ctx, contentType, workID, failedOnly, 0)
+}
+
+// PendingScrapeTargets 仅选指定媒体源中扫描发现的变化。
+func (r *Repo) PendingScrapeTargets(ctx context.Context, contentType string, sourceID int64) ([]ScrapeTarget, error) {
+	return r.scrapeTargets(ctx, contentType, 0, false, sourceID)
+}
+
+func (r *Repo) scrapeTargets(ctx context.Context, contentType string, workID int64, failedOnly bool, sourceID int64) ([]ScrapeTarget, error) {
+	query := "SELECT w.id, 0, IFNULL(p.id,0) FROM works w LEFT JOIN pending_scrapes p ON p.work_id=w.id AND IFNULL(p.track_id,0)=0"
 	if contentType == ContentMusic {
-		query = "SELECT w.id, t.id FROM works w JOIN tracks t ON t.work_id = w.id"
+		query = "SELECT w.id, t.id, IFNULL(p.id,0) FROM works w JOIN tracks t ON t.work_id = w.id LEFT JOIN pending_scrapes p ON p.work_id=w.id AND IFNULL(p.track_id,0)=t.id"
+	}
+	if sourceID > 0 {
+		// 定时任务从待处理队列出发，避免每次遍历整个曲库。
+		query = "SELECT w.id,0,p.id FROM pending_scrapes p JOIN works w ON w.id=p.work_id AND p.track_id IS NULL"
+		if contentType == ContentMusic {
+			query = "SELECT w.id,t.id,p.id FROM pending_scrapes p JOIN tracks t ON t.id=p.track_id JOIN works w ON w.id=p.work_id AND t.work_id=w.id"
+		}
 	}
 	if failedOnly {
 		query += " JOIN scrape_failures f ON f.work_id = w.id"
@@ -31,6 +48,10 @@ func (r *Repo) ScrapeTargets(ctx context.Context, contentType string, workID int
 		query += " AND w.id = ?"
 		args = append(args, workID)
 	}
+	if sourceID > 0 {
+		query += " AND w.source_id=?"
+		args = append(args, sourceID)
+	}
 	query += " ORDER BY w.id"
 	if contentType == ContentMusic {
 		query += ", t.ordinal, t.id"
@@ -44,7 +65,7 @@ func (r *Repo) ScrapeTargets(ctx context.Context, contentType string, workID int
 	var targets []ScrapeTarget
 	for rows.Next() {
 		var target ScrapeTarget
-		if err := rows.Scan(&target.WorkID, &target.TrackID); err != nil {
+		if err := rows.Scan(&target.WorkID, &target.TrackID, &target.PendingID); err != nil {
 			return nil, err
 		}
 		targets = append(targets, target)
@@ -54,6 +75,17 @@ func (r *Repo) ScrapeTargets(ctx context.Context, contentType string, workID int
 
 // SaveScrapeResult keeps only pending failures. A successful scrape removes its own entry.
 func (r *Repo) SaveScrapeResult(ctx context.Context, target ScrapeTarget, reason string) error {
+	if err := r.saveScrapeResult(ctx, target, reason); err != nil {
+		return err
+	}
+	if target.PendingID > 0 {
+		_, err := r.db.ExecContext(ctx, "DELETE FROM pending_scrapes WHERE id=?", target.PendingID)
+		return err
+	}
+	return nil
+}
+
+func (r *Repo) saveScrapeResult(ctx context.Context, target ScrapeTarget, reason string) error {
 	if reason == "" {
 		_, err := r.db.ExecContext(ctx, "DELETE FROM scrape_failures WHERE work_id = ? AND track_id IS NULLIF(?, 0)",
 			target.WorkID, target.TrackID)

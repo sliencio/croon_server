@@ -4,16 +4,20 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"croon/server/internal/backup"
 	"croon/server/internal/catalog"
+	"croon/server/internal/plugin"
 	"croon/server/internal/scanner"
 	"croon/server/internal/store"
 )
@@ -203,4 +207,161 @@ func TestPodcastStreamsRangesWithoutDownloading(t *testing.T) {
 	if out.Code != 502 {
 		t.Fatalf("accepted non-audio content: status %d", out.Code)
 	}
+}
+
+func TestScheduledIncrementalScrape(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	repo := catalog.NewRepo(db)
+	var workers sync.WaitGroup
+	s := Server{db: db, catalog: repo, background: ctx, workers: &workers, plugins: plugin.NewClient(), logger: slog.Default(), scrapeBatches: make(map[string]*scrapeBatch), scanner: scanner.New(repo, scanner.NoopProber{}, 1, nil)}
+	root := t.TempDir()
+	write := func(file, content string) {
+		if err := os.WriteFile(filepath.Join(root, file), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("01.mp3", "a")
+	write("02.mp3", "b")
+	source, err := repo.CreateSource(ctx, catalog.SourceSpec{Title: "测试作品", Kind: "local", RootPath: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec("INSERT INTO maintenance_jobs(key,interval_minutes,keep_count,auto_scrape) VALUES ('scan:'||?,1,7,1)", source.ID); err != nil {
+		t.Fatal(err)
+	}
+	run := func() {
+		if err := s.runMaintenance(ctx); err != nil {
+			t.Fatal(err)
+		}
+		workers.Wait()
+	}
+	manual := s.reserveScrape(scrapeBatchStatus{ContentType: source.ContentType})
+	run()
+	var stamp string
+	if err := db.QueryRow("SELECT last_attempt FROM maintenance_jobs").Scan(&stamp); err != nil || stamp != "" {
+		t.Fatalf("busy: %q %v", stamp, err)
+	}
+	manual.finishScan(nil)
+	run()
+	pending, err := repo.PendingScrapeTargets(ctx, source.ContentType, source.ID)
+	if err != nil || len(pending) != 1 {
+		t.Fatalf("pending: %v %v", pending, err)
+	}
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"candidates":[{"title":"测试作品","author":"作者"}]}`)
+	}))
+	defer provider.Close()
+	if _, err := repo.CreatePlugin(ctx, "books", provider.URL, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	check := func(n int) {
+		if _, err := db.Exec("UPDATE maintenance_jobs SET last_attempt=''"); err != nil {
+			t.Fatal(err)
+		}
+		run()
+		st := s.scrapeBatches[source.ContentType].snapshot()
+		if !st.Automatic || st.Running || st.Scanning || st.Error != "" || st.Matched != n || st.Total != n {
+			t.Fatalf("batch: %+v", st)
+		}
+	}
+	check(1)
+	check(0)
+	write("03.mp3", "c")
+	write("04.mp3", "d")
+	check(1)
+	check(0)
+}
+
+func TestPendingMusicScrapes(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	repo := catalog.NewRepo(db)
+	root := t.TempDir()
+	src, err := repo.CreateSource(ctx, catalog.SourceSpec{Title: "曲目", Kind: "local", RootPath: root, ContentType: catalog.ContentMusic})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec("INSERT INTO maintenance_jobs(key,interval_minutes,keep_count,auto_scrape) VALUES ('scan:'||?,1,7,1)", src.ID); err != nil {
+		t.Fatal(err)
+	}
+	scan := scanner.New(repo, scanner.NoopProber{}, 1, nil)
+	update := func(file, content string, n int) []catalog.ScrapeTarget {
+		if err := os.WriteFile(filepath.Join(root, file), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := scan.ScanSourceContext(ctx, src.ID); err != nil {
+			t.Fatal(err)
+		}
+		pending, err := repo.PendingScrapeTargets(ctx, catalog.ContentMusic, src.ID)
+		if err != nil || len(pending) != n {
+			t.Fatalf("pending: %v %v", pending, err)
+		}
+		return pending
+	}
+	first := update("02.mp3", "a", 1)[0]
+	if err := repo.SaveScrapeResult(ctx, first, ""); err != nil {
+		t.Fatal(err)
+	}
+	next := update("01.mp3", "b", 1)[0]
+	if next.TrackID == first.TrackID {
+		t.Fatal("重排不应触发刮削")
+	}
+	replaced := update("01.mp3", "replacement", 1)[0]
+	if replaced.TrackID != next.TrackID || replaced.PendingID == next.PendingID {
+		t.Fatal("替换文件应更新队列")
+	}
+	if err := repo.SaveScrapeResult(ctx, next, ""); err != nil {
+		t.Fatal(err)
+	}
+	update("03.mp3", "c", 2)
+	if _, err := db.Exec("UPDATE maintenance_jobs SET auto_scrape=0"); err != nil {
+		t.Fatal(err)
+	}
+	update("04.mp3", "d", 0)
+}
+
+func TestWebDAVIncrementalReplacement(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var modified atomic.Value
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(207)
+		_, _ = io.WriteString(w, `<multistatus xmlns="DAV:"><response><href>/01.mp3</href><propstat><prop><getcontentlength>100</getcontentlength><getlastmodified>`+modified.Load().(string)+`</getlastmodified></prop></propstat></response></multistatus>`)
+	}))
+	defer remote.Close()
+	repo := catalog.NewRepo(db)
+	src, err := repo.CreateSource(ctx, catalog.SourceSpec{Title: "远程", Kind: "webdav", Config: `{"url":"` + remote.URL + `"}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scan := scanner.New(repo, scanner.NoopProber{}, 1, nil).WithVaultKey([]byte("test"))
+	check := func(stamp string, n int) {
+		modified.Store(stamp)
+		if _, err := scan.ScanSourceContext(ctx, src.ID); err != nil {
+			t.Fatal(err)
+		}
+		pending, err := repo.PendingScrapeTargets(ctx, src.ContentType, src.ID)
+		if err != nil || len(pending) != n {
+			t.Fatalf("pending: %v %v", pending, err)
+		}
+	}
+	check("", 0)
+	if _, err = db.Exec("INSERT INTO maintenance_jobs(key,interval_minutes,keep_count,auto_scrape) VALUES ('scan:'||?,1,7,1)", src.ID); err != nil {
+		t.Fatal(err)
+	}
+	check("Mon, 14 Dec 2026 00:00:00 GMT", 0)
+	check("Mon, 14 Dec 2026 00:01:00 GMT", 1)
 }

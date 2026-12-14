@@ -31,10 +31,19 @@ func TestScrapeBatchRetriesPersistedFailuresByTypeAndAlbum(t *testing.T) {
 	source := decode[struct{ ID int64 }](t, h.doJSON(t, "POST", "/library/sources", map[string]string{
 		"title": "Music", "root_path": root, "content_type": "music",
 	}, token))
-	if resp := h.doJSON(t, "POST", "/library/sources/"+itoa(source.ID)+"/scan", nil, token); resp.StatusCode != 200 {
-		t.Fatalf("scan music source: %d", resp.StatusCode)
+	schedule := "/library/sources/" + itoa(source.ID) + "/schedule"
+	if resp := h.doJSON(t, "PUT", schedule, map[string]any{"interval_minutes": 360, "auto_scrape": true}, token); resp.StatusCode != 204 {
+		t.Fatalf("schedule: %d", resp.StatusCode)
+	}
+	settings := decode[map[string]any](t, h.doJSON(t, "GET", schedule, nil, token))
+	if settings["interval_minutes"] != float64(360) || settings["auto_scrape"] != true {
+		t.Fatal(settings)
 	}
 
+	// 固定上次运行时间，让测试中的首次扫描只由手动批次发起。
+	if _, err := h.db.Exec("UPDATE maintenance_jobs SET last_attempt=?", time.Now().UTC().Format(time.RFC3339)); err != nil {
+		t.Fatal(err)
+	}
 	var ready atomic.Bool
 	unblock := make(chan struct{})
 	releaseBooks := sync.OnceFunc(func() { close(unblock) })
@@ -134,9 +143,14 @@ func TestScrapeBatchRetriesPersistedFailuresByTypeAndAlbum(t *testing.T) {
 	}
 
 	start(request("audiobook", books.ID, false, 0))
-	start(request("music", music.ID, false, 0))
+	musicRequest := request("music", music.ID, false, 0)
+	musicRequest["scan_first"] = true
+	start(musicRequest)
 	if job := wait("music"); job.Done != 3 || job.Matched != 1 || job.Missed != 1 || job.Failed != 1 || job.Error != "" {
 		t.Fatalf("music batch: %+v", job)
+	}
+	if pending, err := h.cat.PendingScrapeTargets(ctx, musicType, source.ID); err != nil || len(pending) != 0 {
+		t.Fatalf("pending after manual batch: %v %v", pending, err)
 	}
 	if resp := h.doJSON(t, "POST", "/scrape/batch", request("audiobook", books.ID, false, 0), token); resp.StatusCode != http.StatusConflict {
 		t.Fatalf("second audiobook batch: %d", resp.StatusCode)

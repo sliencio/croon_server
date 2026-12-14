@@ -3508,7 +3508,7 @@ async function loadLibrary({ silent = false } = {}) {
             ${s.enabled === false ? ' · ' + htmlText("已停用") : ''}</div>
         </div>
         <div class="management-actions">
-          <button data-scan="${s.id}" ${s.enabled === false ? 'disabled' : ''}>${htmlText("扫描")}</button>
+          <button data-scan="${s.id}" ${s.enabled === false ? 'disabled' : ''}>${htmlText("增量扫描")}</button>
           <details class="row-actions"><summary>${htmlText("更多")}</summary>
             <div class="row-action-menu">
               <button data-edit-source="${s.id}">${htmlText("编辑")}</button>
@@ -3596,7 +3596,7 @@ async function loadLibrary({ silent = false } = {}) {
       try {
         const r = await api(`/library/sources/${sourceId}/scan`, { method: 'POST' });
         await pollScan(sourceId);
-        toast(tr("扫描完成：{0} 部作品 / {1} 章", (r.works), (r.tracks)));
+        toast(tr("扫描完成：{0} 部作品 / {1} 条音频 · 跳过 {2} 部未变作品", r.works, r.tracks, r.skipped));
         // 扫描后留在当前页面刷新数据，不切回书架，也不闪一下“加载中”。
         await loadShelf({ navigate: false });
         await loadLibrary({ silent: true });
@@ -3604,7 +3604,7 @@ async function loadLibrary({ silent = false } = {}) {
         toast(ex.message);
         await pollScan(sourceId);
         btn.disabled = false;
-        btn.textContent = tr("扫描");
+        btn.textContent = tr("增量扫描");
         cancel.remove();
       }
     });
@@ -3723,7 +3723,9 @@ function renderScrapeProgress() {
     const summary = tr("成功 {0} · 未匹配 {1} · 失败 {2}", job.matched, job.missed, job.failed);
     let message;
     if (job.running) {
-      if (!job.current) {
+      if (job.scanning) {
+        message = tr("正在同步媒体库…");
+      } else if (!job.current) {
         message = tr("{0}/{1} · 正在汇总…", job.done, job.total);
       } else if (type === 'music') {
         message = tr("{0}/{1} · 同时处理 {2} 首 · 《{3}》", job.done, job.total, job.active, job.current);
@@ -3737,6 +3739,7 @@ function renderScrapeProgress() {
     } else {
       message = tr("完成 · {0}", summary);
     }
+    if (job.automatic) message = tr("自动增量刮削") + ' · ' + message;
     if (job.skipped) message += ' · ' + tr("已跳过 {0} 项", job.skipped);
     if (label.textContent !== message) {
       label.textContent = message;
@@ -3816,6 +3819,10 @@ function openBatchScrape(type, workID) {
       </label>` : ''}
     </div>
     <div class="scrape-options">
+      ${workID ? '' : `<label class="scrape-option">
+        <input id="batch-scrape-sync" type="checkbox">
+        <span><strong>${htmlText("刮削前先同步媒体库")}</strong></span>
+      </label>`}
       <label class="scrape-option">
         <input id="batch-scrape-fallback" type="checkbox" checked>
         <span><strong>${htmlText(music ? "用其他音乐插件补齐封面和歌词" : "无匹配时尝试其他适用插件")}</strong></span>
@@ -3873,6 +3880,7 @@ function openBatchScrape(type, workID) {
           ...(workID ? {work_id: workID} : {}),
           plugin_id: Number(select.value),
           fallback: $('#batch-scrape-fallback', modal).checked,
+          scan_first: !!$('#batch-scrape-sync', modal)?.checked,
           failed_only: $('#batch-scrape-failed', modal).checked,
           parallel,
         }});

@@ -23,9 +23,10 @@ type jobSettings struct {
 type maintenanceJob struct {
 	Key string `json:"key"`
 	jobSettings
-	Attempt string `json:"last_attempt"`
-	Success string `json:"last_success"`
-	Error   string `json:"last_error"`
+	AutoScrape bool   `json:"auto_scrape"`
+	Attempt    string `json:"last_attempt"`
+	Success    string `json:"last_success"`
+	Error      string `json:"last_error"`
 }
 
 func (s *Server) maintenanceKey(w http.ResponseWriter, r *http.Request) (string, bool) {
@@ -49,8 +50,8 @@ func (s *Server) getMaintenance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	job := maintenanceJob{Key: key, jobSettings: jobSettings{Keep: 7}}
-	err := s.db.QueryRowContext(r.Context(), `SELECT interval_minutes,keep_count,last_attempt,last_success,last_error FROM maintenance_jobs WHERE key=?`, key).
-		Scan(&job.Interval, &job.Keep, &job.Attempt, &job.Success, &job.Error)
+	err := s.db.QueryRowContext(r.Context(), `SELECT interval_minutes,keep_count,auto_scrape,last_attempt,last_success,last_error FROM maintenance_jobs WHERE key=?`, key).
+		Scan(&job.Interval, &job.Keep, &job.AutoScrape, &job.Attempt, &job.Success, &job.Error)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		writeError(w, 500, "internal_error", "could not load schedule")
 		return
@@ -74,17 +75,20 @@ func (s *Server) putMaintenance(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	settings := jobSettings{Keep: 7}
+	settings := struct {
+		jobSettings
+		AutoScrape bool `json:"auto_scrape"`
+	}{jobSettings: jobSettings{Keep: 7}}
 	if !decodeJSON(w, r, &settings) {
 		return
 	}
-	if !validSchedule(settings, 100) {
+	if !validSchedule(settings.jobSettings, 100) {
 		writeError(w, 400, "bad_request", "invalid schedule interval or retention")
 		return
 	}
-	if _, err := s.db.ExecContext(r.Context(), `INSERT INTO maintenance_jobs(key, interval_minutes, keep_count)
-		VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET interval_minutes=excluded.interval_minutes, keep_count=excluded.keep_count`,
-		key, settings.Interval, settings.Keep); err != nil {
+	if _, err := s.db.ExecContext(r.Context(), `INSERT INTO maintenance_jobs(key, interval_minutes, keep_count,auto_scrape)
+		VALUES(?,?,?,?) ON CONFLICT(key) DO UPDATE SET interval_minutes=excluded.interval_minutes, keep_count=excluded.keep_count,auto_scrape=excluded.auto_scrape`,
+		key, settings.Interval, settings.Keep, key != "backup" && settings.Interval > 0 && settings.AutoScrape); err != nil {
 		writeError(w, 500, "internal_error", "could not save schedule")
 		return
 	}
@@ -130,7 +134,7 @@ func runPeriodically(ctx context.Context, task func(context.Context) error) {
 }
 
 func (s *Server) runMaintenance(ctx context.Context) error {
-	rows, err := s.db.QueryContext(ctx, `SELECT key,interval_minutes,keep_count,last_attempt
+	rows, err := s.db.QueryContext(ctx, `SELECT key,interval_minutes,keep_count,auto_scrape,last_attempt
 		FROM maintenance_jobs WHERE interval_minutes>0 AND (key='backup' OR EXISTS(
 		SELECT 1 FROM sources WHERE 'scan:'||id=key AND enabled=1)) ORDER BY last_attempt,key`)
 	if err != nil {
@@ -139,7 +143,7 @@ func (s *Server) runMaintenance(ctx context.Context) error {
 	var jobs []maintenanceJob
 	for rows.Next() {
 		var job maintenanceJob
-		if err := rows.Scan(&job.Key, &job.Interval, &job.Keep, &job.Attempt); err != nil {
+		if err := rows.Scan(&job.Key, &job.Interval, &job.Keep, &job.AutoScrape, &job.Attempt); err != nil {
 			rows.Close()
 			return err
 		}
@@ -156,8 +160,8 @@ func (s *Server) runMaintenance(ctx context.Context) error {
 			continue
 		}
 		stamp := now.Format(time.RFC3339)
-		result, err := s.db.ExecContext(ctx, `UPDATE maintenance_jobs SET last_attempt=? WHERE key=? AND last_attempt=? AND interval_minutes=? AND keep_count=?`,
-			stamp, job.Key, job.Attempt, job.Interval, job.Keep)
+		result, err := s.db.ExecContext(ctx, `UPDATE maintenance_jobs SET last_attempt=? WHERE key=? AND last_attempt=? AND interval_minutes=? AND keep_count=? AND auto_scrape=?`,
+			stamp, job.Key, job.Attempt, job.Interval, job.Keep, job.AutoScrape)
 		if err != nil {
 			return err
 		}
@@ -168,6 +172,13 @@ func (s *Server) runMaintenance(ctx context.Context) error {
 		err = s.runMaintenanceJob(ctx, job)
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if errors.Is(err, errScrapeBusy) || errors.Is(err, scanner.ErrScanRunning) {
+			// 同类任务正在运行，下轮重试，不消耗本次定时机会。
+			if _, err := s.db.ExecContext(ctx, `UPDATE maintenance_jobs SET last_attempt=? WHERE key=? AND last_attempt=?`, job.Attempt, job.Key, stamp); err != nil {
+				return err
+			}
+			continue
 		}
 		message := ""
 		if err != nil {
@@ -192,6 +203,13 @@ func (s *Server) runMaintenanceJob(ctx context.Context, job maintenanceJob) erro
 	if err != nil || s.scanner == nil {
 		return errors.New("scan source is unavailable")
 	}
+	if job.AutoScrape {
+		return s.scanAndScrape(ctx, id)
+	}
+	return s.scanLibrary(ctx, id)
+}
+
+func (s *Server) scanLibrary(ctx context.Context, id int64) error {
 	result, err := s.scanner.ScanSourceContext(ctx, id)
 	if err == nil {
 		s.emit(ctx, "library.scanned", map[string]any{"source_id": id, "works": result.Works, "tracks": result.Tracks})

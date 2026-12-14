@@ -2,9 +2,19 @@
 
 function showSchedule(title, endpoint, retention) {
   return api(endpoint).then(job => {
+    const units = [[10080, "周"], [1440, "天"], [60, "小时"], [1, "分钟"]];
+    const minutes = job.interval_minutes || 360;
+    const unit = units.find(([n]) => minutes % n === 0)[0];
     showModal(`<h3>${htmlText(title)}</h3>
       <form class="form-grid">
-        <label>${htmlText("间隔（分钟，0 为停用）")}<input name="interval" type="number" min="0" max="525600" required value="${job.interval_minutes}"></label>
+        ${retention ? `<label>${htmlText("间隔（分钟，0 为停用）")}<input name="interval" type="number" min="0" max="525600" required value="${job.interval_minutes}"></label>` : `
+        <label class="scrape-option"><input type="checkbox" name="enabled" ${job.interval_minutes ? 'checked' : ''}>${htmlText("启用定时增量扫描")}</label>
+        <label>${htmlText("每隔")}<span class="scrape-inline">
+          <input name="interval" type="number" min="1" required value="${minutes / unit}">
+          <select name="unit">${units.map(([n,label]) => `<option value="${n}" ${n === unit ? 'selected' : ''}>${htmlText(label)}</option>`).join('')}</select>
+        </span></label>
+        <label class="scrape-option"><input name="auto" type="checkbox" ${job.auto_scrape ? 'checked' : ''}>${htmlText("扫描后自动增量刮削")}</label>
+        <small class="muted">${htmlText("只刮削新增或替换的音频。同类刮削正在运行时，定时任务会顺延。")}</small>`}
         ${retention ? `<label>${htmlText("保留份数")}<input name="keep" type="number" min="1" max="100" required value="${job.keep_count}"></label>` : ''}
         <div class="scrape-footer"><button type="button" data-close>${htmlText("关闭")}</button><button class="primary">${htmlText("保存")}</button></div>
       </form>
@@ -14,13 +24,24 @@ function showSchedule(title, endpoint, retention) {
     back => {
       $('[data-close]', back).onclick = () => back.remove();
       const form = $('form', back);
+      const fields = form.elements;
+      if (!retention) {
+        const refresh = () => {
+          fields.interval.disabled = fields.unit.disabled = fields.auto.disabled = !fields.enabled.checked;
+          fields.interval.max = Math.floor(525600 / Number(fields.unit.value));
+        };
+        fields.enabled.onchange = fields.unit.onchange = refresh;
+        refresh();
+      }
       form.onsubmit = async event => {
         event.preventDefault();
         const button = $('button.primary', form);
         button.disabled = true;
         try {
           await api(endpoint, {method: 'PUT', body: {
-            interval_minutes: form.elements.interval.valueAsNumber,
+            interval_minutes: retention ? fields.interval.valueAsNumber :
+              fields.enabled.checked ? fields.interval.valueAsNumber * Number(fields.unit.value) : 0,
+            ...(!retention && {auto_scrape: fields.enabled.checked && fields.auto.checked}),
             keep_count: retention ? form.elements.keep.valueAsNumber : 7,
           }});
           back.remove();
