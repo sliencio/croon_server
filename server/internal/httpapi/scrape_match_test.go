@@ -288,7 +288,7 @@ func TestBookCreditFallback(t *testing.T) {
 				items = []plugin.Candidate{{Title: q.Title, Summary: "已核对"}}
 			}
 		case "多个同名":
-			items = []plugin.Candidate{{Title: q.Title}, {Title: q.Title + "丨完整版"}}
+			items = []plugin.Candidate{{Title: q.Title, Summary: "已核对"}, {Title: q.Title + "丨完整版", Summary: "另一版"}}
 		case "署名冲突":
 			items = []plugin.Candidate{{Title: q.Title, Narrator: "其他人"}, {Title: q.Title + "丨其他人经典版"}}
 		default:
@@ -307,7 +307,7 @@ func TestBookCreditFallback(t *testing.T) {
 	}{
 		{"三体", "王明军", scrapeMatched}, {"大奉打更人", "头陀渊", scrapeMatched},
 		{"盗墓笔记8之大结局上", "周建龙", scrapeMatched}, {"盗墓笔记8之大结局下", "周建龙", scrapeMatched},
-		{"法医秦明", "骆驼", scrapeMatched}, {"唯一同名", "演播甲", scrapeMatched}, {"多个同名", "演播甲", scrapeMissed}, {"署名冲突", "演播甲", scrapeMissed},
+		{"法医秦明", "骆驼", scrapeMatched}, {"唯一同名", "演播甲", scrapeMatched}, {"多个同名", "演播甲", scrapeMatched}, {"署名冲突", "演播甲", scrapeMissed},
 	} {
 		raw := tc.title + " - 本地作者 - " + tc.voice
 		id, err := s.catalog.UpsertWorkTyped(ctx, src.ID, raw, raw, catalog.ContentAudiobook)

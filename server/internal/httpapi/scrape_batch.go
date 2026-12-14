@@ -476,10 +476,6 @@ func (s *Server) scrapeBatchItem(ctx context.Context, target catalog.ScrapeTarge
 		}
 		return item, scrapeFailed
 	}
-	if custom != nil && custom.Narrator != "" && len(candidates) > 1 && candidates[0].Narrator == "" {
-		item.Reason = "多个同名版本缺少演播署名，请手动选择"
-		return item, scrapeMissed
-	}
 	latest, err := s.catalog.GetWork(ctx, work.ID)
 	if errors.Is(err, catalog.ErrNotFound) || (err == nil && latest.ContentType != contentType) {
 		return item, scrapeSkipped
@@ -496,6 +492,11 @@ func (s *Server) scrapeBatchItem(ctx context.Context, target catalog.ScrapeTarge
 		}
 	}
 	best := bestWorkScrapeCandidate(scoringWork, candidates)
+	if custom != nil && custom.Narrator != "" && strings.TrimSpace(best.Narrator) == "" {
+		// 插件普遍不给演播字段，同名多版本时按标题和简介自动挑一部，别再整批卡在人工选择。
+		s.logger.Info("候选缺少演播署名，按标题和简介自动选择", "category", "plugin", "work_id", work.ID,
+			"title", work.Title, "narrator", custom.Narrator, "candidate", best.Title)
+	}
 	title, credit := audiobookCompatibilityLookup(latest.Title, latest.Narrator)
 	if custom == nil && len(candidates) > 1 && title != strings.TrimSpace(latest.Title) &&
 		!similarScrapeCredit(normalizeScrapeScore(best.Narrator), normalizeScrapeScore(credit)) {
@@ -556,12 +557,28 @@ func bestWorkScrapeCandidate(work catalog.Work, candidates []plugin.Candidate) p
 		}
 		if similarScrapeCredit(normalizeScrapeScore(c.Narrator), narrator) {
 			points += 2
+		} else if mentionsScrapeCredit(c, narrator) {
+			// 插件大多不给演播署名，标题或简介里出现账号名同样算对上。
+			points += 4
+		}
+		// 同名多版本时优先选资料完整的，避免只拿到标题的空壳。
+		if strings.TrimSpace(c.Summary) != "" {
+			points++
+		}
+		if strings.TrimSpace(c.CoverURL) != "" {
+			points++
 		}
 		if points > score {
 			best, score = c, points
 		}
 	}
 	return best
+}
+
+// mentionsScrapeCredit 判断候选的标题或简介是否提到已知演播账号（narrator 已归一化）。
+func mentionsScrapeCredit(c plugin.Candidate, narrator string) bool {
+	return narrator != "" && (strings.Contains(normalizeScrapeScore(c.Title), narrator) ||
+		strings.Contains(normalizeScrapeScore(c.Summary), narrator))
 }
 
 func normalizeScrapeScore(s string) string {

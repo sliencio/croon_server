@@ -111,6 +111,11 @@ func compileScrapeNameRule(contentType string, rule scrapeNameRule) (compiledScr
 	return matcher, err
 }
 
+// 目录名常在字段两侧混用括号和连接符，拆出来的值要清掉这些残留。
+func cleanScrapeField(value string) string {
+	return strings.TrimSpace(strings.Trim(value, " \t\r\n-–—_·:：,，.。;；、|｜丨()（）[]【】<>《》\"“”'‘’"))
+}
+
 func (rule compiledScrapeNameRule) match(name string) (plugin.Query, bool) {
 	var query plugin.Query
 	match := rule.pattern.FindStringSubmatch(strings.TrimSpace(name))
@@ -119,7 +124,7 @@ func (rule compiledScrapeNameRule) match(name string) (plugin.Query, bool) {
 	}
 	var artists []string
 	for i, field := range rule.fields {
-		value := strings.TrimSpace(match[i+1])
+		value := cleanScrapeField(match[i+1])
 		if value == "" && field != "author" {
 			return plugin.Query{}, false
 		}

@@ -565,8 +565,7 @@ func matchNamedCandidates(work catalog.Work, query plugin.Query, items []plugin.
 					continue
 				}
 				label := strings.TrimSpace(part)
-				if rest, ok := strings.CutPrefix(label, query.Narrator); ok &&
-					(rest == "" || rest == "经典版" || rest == "有声版" || rest == "工作室" || strings.HasPrefix(rest, "领衔")) {
+				if rest, ok := strings.CutPrefix(label, query.Narrator); ok && narratorTitleTail(rest) {
 					item.Narrator = query.Narrator
 					break
 				}
@@ -587,6 +586,20 @@ func matchNamedCandidates(work catalog.Work, query plugin.Query, items []plugin.
 		matches = append(matches, item)
 	}
 	return matches, unsigned
+}
+
+// 标题里演播账号后面常跟「演播」「播讲」「工作室」「经典版」这类说明。
+func narratorTitleTail(rest string) bool {
+	rest = strings.TrimSpace(rest)
+	if rest == "" {
+		return true
+	}
+	for _, tail := range []string{"经典版", "有声版", "工作室", "领衔", "演播", "播讲", "主播", "讲述", "朗读", "领读", "配音", "单播", "多播", "版"} {
+		if strings.HasPrefix(rest, tail) {
+			return true
+		}
+	}
+	return false
 }
 
 func applyNamedCredits(item *plugin.Candidate, name plugin.Query) {
@@ -707,7 +720,8 @@ func (s *Server) applyWorkScrape(ctx context.Context, work catalog.Work, body sc
 	patch := catalog.WorkPatch{}
 	if name != nil && work.ContentType == catalog.ContentAudiobook {
 		applyNamedCredits(&candidate, *name)
-		if work.Title != name.Title {
+		// 只把「书名-演播者」这种原始目录名截成书名，不拿目录名改写已经正确的书名。
+		if work.Title != name.Title && strings.HasPrefix(strings.TrimSpace(work.Title), name.Title) {
 			patch.Title = &name.Title
 		}
 	}

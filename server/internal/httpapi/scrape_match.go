@@ -39,7 +39,7 @@ func scrapeTitleKey(title string) string {
 		if i == 0 {
 			continue
 		}
-		if r == '-' || r == '_' || r == '—' || r == '–' || r == '|' || r == '丨' || r == '︱' ||
+		if r == '-' || r == '_' || r == '—' || r == '–' || r == '|' || r == '｜' || r == '丨' || r == '︱' ||
 			r == '(' || r == '（' || r == '[' || r == '【' || unicode.IsDigit(r) ||
 			(unicode.IsSpace(r) && (han || (i+1 < len(runes) && unicode.IsDigit(runes[i+1])))) {
 			return strings.TrimSpace(string(runes[:i]))
@@ -75,16 +75,36 @@ func matchesBookVolume(wanted, candidate string) bool {
 	}
 	heading = strings.TrimSpace(heading)
 	if heading == parts[1] {
-		volume := parts[3]
-		if strings.Contains(candidate, "《"+volume+"》") {
+		if containsBookVolume(candidate, parts[3]) {
 			return true
 		}
 		// 分成上下两册的单卷在全集目录里常合并标成“上下”。
-		base := strings.TrimSuffix(strings.TrimSuffix(volume, "上"), "下")
-		return base != volume && base != "" && strings.Contains(candidate, "《"+base+"上下》")
+		base := strings.TrimSuffix(strings.TrimSuffix(parts[3], "上"), "下")
+		return base != parts[3] && base != "" && containsBookVolume(candidate, base+"上下")
 	}
 	suffix, ok := strings.CutPrefix(heading, parts[1]+parts[2])
 	return ok && strings.HasPrefix(strings.TrimLeft(suffix, " 之-–—·：:"), parts[3])
+}
+
+// 合集目录偶尔写错一个字（秦岭树 / 秦岭神树），按《》里的卷名核对时容忍一处差异。
+func containsBookVolume(candidate, volume string) bool {
+	rest := candidate
+	for {
+		start := strings.Index(rest, "《")
+		if start < 0 {
+			return false
+		}
+		rest = rest[start+len("《"):]
+		end := strings.Index(rest, "》")
+		if end < 0 {
+			return false
+		}
+		name := rest[:end]
+		if name == volume || len([]rune(volume)) >= 3 && editDistance(name, volume) <= 1 {
+			return true
+		}
+		rest = rest[end:]
+	}
 }
 
 func sameScrapeTitle(a, b string) bool {
@@ -141,7 +161,7 @@ func looseScrapeTitle(title string) string {
 	title = strings.TrimSpace(title[:cut])
 	title = stripNarratorSuffix(title)
 
-	const separators = "·・|丨︱:：,，.。-_—–/\\()（）【】[]！!?？\"“”'‘’ \t"
+	const separators = "·・|｜丨︱:：,，.。-_—–/\\()（）【】[]！!?？\"“”'‘’ \t"
 	var b strings.Builder
 	for _, r := range title {
 		if strings.ContainsRune(separators, r) || r == '之' {
