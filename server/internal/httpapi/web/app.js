@@ -90,7 +90,6 @@ function bookCredits(work, compact = false) {
   return parts.length ? `<span class="book-credits${compact ? ' compact' : ''}">${parts.join('')}</span>` : '';
 }
 
-function bookLine(work) { return [work.title, work.narrator].filter((v) => v && v.trim()).join(' - '); }
 function playbackSource(pos) {
   const platform = pos?.platform?.trim() || '';
   const name = pos?.device_name?.trim() || '';
@@ -593,7 +592,7 @@ function bindMode(root, load) {
 
 function homeResumeHTML(item, music, chapter = '') {
   if (!item) return `<div class="home-empty"><strong>${htmlText("从喜欢的声音开始")}</strong><p>${htmlText("还没有播放记录，去媒体库看看吧。")}</p><button id="home-library" class="primary">${htmlText("浏览媒体库")}</button></div>`;
-  const title = music ? item.song?.title || item.work.title : bookLine(item.work);
+  const title = music ? item.song?.title || item.work.title : bookDisplayTitle(item.work);
   const subtitle = music ? item.song?.artist || item.work.author || tr("未知歌手")
     : chapter || item.work.author || tr("未知作者");
   return `<div class="home-continue">${recentCover(item, 'cover home-cover')}<div class="home-continue-body">
@@ -681,11 +680,11 @@ async function loadHome() {
       <div class="home-summary"><h3>${htmlText("你的{0}", (music ? tr("音乐") : tr("有声书")))}</h3><strong>${music ? songs.total : works.total}</strong><span>${music ? tr("首歌曲") : tr("部作品")}</span><p>${music ? tr("{0} 张专辑", (works.total)) : tr("在媒体库中继续发现")}</p></div>
     </div>
     ${nextSeries?.works?.length ? `<div class="section-heading"><h2>${htmlText("系列下一部")}</h2></div>
-      <div class="home-recent">${nextSeries.works.map(work => `<button class="recent-card" data-work="${work.id}">${coverHTML(work, 'cover recent-cover')}<span><strong>${esc(work.title)}</strong><small>${esc(work.narrator || work.author)}</small></span></button>`).join('')}</div>` : ''}
+      <div class="home-recent">${nextSeries.works.map(work => `<button class="recent-card" data-work="${work.id}">${coverHTML(work, 'cover recent-cover')}<span><strong>${esc(bookDisplayTitle(work))}</strong><small>${esc(work.narrator || work.author)}</small></span></button>`).join('')}</div>` : ''}
     <div class="section-heading"><h2>${htmlText("收听统计")}</h2></div>
     <div class="home-trend">${trendHTML(stats)}</div>
     <div class="section-heading"><h2>${htmlText(music ? "最近播放" : "最近收听")}</h2><button class="text-button" id="home-recent">${htmlText("查看全部 →")}</button></div>
-    ${recent.items.length ? `<div class="home-recent">${recent.items.slice(0, 3).map((row, index) => `<button class="recent-card" data-recent="${index}">${recentCover(row, 'cover recent-cover', 'span')}<span><strong>${esc(row.song?.title || row.work.title)}</strong><small>${esc(row.song ? recentCaption(row) : ([row.work.narrator, chapterOf(row)].filter(Boolean).join(' · ') || row.work.author || tr("未知作者")))}</small><small>${playbackIcons(playbackSource(row.position))}${fmtDur(row.position?.offset_ms)}</small></span></button>`).join('')}</div>` : "<p class=\"empty compact-empty\">" + htmlText("开始播放后，最近内容会显示在这里。") + "</p>"}
+    ${recent.items.length ? `<div class="home-recent">${recent.items.slice(0, 3).map((row, index) => `<button class="recent-card" data-recent="${index}">${recentCover(row, 'cover recent-cover', 'span')}<span><strong>${esc(row.song?.title || bookDisplayTitle(row.work))}</strong><small>${esc(row.song ? recentCaption(row) : ([row.work.narrator, chapterOf(row)].filter(Boolean).join(' · ') || row.work.author || tr("未知作者")))}</small><small>${playbackIcons(playbackSource(row.position))}${fmtDur(row.position?.offset_ms)}</small></span></button>`).join('')}</div>` : "<p class=\"empty compact-empty\">" + htmlText("开始播放后，最近内容会显示在这里。") + "</p>"}
     <div class="section-heading"><h2>${htmlText("继续探索")}</h2></div><div class="explore-grid"><button data-explore="audiobook"><strong>${htmlText("▦　我的有声书")}</strong><span>${htmlText("浏览作品与系列")}</span></button><button data-explore="music"><strong>${htmlText("♫　我的音乐")}</strong><span>${htmlText("浏览歌曲、专辑和歌手")}</span></button></div>`;
   bindMode(root);
   $('#home-recent', root).addEventListener('click', () => loadRecent().catch((ex) => toast(ex.message)));
@@ -1292,7 +1291,7 @@ function recentRowHTML(item, index) {
     <button type="button" class="list-row recent-list-row" data-recent="${index}">
       ${recentCover(item, 'cover recent-list-cover' + (item.song ? ' recent-song-cover' : ''), 'span')}
       <span class="grow recent-list-body">
-        <strong>${esc(item.song?.title || item.work.title)}</strong>
+        <strong>${esc(item.song?.title || bookDisplayTitle(item.work))}</strong>
         <span class="muted">${esc(recentCaption(item))}</span>
         <span class="muted">${playbackIcons(source)}${esc(source.device)}</span>
         <span class="progress-track" style="max-width:280px;margin-top:6px">
@@ -1433,7 +1432,7 @@ function cardHTML(work, progress, selectable = false) {
       ${selectable ? `<input type="checkbox" class="pick" data-pick="${work.id}">` : ''}
       ${coverHTML(work, 'cover shelf-cover', 'div', read ? bookReadBadge() : shelfProgressBar(work, progress))}
       <div class="card-body">
-        <div class="card-title" title="${esc(work.title)}">${esc(bookDisplayTitle(work))}</div>
+        <div class="card-title" title="${esc(bookDisplayTitle(work))}">${esc(bookDisplayTitle(work))}</div>
         <div class="card-meta">${work.content_type === 'music'
           ? `${esc(work.author || tr("未知作者"))} · ${htmlText("{0} 首歌曲", work.track_count)}`
           : bookCredits(work, true)}</div>
@@ -2507,9 +2506,9 @@ function renderPlayerDetails(playback) {
     if (cover.innerHTML !== artwork) cover.innerHTML = artwork;
   } else {
     const {work, tracks, index} = playback;
-    title.textContent = bookLine(work);
+    title.textContent = bookDisplayTitle(work);
     $('#p-chapter').textContent = chapterText(chapterNo(tracks[index], index), work.track_count || tracks.length);
-    if (!podcastPlayback) publishPlaybackArtwork(work.title, work.author || '', $('#p-chapter').textContent,
+    if (!podcastPlayback) publishPlaybackArtwork(bookDisplayTitle(work), work.author || '', $('#p-chapter').textContent,
       work.cover_path ? `works/${work.id}/cover` : null, work.cover_hash);
     const artwork = coverHTML(work, 'cover player-song-cover', 'span');
     if (cover.innerHTML !== artwork) cover.innerHTML = artwork;
@@ -3369,7 +3368,7 @@ function renderNowPlaying() {
   const track = playback.tracks[playback.index];
   const music = work.content_type === 'music';
   const song = music ? playingSong(playback) : null;
-  const fullTitle = music ? song.title : bookLine(work);
+  const fullTitle = music ? song.title : bookDisplayTitle(work);
   const title = $('#now-title');
   title.textContent = music ? fullTitle : fullTitle.split(/[|｜]/, 1)[0].trim() || fullTitle;
   title.title = fullTitle;

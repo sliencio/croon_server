@@ -516,10 +516,19 @@ func (s *Server) scrapeNamedWork(ctx context.Context, work catalog.Work, p catal
 	}
 	var matches []plugin.Candidate
 	for _, item := range items {
-		if !sameScrapeTitle(query.Title, item.Title) {
+		if !sameScrapeTitle(query.Title, item.Title) || !matchesBookVolume(query.Title, item.Title) {
 			continue
 		}
 		fillAudiobookCredits(work, &item)
+		// 出品账号可能和演播者不同，只用独立的版本署名核实已知姓名。
+		if item.Narrator == "" && query.Narrator != "" && work.ContentType == catalog.ContentAudiobook {
+			for _, part := range strings.FieldsFunc(item.Title, func(r rune) bool { return strings.ContainsRune("|｜丨（()）【】", r) }) {
+				if label := strings.TrimSpace(part); label == query.Narrator+"经典版" || label == query.Narrator+"有声版" {
+					item.Narrator = query.Narrator
+					break
+				}
+			}
+		}
 		if !matchesNameCredit(query.Narrator, item.Narrator) {
 			continue
 		}

@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"regexp"
 	"strings"
 	"unicode"
 )
@@ -58,6 +59,26 @@ func scrapeSeriesQuery(title string) string {
 		}
 	}
 	return ""
+}
+
+var numberedBook = regexp.MustCompile(`^(.+?)([0-9]+)之(.+)$`)
+
+// 以单卷名搜索时，合集必须在同一系列中明确列出该卷，不能只凭系列名命中。
+func matchesBookVolume(wanted, candidate string) bool {
+	parts := numberedBook.FindStringSubmatch(wanted)
+	if parts == nil {
+		return true
+	}
+	heading := candidate
+	if i := strings.IndexAny(heading, "|丨｜"); i >= 0 {
+		heading = heading[:i]
+	}
+	heading = strings.TrimSpace(heading)
+	if heading == parts[1] {
+		return strings.Contains(candidate, "《"+parts[3]+"》")
+	}
+	suffix, ok := strings.CutPrefix(heading, parts[1]+parts[2])
+	return ok && strings.HasPrefix(strings.TrimLeft(suffix, " 之-–—·：:"), parts[3])
 }
 
 func sameScrapeTitle(a, b string) bool {

@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"croon/server/internal/catalog"
 	"croon/server/internal/plugin"
@@ -67,7 +68,12 @@ func compileScrapeNameRule(contentType string, rule scrapeNameRule) (compiledScr
 			if block.Text == "" || len([]rune(block.Text)) > 80 {
 				return matcher, errors.New("分隔文本须包含 1 到 80 个字符")
 			}
-			pattern.WriteString(regexp.QuoteMeta(block.Text))
+			if contentType == catalog.ContentAudiobook && strings.TrimSpace(block.Text) == "-" {
+				// 目录名里的连接符两侧可能有空格，也可能完全没有。
+				pattern.WriteString(`\s*[-–—]\s*`)
+			} else {
+				pattern.WriteString(regexp.QuoteMeta(block.Text))
+			}
 			needsSeparator = false
 			continue
 		}
@@ -158,7 +164,7 @@ func (s *Server) displayBookName(title, author, narrator string) (string, string
 	if current := s.bookNameRules.Load(); current != nil {
 		rules = *current
 	}
-	names := workScrapeNameQueries(catalog.Work{Title: title, ContentType: catalog.ContentAudiobook}, rules)
+	names := workScrapeNameQueries(catalog.Work{Title: title, Author: author, Narrator: narrator, ContentType: catalog.ContentAudiobook}, rules)
 	if len(names) == 0 {
 		return title, author, narrator
 	}
@@ -170,6 +176,27 @@ func (s *Server) displayBookName(title, author, narrator string) (string, string
 		narrator = name.Narrator
 	}
 	return name.Title, author, narrator
+}
+
+var (
+	bookNameSuffix     = regexp.MustCompile(`^(.+?)\s*[-–—]\s*([\p{Han}]{2,5})$`)
+	bookEditionSuffix  = regexp.MustCompile(`完结|全集|更新|尊享|会员|双播|多人剧|广播剧|有声书|系列|番外|结局|前传|后传|续集|终章|第.+[季卷部集章]|[季卷部册集篇版]$`)
+	bookSubtitlePrefix = regexp.MustCompile(`[0-9]$`)
+)
+
+// 无规则时只推断短中文署名，保留卷号、版本和数字后的分卷标题。
+func inferredBookName(work catalog.Work) (plugin.Query, bool) {
+	m := bookNameSuffix.FindStringSubmatch(strings.TrimSpace(work.Title))
+	if m == nil || bookEditionSuffix.MatchString(m[2]) || m[2] == strings.TrimSpace(work.Author) {
+		return plugin.Query{}, false
+	}
+	title := strings.TrimSpace(m[1])
+	if !strings.ContainsFunc(title, func(r rune) bool { return unicode.Is(unicode.Han, r) }) ||
+		(bookSubtitlePrefix.MatchString(title) && work.Narrator != m[2]) ||
+		(work.Narrator != "" && !strings.HasSuffix(work.Narrator, m[2])) {
+		return plugin.Query{}, false
+	}
+	return plugin.Query{Title: title, Narrator: m[2]}, true
 }
 
 func workScrapeNameQueries(work catalog.Work, rules []compiledScrapeNameRule) []plugin.Query {
@@ -212,6 +239,9 @@ func workScrapeNameQueries(work catalog.Work, rules []compiledScrapeNameRule) []
 	parts := strings.Split(work.Title, " - ")
 	if len(parts) == 3 && strings.TrimSpace(parts[0]) != "" && strings.TrimSpace(parts[2]) != "" {
 		return []plugin.Query{{Title: strings.TrimSpace(parts[0]), Author: strings.TrimSpace(parts[1]), Narrator: strings.TrimSpace(parts[2])}}
+	}
+	if inferred, ok := inferredBookName(work); ok {
+		return []plugin.Query{inferred}
 	}
 	return nil
 }

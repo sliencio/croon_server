@@ -13,7 +13,7 @@ import (
 var (
 	// 只取署名后的姓名，避免把逗号后的个人简介也存入资料。
 	bookCredit      = regexp.MustCompile(`(?:^|[\n\r;；|｜丨，,。】（(])\s*【?(作者|原著|作家|演播者?|播讲者?|主播|播音|旁白(?:/[^：:\n】]{1,16})?|朗读者?)\s*(?:】[ \t]*[:：]?|[:：])[ \t]*([^\n\r，,。；;：:|｜丨【】《》（()）]+)`)
-	bookTitleCredit = regexp.MustCompile(`^([\p{Han}a-zA-Z0-9·_]{2,16}?)(原著|演播|播讲|著)$`)
+	bookTitleCredit = regexp.MustCompile(`^([\p{Han}a-zA-Z0-9·_]{2,16}?)(原著|演播|播讲|著|演播版|播讲版)$`)
 	bookOriginal    = regexp.MustCompile(`(?:^|[\n|｜丨【（])\s*(?:原著\s*([\p{Han}]{2,10})|([\p{Han}]{2,10})原著)(?:[，,。；;|｜丨】）\s]|$)`)
 	bookAuthorBio   = regexp.MustCompile(`【作者简介】\s*([\p{Han}]{2,10})[，,]`)
 	bookVoiceGroup  = regexp.MustCompile(`(?:[-–—|｜丨︱])\s*([\p{Han}a-zA-Z0-9·_]{1,16}(?:\s*[&＆、+/]\s*[\p{Han}a-zA-Z0-9·_]{1,16})+)\s*[)）】]?$`)

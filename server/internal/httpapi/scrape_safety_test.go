@@ -86,7 +86,7 @@ func TestScrapeRetriesShortTitleAndFallsBack(t *testing.T) {
 	token := h.tokenFor(t, h.seedAdmin(t, "admin", "pw"))
 	seedLibrary(t, h, token)
 	id, _ := firstWork(t, h, token)
-	resp := h.doJSON(t, http.MethodPatch, "/works/"+itoa(id), map[string]any{"title": "庆余年 - 猫腻"}, token)
+	resp := h.doJSON(t, http.MethodPatch, "/works/"+itoa(id), map[string]any{"title": "庆余年 - 珍藏版"}, token)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatal(resp.StatusCode)
 	}
@@ -133,7 +133,7 @@ func TestScrapeRetriesShortTitleAndFallsBack(t *testing.T) {
 		Title   string `json:"title"`
 		Summary string `json:"summary"`
 	}](t, resp)
-	if work.Title != "庆余年 - 猫腻" || work.Summary != "找到" {
+	if work.Title != "庆余年 - 珍藏版" || work.Summary != "找到" {
 		t.Fatalf("unexpected work: %+v", work)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"croon/server/internal/catalog"
@@ -186,5 +187,68 @@ func TestAudiobookAuthorDoesNotRankCandidates(t *testing.T) {
 	}
 	if bestWorkScrapeCandidate(work, candidates).Narrator != "演播乙" {
 		t.Fatal("作者不应参与排序")
+	}
+}
+
+func TestBookTitleAndNarratorSpacing(t *testing.T) {
+	rules, err := compileScrapeNameRules(catalog.ContentAudiobook, []scrapeNameRule{
+		{{Kind: "title"}, {Kind: "literal", Text: " - "}, {Kind: "narrator"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, configured := range [][]compiledScrapeNameRule{nil, rules} {
+		s := Server{}
+		s.bookNameRules.Store(&configured)
+		for _, tc := range []struct{ name, title, voice string }{
+			{"大奉打更人 -头陀渊", "大奉打更人", "头陀渊"},
+			{"三体-王明军", "三体", "王明军"},
+			{"三体- 王明军", "三体", "王明军"},
+			{"三体 - 王明军", "三体", "王明军"},
+			{"盗墓笔记2之秦岭神树-周建龙", "盗墓笔记2之秦岭神树", "周建龙"},
+		} {
+			view := s.viewWork(catalog.Work{Title: tc.name, ContentType: catalog.ContentAudiobook})
+			if view.Title != tc.title || view.Narrator != tc.voice {
+				t.Fatalf("%q: %+v", tc.name, view)
+			}
+		}
+	}
+	for _, raw := range []string{"盗墓笔记2-秦岭神树", "作品 - 第二部", "作品-珍藏版", "The Last - Chapter"} {
+		if _, ok := inferredBookName(catalog.Work{Title: raw}); ok {
+			t.Errorf("误拆：%q", raw)
+		}
+	}
+}
+
+func TestBookVolumeNarratorEdition(t *testing.T) {
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var query plugin.Query
+		if err := json.NewDecoder(r.Body).Decode(&query); err != nil || query.Title != "盗墓笔记2之秦岭神树" || query.Narrator != "周建龙" || query.Author != "" {
+			t.Errorf("查询错误：%+v %v", query, err)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"candidates": []plugin.Candidate{
+			{Title: "盗墓笔记2-秦岭神树", Summary: "主播: 静斐sue"},
+			{Title: "盗墓笔记丨周建龙经典版丨含《秦岭神树》", Narrator: "其他人"},
+			{Title: "盗墓笔记2之云顶天宫", Narrator: "周建龙"},
+			{Title: "盗墓笔记丨周建龙经典版丨含《七星鲁王宫》"},
+			{Title: "盗墓笔记丨周建龙经典版丨1-8部全集，含《七星鲁王宫》、《秦岭神树》", Summary: "《盗墓笔记》周建龙有声版。"},
+		}})
+	}))
+	defer provider.Close()
+	ctx := t.Context()
+	db, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	s := Server{catalog: catalog.NewRepo(db), logger: slog.Default(), plugins: plugin.NewClient()}
+	source, err := s.catalog.CreatePlugin(ctx, "测试", provider.URL, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := catalog.Work{ContentType: catalog.ContentAudiobook, Title: "盗墓笔记2之秦岭神树-周建龙"}
+	candidates, failures, name := s.scrapeWorkCandidates(ctx, work, []catalog.Plugin{source}, scrapeOptions{})
+	if len(candidates) != 1 || candidates[0].Narrator != "周建龙" || !strings.Contains(candidates[0].Title, "1-8部") || name == nil || name.Title != "盗墓笔记2之秦岭神树" {
+		t.Fatal(candidates, failures, name)
 	}
 }
