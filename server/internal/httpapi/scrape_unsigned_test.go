@@ -184,3 +184,25 @@ func TestScrapeKeepsCorrectedTitle(t *testing.T) {
 		t.Fatalf("书名被目录名覆盖：%+v", updated)
 	}
 }
+
+func TestTitleKeyKeepsLeadingDigits(t *testing.T) {
+	for _, tc := range []struct{ title, key string }{
+		{"749局绝密档案", "749局绝密档案"},
+		{"749局绝密档案|悬疑灵异|恐怖推理", "749局绝密档案"},
+		{"盗墓笔记2之秦岭神树", "盗墓笔记"},
+		{"三体-王明军", "三体"},
+	} {
+		if got := scrapeTitleKey(tc.title); got != tc.key {
+			t.Errorf("%q -> %q, want %q", tc.title, got, tc.key)
+		}
+	}
+}
+
+func TestUnsignedCandidateIgnoresTitleSpacing(t *testing.T) {
+	work := catalog.Work{ContentType: catalog.ContentAudiobook, Title: "宋藏"}
+	query := plugin.Query{Title: "宋藏", Narrator: "传说中的方片K"}
+	matches, unsigned := matchNamedCandidates(work, query, []plugin.Candidate{{Title: "宋 藏"}})
+	if len(matches) != 0 || len(unsigned) != 1 {
+		t.Fatalf("matches=%+v unsigned=%+v", matches, unsigned)
+	}
+}

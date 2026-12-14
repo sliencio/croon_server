@@ -573,8 +573,9 @@ func matchNamedCandidates(work catalog.Work, query plugin.Query, items []plugin.
 					edition = true
 				}
 			}
-			// 缺少署名不等于署名冲突。只保留主标题完全相同的候选，等所有规则和插件核对完再用。
-			if item.Narrator == "" && !edition && len(parts) > 0 && strings.EqualFold(strings.TrimSpace(parts[0]), query.Title) {
+			// 缺少署名不等于署名冲突。只保留主标题相同的候选，等所有规则和插件核对完再用。
+			if item.Narrator == "" && !edition && len(parts) > 0 &&
+				normalizeScrapeScore(parts[0]) != "" && normalizeScrapeScore(parts[0]) == normalizeScrapeScore(query.Title) {
 				unsigned = append(unsigned, item)
 				continue
 			}

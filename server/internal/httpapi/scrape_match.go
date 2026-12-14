@@ -40,7 +40,7 @@ func scrapeTitleKey(title string) string {
 			continue
 		}
 		if r == '-' || r == '_' || r == '—' || r == '–' || r == '|' || r == '｜' || r == '丨' || r == '︱' ||
-			r == '(' || r == '（' || r == '[' || r == '【' || unicode.IsDigit(r) ||
+			r == '(' || r == '（' || r == '[' || r == '【' || (unicode.IsDigit(r) && han) ||
 			(unicode.IsSpace(r) && (han || (i+1 < len(runes) && unicode.IsDigit(runes[i+1])))) {
 			return strings.TrimSpace(string(runes[:i]))
 		}
