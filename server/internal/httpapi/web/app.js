@@ -3556,10 +3556,10 @@ async function loadLibrary({ silent = false } = {}) {
         </div>
         <div class="management-actions">
           <button data-scan="${s.id}" ${s.enabled === false ? 'disabled' : ''}>${htmlText("增量扫描")}</button>
+          <button data-full-scan="${s.id}" ${s.enabled === false ? 'disabled' : ''}>${htmlText("全量扫描")}</button>
           <details class="row-actions"><summary>${htmlText("更多")}</summary>
             <div class="row-action-menu">
               <button data-edit-source="${s.id}">${htmlText("编辑")}</button>
-              <button data-full-scan="${s.id}" ${s.enabled === false ? 'disabled' : ''}>${htmlText("全量扫描")}</button>
               <button data-scan-schedule="${s.id}">${htmlText("定时扫描")}</button>
               <button data-del-source="${s.id}" class="danger">${htmlText("删除")}</button>
             </div>
@@ -3627,10 +3627,14 @@ async function loadLibrary({ silent = false } = {}) {
     const scan = async full => {
       if (btn.disabled) return;
       fullButton.disabled = btn.disabled = true;
-      btn.textContent = tr("扫描中…");
+      const active = full ? fullButton : btn;
+      const inactive = full ? btn : fullButton;
+      const label = active.textContent;
+      active.textContent = tr("扫描中…");
+      inactive.hidden = true;
       updateScanProgress(sourceId, 0, 0, tr("索引中…"));
 
-      // 扫描期间这个按钮兼作「取消」，省得再摆一个按钮。
+      // 扫描期间用取消按钮替代另一种扫描入口，避免窄屏多出一行。
       const cancel = document.createElement('button');
       cancel.textContent = tr("取消");
       cancel.className = 'ghost';
@@ -3641,7 +3645,7 @@ async function loadLibrary({ silent = false } = {}) {
           toast(tr("已请求取消"));
         } catch (ex) { toast(ex.message); }
       });
-      btn.after(cancel);
+      active.after(cancel);
 
       try {
         const r = await api(`/library/sources/${sourceId}/scan${full ? '?mode=full' : ''}`, { method: 'POST' });
@@ -3654,7 +3658,8 @@ async function loadLibrary({ silent = false } = {}) {
         toast(ex.message);
         await pollScan(sourceId);
         fullButton.disabled = btn.disabled = false;
-        btn.textContent = tr("增量扫描");
+        active.textContent = label;
+        inactive.hidden = false;
         cancel.remove();
       }
     };
