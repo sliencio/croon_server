@@ -431,6 +431,7 @@ func (s *Server) scrapeWorkCandidates(ctx context.Context, work catalog.Work, so
 			}
 			for _, item := range items {
 				if sameScrapeTitle(work.Title, item.Title) {
+					fillAudiobookCredits(work, &item)
 					matched = append(matched, item)
 				}
 			}
@@ -496,6 +497,7 @@ func (s *Server) scrapeNamedWork(ctx context.Context, work catalog.Work, p catal
 	}
 	var matches []plugin.Candidate
 	for _, item := range items {
+		fillAudiobookCredits(work, &item)
 		if sameScrapeTitle(query.Title, item.Title) && matchesNameCredit(author, item.Author) &&
 			matchesNameCredit(query.Narrator, item.Narrator) {
 			matches = append(matches, item)
@@ -553,6 +555,7 @@ func (s *Server) scrapeAudiobookByCredit(ctx context.Context, work catalog.Work,
 	}
 	// Older official versions may ignore the query flag.
 	if len(items) == 1 && items[0].Compatibility && strings.EqualFold(items[0].Title, title) {
+		fillAudiobookCredits(work, &items[0])
 		items[0].Title = work.Title
 		return &items[0], nil
 	}
@@ -621,6 +624,9 @@ type scrapeCoverError struct{ cause error }
 func (e *scrapeCoverError) Error() string { return "could not download cover: " + e.cause.Error() }
 
 func (s *Server) applyWorkScrape(ctx context.Context, work catalog.Work, body scrapeWorkUpdate) (catalog.Work, error) {
+	candidate := plugin.Candidate{Title: body.Title, Author: body.Author, Narrator: body.Narrator, Summary: body.Summary}
+	fillAudiobookCredits(work, &candidate)
+	body.Author, body.Narrator = candidate.Author, candidate.Narrator
 	patch := catalog.WorkPatch{}
 	if (body.ReplaceMetadata || strings.TrimSpace(work.Author) == "") && strings.TrimSpace(body.Author) != "" {
 		patch.Author = &body.Author

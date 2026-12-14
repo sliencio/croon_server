@@ -1,6 +1,38 @@
 package httpapi
 
-import "testing"
+import (
+	"testing"
+
+	"croon/server/internal/catalog"
+	"croon/server/internal/plugin"
+)
+
+func TestFillAudiobookCredits(t *testing.T) {
+	for _, tc := range []struct{ title, summary, author, narrator string }{
+		{"凡人修仙传｜忘语原著｜姜广涛演播", "", "忘语", "姜广涛"},
+		{"灵境行者", "旁白/张元清：有声的紫襟\n作者：卖报小郎君", "卖报小郎君", "有声的紫襟"},
+		{"三体", "作者：刘慈欣，播讲：有声社。", "刘慈欣", "有声社"},
+		{"盗墓笔记", "原著南派三叔，欢迎订阅。", "南派三叔", ""},
+		{"作品（VIP尊享版）", "【作者简介】\n困的睡不着，签约作家。", "困的睡不着", ""},
+		{"书名 - 第二卷", "【作者/主播简介】\n欢迎收听。", "", ""},
+	} {
+		c := plugin.Candidate{Title: tc.title, Summary: tc.summary}
+		fillAudiobookCredits(catalog.Work{ContentType: catalog.ContentAudiobook}, &c)
+		if c.Author != tc.author || c.Narrator != tc.narrator {
+			t.Errorf("%s: %q %q", tc.title, c.Author, c.Narrator)
+		}
+	}
+	c := plugin.Candidate{Title: "书名", Summary: "作者：甲，演播：乙。"}
+	fillAudiobookCredits(catalog.Work{ContentType: catalog.ContentMusic}, &c)
+	if c.Author != "" || c.Narrator != "" {
+		t.Fatal("音乐资料不应被修改")
+	}
+	c.Author, c.Narrator = "原作者", "原演播"
+	fillAudiobookCredits(catalog.Work{ContentType: catalog.ContentAudiobook}, &c)
+	if c.Author != "原作者" || c.Narrator != "原演播" {
+		t.Fatal("不能覆盖插件提供的署名")
+	}
+}
 
 func TestAudiobookCompatibilityLookup(t *testing.T) {
 	for _, test := range []struct{ title, narrator, wantTitle, wantCredit string }{
