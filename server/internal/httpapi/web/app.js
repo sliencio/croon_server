@@ -647,6 +647,21 @@ function updateHomePlayback() {
   syncHomeMusicButton();
 }
 
+// 首页问候语与随机文案；客户端使用同一套规则，保证两端显示一致。
+const homeTaglines = [
+  "沐声，听见喜欢。",
+  "沐声，戴上耳机，放松一下。",
+  "沐声，给心情放个假。",
+];
+
+function homeGreeting(hour = new Date().getHours()) {
+  if (hour < 5 || hour >= 23) return tr("晚上好");
+  if (hour < 11) return tr("早上好");
+  if (hour < 13) return tr("中午好");
+  if (hour < 18) return tr("下午好");
+  return tr("晚上好");
+}
+
 async function loadHome() {
   const type = state.contentType;
   const [recent, works, songs, activity, stats, nextSeries] = await Promise.all([
@@ -671,20 +686,20 @@ async function loadHome() {
     homeSelections.set(type, remote);
   }
   const item = currentHomeItem(type) || homeSelections.get(type);
-  const hour = new Date().getHours();
-  const greeting = hour < 11 ? tr("早上好") : hour < 18 ? tr("下午好") : tr("晚上好");
-  root.innerHTML = `<div class="page-heading"><div><h1>${htmlText("{0}，欢迎回来", (greeting))}</h1><p class="muted">${htmlText("让喜欢的声音，陪伴每一天。")}</p></div>${modeSwitch()}</div>
+  const greeting = homeGreeting();
+  const tagline = tr(homeTaglines[Math.floor(Math.random() * homeTaglines.length)]);
+  root.innerHTML = `<div class="page-heading home-heading"><div class="home-greeting-block"><h1 class="home-greeting">${htmlText("{0}，欢迎回来", greeting)}</h1><p class="home-tagline">${esc(tagline)}</p></div>${modeSwitch()}</div>
     <div class="section-heading"><h2>${music ? tr("最近播放") : tr("继续收听")}</h2>${item ? "<button class=\"text-button\" id=\"home-open\">" + htmlText("打开作品 →") + "</button>" : ''}</div>
     <div class="home-feature">
       ${homeResumeHTML(item, music, item && !music ? chapterOf(item) : '')}
       <div class="home-summary"><h3>${htmlText("你的{0}", (music ? tr("音乐") : tr("有声书")))}</h3><strong>${music ? songs.total : works.total}</strong><span>${music ? tr("首歌曲") : tr("部作品")}</span><p>${music ? tr("{0} 张专辑", (works.total)) : tr("在媒体库中继续发现")}</p></div>
     </div>
+    <div class="section-heading"><h2>${htmlText(music ? "最近播放" : "最近收听")}</h2><button class="text-button" id="home-recent">${htmlText("查看全部 →")}</button></div>
+    ${recent.items.length ? `<div class="home-recent">${recent.items.slice(0, 3).map((row, index) => `<button class="recent-card" data-recent="${index}">${recentCover(row, 'cover recent-cover', 'span')}<span><strong>${esc(row.song?.title || bookDisplayTitle(row.work))}</strong><small>${esc(row.song ? recentCaption(row) : ([row.work.narrator, chapterOf(row)].filter(Boolean).join(' · ') || row.work.author || tr("未知作者")))}</small><small>${playbackIcons(playbackSource(row.position))}${fmtDur(row.position?.offset_ms)}</small></span></button>`).join('')}</div>` : "<p class=\"empty compact-empty\">" + htmlText("开始播放后，最近内容会显示在这里。") + "</p>"}
     ${nextSeries?.works?.length ? `<div class="section-heading"><h2>${htmlText("系列下一部")}</h2></div>
       <div class="home-recent">${nextSeries.works.map(work => `<button class="recent-card" data-work="${work.id}">${coverHTML(work, 'cover recent-cover')}<span><strong>${esc(bookDisplayTitle(work))}</strong><small>${esc(work.narrator || work.author)}</small></span></button>`).join('')}</div>` : ''}
     <div class="section-heading"><h2>${htmlText("收听统计")}</h2></div>
     <div class="home-trend">${trendHTML(stats)}</div>
-    <div class="section-heading"><h2>${htmlText(music ? "最近播放" : "最近收听")}</h2><button class="text-button" id="home-recent">${htmlText("查看全部 →")}</button></div>
-    ${recent.items.length ? `<div class="home-recent">${recent.items.slice(0, 3).map((row, index) => `<button class="recent-card" data-recent="${index}">${recentCover(row, 'cover recent-cover', 'span')}<span><strong>${esc(row.song?.title || bookDisplayTitle(row.work))}</strong><small>${esc(row.song ? recentCaption(row) : ([row.work.narrator, chapterOf(row)].filter(Boolean).join(' · ') || row.work.author || tr("未知作者")))}</small><small>${playbackIcons(playbackSource(row.position))}${fmtDur(row.position?.offset_ms)}</small></span></button>`).join('')}</div>` : "<p class=\"empty compact-empty\">" + htmlText("开始播放后，最近内容会显示在这里。") + "</p>"}
     <div class="section-heading"><h2>${htmlText("继续探索")}</h2></div><div class="explore-grid"><button data-explore="audiobook"><strong>${htmlText("▦　我的有声书")}</strong><span>${htmlText("浏览作品与系列")}</span></button><button data-explore="music"><strong>${htmlText("♫　我的音乐")}</strong><span>${htmlText("浏览歌曲、专辑和歌手")}</span></button></div>`;
   bindMode(root);
   $('#home-recent', root).addEventListener('click', () => loadRecent().catch((ex) => toast(ex.message)));

@@ -84,7 +84,7 @@ func TestWorkInheritsSourceContentTypeAndFilters(t *testing.T) {
 		{ContentMusic, 1},
 	}
 	for _, tc := range cases {
-		works, total, err := r.WorksList(ctx, "", nil, tc.contentType, 50, 0)
+		works, total, err := r.WorksList(ctx, "", nil, tc.contentType, 50, 0, nil)
 		if err != nil {
 			t.Fatalf("list %q: %v", tc.contentType, err)
 		}

@@ -207,6 +207,7 @@ func New(opts Options) http.Handler {
 	// --- 书签 ---
 	mux.HandleFunc("GET /works/{id}/bookmarks", s.requireAuth(s.listBookmarks))
 	mux.HandleFunc("POST /works/{id}/bookmarks", s.requireAuth(s.createBookmark))
+	mux.HandleFunc("PATCH /bookmarks/{id}", s.requireAuth(s.updateBookmark))
 	mux.HandleFunc("DELETE /bookmarks/{id}", s.requireAuth(s.deleteBookmark))
 
 	// --- 已读标记 ---

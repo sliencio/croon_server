@@ -57,6 +57,20 @@ func (r *Repo) ListBookmarks(ctx context.Context, memberID, workID int64) ([]Boo
 	return out, rows.Err()
 }
 
+// UpdateBookmark 只更新备注，位置与作品保持不变。
+func (r *Repo) UpdateBookmark(ctx context.Context, memberID, id int64, note string) error {
+	res, err := r.db.ExecContext(ctx,
+		`UPDATE bookmarks SET note = ? WHERE id = ? AND member_id = ?`, note, id, memberID)
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // DeleteBookmark 带 member_id 条件，确保只能删自己的。
 func (r *Repo) DeleteBookmark(ctx context.Context, memberID, id int64) error {
 	res, err := r.db.ExecContext(ctx,

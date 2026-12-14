@@ -540,6 +540,10 @@ const croonMessages = {
     "暂无收听统计": "No listening statistics yet",
     "{0} 小时 {1} 分钟": "{0} h {1} min",
     "{0} 分钟": "{0} min",
+    "中午好": "Good afternoon",
+    "沐声，听见喜欢。": "Croon — hear what you love.",
+    "沐声，戴上耳机，放松一下。": "Croon — put your headphones on and unwind.",
+    "沐声，给心情放个假。": "Croon — give your mood a break.",
   },
   "es": {
     "列表视图": "Vista de lista",
@@ -996,6 +1000,10 @@ const croonMessages = {
     "暂无收听统计": "Aún no hay estadísticas de escucha",
     "{0} 小时 {1} 分钟": "{0} h {1} min",
     "{0} 分钟": "{0} min",
+    "中午好": "Buenas tardes",
+    "沐声，听见喜欢。": "Croon: escucha lo que te gusta.",
+    "沐声，戴上耳机，放松一下。": "Croon: ponte los auriculares y relájate.",
+    "沐声，给心情放个假。": "Croon: dale un respiro a tu ánimo.",
   },
   "hi": {
     "列表视图": "सूची दृश्य",
@@ -1452,6 +1460,10 @@ const croonMessages = {
     "暂无收听统计": "अभी सुनने के आँकड़े नहीं हैं",
     "{0} 小时 {1} 分钟": "{0} घंटे {1} मिनट",
     "{0} 分钟": "{0} मिनट",
+    "中午好": "शुभ दोपहर",
+    "沐声，听见喜欢。": "Croon — जो पसंद है, उसे सुनें।",
+    "沐声，戴上耳机，放松一下。": "Croon — हेडफ़ोन लगाएँ और सुकून पाएँ।",
+    "沐声，给心情放个假。": "Croon — मन को थोड़ा विराम दें।",
   },
   "ar": {
     "列表视图": "عرض القائمة",
@@ -1908,6 +1920,10 @@ const croonMessages = {
     "暂无收听统计": "لا توجد إحصاءات استماع بعد",
     "{0} 小时 {1} 分钟": "{0} ساعة و{1} دقيقة",
     "{0} 分钟": "{0} دقيقة",
+    "中午好": "طاب يومك",
+    "沐声，听见喜欢。": "كرون — استمع لما تحب.",
+    "沐声，戴上耳机，放松一下。": "كرون — ارتدِ سماعاتك واسترخِ.",
+    "沐声，给心情放个假。": "كرون — امنح مزاجك استراحة.",
   },
   "fr": {
     "列表视图": "Vue en liste",
@@ -2364,6 +2380,10 @@ const croonMessages = {
     "暂无收听统计": "Aucune statistique d’écoute pour le moment",
     "{0} 小时 {1} 分钟": "{0} h {1} min",
     "{0} 分钟": "{0} min",
+    "中午好": "Bonjour",
+    "沐声，听见喜欢。": "Croon — écoutez ce que vous aimez.",
+    "沐声，戴上耳机，放松一下。": "Croon — mettez vos écouteurs et détendez-vous.",
+    "沐声，给心情放个假。": "Croon — offrez une pause à votre humeur.",
   },
   "pt": {
     "列表视图": "Vista em lista",
@@ -2820,6 +2840,10 @@ const croonMessages = {
     "暂无收听统计": "Ainda não há estatísticas de reprodução",
     "{0} 小时 {1} 分钟": "{0} h {1} min",
     "{0} 分钟": "{0} min",
+    "中午好": "Boa tarde",
+    "沐声，听见喜欢。": "Croon — ouça o que você ama.",
+    "沐声，戴上耳机，放松一下。": "Croon — coloque os fones e relaxe.",
+    "沐声，给心情放个假。": "Croon — dê um descanso ao seu humor.",
   },
   "ru": {
     "列表视图": "Список",
@@ -3276,6 +3300,10 @@ const croonMessages = {
     "暂无收听统计": "Пока нет статистики прослушивания",
     "{0} 小时 {1} 分钟": "{0} ч {1} мин",
     "{0} 分钟": "{0} мин",
+    "中午好": "Добрый день",
+    "沐声，听见喜欢。": "Croon — слушайте любимое.",
+    "沐声，戴上耳机，放松一下。": "Croon — наденьте наушники и расслабьтесь.",
+    "沐声，给心情放个假。": "Croon — дайте настроению передышку.",
   },
   "ja": {
     "列表视图": "リスト表示",
@@ -3732,6 +3760,10 @@ const croonMessages = {
     "暂无收听统计": "再生統計はまだありません",
     "{0} 小时 {1} 分钟": "{0}時間{1}分",
     "{0} 分钟": "{0}分",
+    "中午好": "こんにちは",
+    "沐声，听见喜欢。": "Croon — 好きな音を、聴こう。",
+    "沐声，戴上耳机，放松一下。": "Croon — ヘッドホンをつけて、ひと息。",
+    "沐声，给心情放个假。": "Croon — 気分に、休暇を。",
   },
   "de": {
     "列表视图": "Listenansicht",
@@ -4188,6 +4220,10 @@ const croonMessages = {
     "暂无收听统计": "Noch keine Hörstatistik",
     "{0} 小时 {1} 分钟": "{0} Std. {1} Min.",
     "{0} 分钟": "{0} Min.",
+    "中午好": "Guten Tag",
+    "沐声，听见喜欢。": "Croon — höre, was du liebst.",
+    "沐声，戴上耳机，放松一下。": "Croon — Kopfhörer auf und entspannen.",
+    "沐声，给心情放个假。": "Croon — gönn deiner Stimmung eine Pause.",
   },
   "zh-Hant": {
     "作者": "作者",
@@ -4715,5 +4751,9 @@ const croonMessages = {
     "暂无收听统计": "尚無收聽統計",
     "{0} 小时 {1} 分钟": "{0} 小時 {1} 分鐘",
     "{0} 分钟": "{0} 分鐘",
+    "中午好": "中午好",
+    "沐声，听见喜欢。": "沐聲，聽見喜歡。",
+    "沐声，戴上耳机，放松一下。": "沐聲，戴上耳機，放鬆一下。",
+    "沐声，给心情放个假。": "沐聲，給心情放個假。",
   }
 };

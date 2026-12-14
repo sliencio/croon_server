@@ -211,6 +211,82 @@ func TestBookmarksLifecycle(t *testing.T) {
 	}
 }
 
+// 书签页只应列出加过书签的作品，未加书签时不能把整个书库当成书签。
+func TestWorksBookmarkedFilter(t *testing.T) {
+	h := newHarness(t)
+	admin := h.seedAdmin(t, "admin", "pw")
+	token := h.tokenFor(t, admin)
+	seedLibrary(t, h, token)
+
+	bookmarked := func() int {
+		t.Helper()
+		resp := h.doJSON(t, http.MethodGet, "/works?content_type=audiobook&bookmarked=1", nil, token)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("bookmarked works status = %d", resp.StatusCode)
+		}
+		return int(decode[struct {
+			Total int `json:"total"`
+		}](t, resp).Total)
+	}
+
+	if got := bookmarked(); got != 0 {
+		t.Fatalf("bookmarked works before adding = %d, want 0", got)
+	}
+
+	create := h.doJSON(t, http.MethodPost, "/works/1/bookmarks", map[string]any{
+		"track_id": 1, "offset_ms": 0, "note": "",
+	}, token)
+	if create.StatusCode != http.StatusCreated {
+		t.Fatalf("create bookmark status = %d", create.StatusCode)
+	}
+	if got := bookmarked(); got != 1 {
+		t.Fatalf("bookmarked works after adding = %d, want 1", got)
+	}
+}
+
+// 书签备注可以编辑，位置保持不变；不存在的书签返回 404。
+func TestBookmarkNoteUpdate(t *testing.T) {
+	h := newHarness(t)
+	admin := h.seedAdmin(t, "admin", "pw")
+	token := h.tokenFor(t, admin)
+	seedLibrary(t, h, token)
+
+	create := h.doJSON(t, http.MethodPost, "/works/1/bookmarks", map[string]any{
+		"track_id": 1, "offset_ms": 500, "note": "旧备注",
+	}, token)
+	if create.StatusCode != http.StatusCreated {
+		t.Fatalf("create bookmark status = %d", create.StatusCode)
+	}
+	b := decode[struct {
+		ID int64 `json:"id"`
+	}](t, create)
+
+	patch := h.doJSON(t, http.MethodPatch, "/bookmarks/"+itoa(b.ID), map[string]any{
+		"note": "新备注",
+	}, token)
+	if patch.StatusCode != http.StatusNoContent {
+		t.Fatalf("update bookmark status = %d, want 204", patch.StatusCode)
+	}
+
+	list := h.doJSON(t, http.MethodGet, "/works/1/bookmarks", nil, token)
+	got := decode[struct {
+		Bookmarks []struct {
+			Note     string `json:"note"`
+			OffsetMS int64  `json:"offset_ms"`
+		} `json:"bookmarks"`
+	}](t, list).Bookmarks
+	if len(got) != 1 || got[0].Note != "新备注" || got[0].OffsetMS != 500 {
+		t.Fatalf("bookmarks = %+v, want note 新备注 at 500ms", got)
+	}
+
+	missing := h.doJSON(t, http.MethodPatch, "/bookmarks/999999", map[string]any{
+		"note": "x",
+	}, token)
+	if missing.StatusCode != http.StatusNotFound {
+		t.Fatalf("update missing bookmark status = %d, want 404", missing.StatusCode)
+	}
+}
+
 func TestLabelsAttachAndSearch(t *testing.T) {
 	h := newHarness(t)
 	admin := h.seedAdmin(t, "admin", "pw")

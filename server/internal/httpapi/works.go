@@ -151,11 +151,17 @@ func (s *Server) listWorks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var recentMember []int64
+	var opts catalog.WorksListOptions
+	recent := false
 	if contentType == catalog.ContentAudiobook && r.URL.Query().Get("sort") == "recent" {
-		recentMember = []int64{p.MemberID}
+		opts.RecentMemberID = &p.MemberID
+		recent = true
 	}
-	works, total, err := s.catalog.WorksList(r.Context(), query, sourceFilter, contentType, limit, offset, recentMember...)
+	// bookmarked=1 只返回当前成员加过书签的作品，书签页用它避免列出整个书库。
+	if contentType == catalog.ContentAudiobook && r.URL.Query().Get("bookmarked") == "1" {
+		opts.BookmarkedMember = &p.MemberID
+	}
+	works, total, err := s.catalog.WorksList(r.Context(), query, sourceFilter, contentType, limit, offset, &opts)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "could not list works")
 		return
@@ -172,7 +178,7 @@ func (s *Server) listWorks(w http.ResponseWriter, r *http.Request) {
 		"limit":  limit,
 		"offset": offset,
 	}
-	if len(recentMember) != 0 {
+	if recent {
 		response["sort"] = "recent"
 	}
 	writeJSON(w, http.StatusOK, response)

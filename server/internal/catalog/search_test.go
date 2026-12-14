@@ -29,7 +29,7 @@ func TestPinyinSearch(t *testing.T) {
 	if _, n, err := r.ListMusicArtists(ctx, "zjl", nil, 5, 0); err != nil || n != 1 {
 		t.Fatalf("歌手 %d %v", n, err)
 	}
-	if _, n, err := r.WorksList(ctx, "qlx", nil, ContentMusic, 5, 0); err != nil || n != 1 {
+	if _, n, err := r.WorksList(ctx, "qlx", nil, ContentMusic, 5, 0, nil); err != nil || n != 1 {
 		t.Fatalf("专辑 %d %v", n, err)
 	}
 	if _, n, err := r.ListWorks(ctx, "qlx", 5, 0); err != nil || n != 1 {

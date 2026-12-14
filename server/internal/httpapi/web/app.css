@@ -1611,6 +1611,11 @@ label.scrape-option {
 }
 .page-heading h1 { margin: 0 0 6px; font-size: clamp(24px, 3vw, 30px); letter-spacing: -.03em; cursor: pointer; user-select: none; }
 .page-heading p { margin: 0; }
+/* 首页问候：与客户端保持一致的层级（问候语 / 欢迎回来 / 随机文案）。 */
+.home-heading { align-items: flex-start; }
+.home-greeting-block { display: flex; flex-direction: column; gap: 2px; }
+.home-greeting { margin: 0; font-size: clamp(26px, 3.2vw, 34px); font-weight: 800; letter-spacing: -.03em; }
+.home-tagline { margin: 2px 0 0; font-size: 13px; color: var(--muted); }
 .mode-switch { display: flex; padding: 4px; border-radius: 12px; background: var(--panel-2); flex-shrink: 0; }
 .mode-switch button { min-width: 112px; height: 34px; border: 0; background: transparent; color: var(--muted); }
 .mode-switch button.active { background: var(--panel); color: var(--text); box-shadow: var(--shadow-1); }

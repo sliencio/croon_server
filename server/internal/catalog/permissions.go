@@ -39,10 +39,18 @@ func scanShelfWork(rows *sql.Rows, work *Work, withProgress bool) error {
 	return nil
 }
 
+// WorksListOptions 是可选的排序与筛选条件。nil 表示默认顺序。
+type WorksListOptions struct {
+	// RecentMemberID 非空时按该成员的最近收听时间排序。
+	RecentMemberID *int64
+	// BookmarkedMember 非空时只返回该成员添加过书签的作品。
+	BookmarkedMember *int64
+}
+
 // WorksList 是「按媒体源过滤」的作品查询。sourceIDs 为 nil 表示不限制；
 // 非 nil 时只返回这些源下的作品（空切片会直接返回空结果）。
 // contentType 为空表示不按内容类型筛选。
-func (r *Repo) WorksList(ctx context.Context, query string, sourceIDs []int64, contentType string, limit, offset int, recentMember ...int64) ([]Work, int, error) {
+func (r *Repo) WorksList(ctx context.Context, query string, sourceIDs []int64, contentType string, limit, offset int, opts *WorksListOptions) ([]Work, int, error) {
 	where := ""
 	args := []any{}
 
@@ -86,6 +94,16 @@ func (r *Repo) WorksList(ctx context.Context, query string, sourceIDs []int64, c
 		   ))`
 	}
 
+	if opts != nil && opts.BookmarkedMember != nil {
+		if where == "" {
+			where = " WHERE "
+		} else {
+			where += " AND "
+		}
+		where += `EXISTS (SELECT 1 FROM bookmarks b WHERE b.work_id = w.id AND b.member_id = ?)`
+		args = append(args, *opts.BookmarkedMember)
+	}
+
 	var total int
 	if err := r.db.QueryRowContext(ctx,
 		`SELECT COUNT(1) FROM works w`+where, args...).Scan(&total); err != nil {
@@ -93,12 +111,12 @@ func (r *Repo) WorksList(ctx context.Context, query string, sourceIDs []int64, c
 	}
 
 	columns, from, order := workColumnsAliased, " FROM works w", "w.id DESC"
-	withProgress := len(recentMember) > 0
+	withProgress := opts != nil && opts.RecentMemberID != nil
 	if withProgress {
 		columns += shelfProgressColumns
 		from += shelfProgressJoin
 		order = "COALESCE(l.touched_at, a.touched_at) DESC, w.id DESC"
-		args = append([]any{recentMember[0]}, args...)
+		args = append([]any{*opts.RecentMemberID}, args...)
 	}
 	args = append(args, limit, offset)
 	rows, err := r.db.QueryContext(ctx,

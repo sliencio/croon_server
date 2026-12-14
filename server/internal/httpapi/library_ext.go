@@ -201,6 +201,34 @@ func (s *Server) createBookmark(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) updateBookmark(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	var body struct {
+		Note *string `json:"note"`
+	}
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	if body.Note == nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "note is required")
+		return
+	}
+
+	p, _ := auth.FromContext(r.Context())
+	if err := s.catalog.UpdateBookmark(r.Context(), p.MemberID, id, *body.Note); err != nil {
+		if errors.Is(err, catalog.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "not_found", "bookmark does not exist")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "internal_error", "could not update bookmark")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (s *Server) deleteBookmark(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r, "id")
 	if !ok {
