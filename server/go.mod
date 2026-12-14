@@ -5,6 +5,7 @@ go 1.27
 require (
 	github.com/ebitengine/purego v0.11.1
 	github.com/golang-jwt/jwt/v5 v5.3.1
+	github.com/mozillazg/go-pinyin v0.21.0
 	github.com/tetratelabs/wazero v1.12.0
 	golang.org/x/crypto v0.59.0
 	golang.org/x/mod v0.42.0

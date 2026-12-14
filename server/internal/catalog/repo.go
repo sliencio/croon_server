@@ -373,14 +373,12 @@ func (r *Repo) ListWorks(ctx context.Context, query string, limit, offset int) (
 	args := []any{}
 	if q := strings.TrimSpace(query); q != "" {
 		// 标题 / 作者 / 演播者 / 标签名 任一命中即可。
-		where = ` WHERE (w.title LIKE ? OR w.author LIKE ? OR w.narrator LIKE ?
+		where = ` WHERE (` + searchFields(&args, q, "w.title", "w.author", "w.narrator") + `
 		   OR EXISTS (
 		     SELECT 1 FROM work_labels wl
 		     JOIN labels l ON l.id = wl.label_id
-		     WHERE wl.work_id = w.id AND l.name LIKE ?
+		     WHERE wl.work_id = w.id AND ` + searchFields(&args, q, "l.name") + `
 		   ))`
-		like := "%" + q + "%"
-		args = append(args, like, like, like, like)
 	}
 
 	var total int

@@ -58,8 +58,7 @@ func (r *Repo) ListMusicArtists(ctx context.Context, query string, sourceIDs []i
 
 	group := ` GROUP BY c.name`
 	if q := strings.TrimSpace(query); q != "" {
-		group += ` HAVING MAX(c.name LIKE ? OR c.credit LIKE ?) = 1`
-		args = append(args, "%"+q+"%", "%"+q+"%")
+		group += ` HAVING MAX(` + searchFields(&args, q, "c.name", "c.credit") + `) = 1`
 	}
 
 	var total int
@@ -193,9 +192,7 @@ func (r *Repo) ListMusicSongs(ctx context.Context, f SongFilter, sourceIDs []int
 		args = append(args, f.AlbumKey)
 	}
 	if q := strings.TrimSpace(f.Query); q != "" {
-		like := "%" + q + "%"
-		where += ` AND (t.title LIKE ? OR w.title LIKE ? OR COALESCE(NULLIF(m.artist, ''), w.author) LIKE ? OR m.album_title LIKE ?)`
-		args = append(args, like, like, like, like)
+		where += ` AND (` + searchFields(&args, q, "t.title", "w.title", musicArtistCredit, "m.album_title") + `)`
 	}
 
 	var total int

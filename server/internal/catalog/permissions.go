@@ -72,20 +72,18 @@ func (r *Repo) WorksList(ctx context.Context, query string, sourceIDs []int64, c
 	}
 
 	if q := strings.TrimSpace(query); q != "" {
-		like := "%" + q + "%"
 		if where == "" {
 			where = " WHERE "
 		} else {
 			where += " AND "
 		}
-		where += `(w.title LIKE ? OR w.author LIKE ? OR w.narrator LIKE ?
-		   OR EXISTS (SELECT 1 FROM collections c WHERE c.id = w.collection_id AND c.title LIKE ?)
+		where += `(` + searchFields(&args, q, "w.title", "w.author", "w.narrator") + `
+		   OR EXISTS (SELECT 1 FROM collections c WHERE c.id = w.collection_id AND ` + searchFields(&args, q, "c.title") + `)
 		   OR EXISTS (
 		     SELECT 1 FROM work_labels wl
 		     JOIN labels l ON l.id = wl.label_id
-		     WHERE wl.work_id = w.id AND l.name LIKE ?
+		     WHERE wl.work_id = w.id AND ` + searchFields(&args, q, "l.name") + `
 		   ))`
-		args = append(args, like, like, like, like, like)
 	}
 
 	var total int
