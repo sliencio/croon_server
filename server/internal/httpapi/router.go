@@ -51,6 +51,7 @@ type Server struct {
 	background            context.Context
 	workers               *sync.WaitGroup
 	scrapeMu              sync.Mutex
+	bookNameRules         atomic.Pointer[[]compiledScrapeNameRule]
 	artistAvatarDownloads sync.Map
 	artistAvatarLookup    chan struct{}
 	musicLibraryRevision  atomic.Uint64
@@ -134,6 +135,11 @@ func New(opts Options) http.Handler {
 	}
 
 	_ = s.db.QueryRow("SELECT id FROM server_identity").Scan(&s.serverID)
+	if rules, err := s.loadScrapeNameRules(s.background, catalog.ContentAudiobook); err == nil {
+		if compiled, err := compileScrapeNameRules(catalog.ContentAudiobook, rules); err == nil {
+			s.bookNameRules.Store(&compiled)
+		}
+	}
 
 	if opts.Background != nil && opts.Workers != nil {
 		opts.Workers.Go(func() { runPeriodically(opts.Background, s.runMaintenance) })

@@ -7,6 +7,9 @@ import (
 
 func audiobookCompatibilityLookup(title, narrator string) (string, string) {
 	if book, credit, ok := strings.Cut(title, " - "); ok {
+		if _, last, found := strings.Cut(credit, " - "); found && !strings.Contains(last, " - ") {
+			credit = last
+		}
 		credit = strings.TrimSpace(credit)
 		if book = strings.TrimSpace(book); book != "" && credit != "" {
 			if strings.TrimSpace(narrator) != "" {

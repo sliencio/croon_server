@@ -377,7 +377,13 @@ func (s *Server) scrapeWorkCandidates(ctx context.Context, work catalog.Work, so
 		s.logger.Warn("刮削失败：没有适用的已启用插件", "category", "plugin", "work_id", work.ID, "title", work.Title)
 	}
 	candidates := []plugin.Candidate{}
-	for _, query := range workScrapeNameQueries(work, request.nameRules) {
+	names := workScrapeNameQueries(work, request.nameRules)
+	// 已经保存为纯书名的作品，再次刮削时仍用已知演播账号核对。
+	if len(names) == 0 && work.ContentType == catalog.ContentAudiobook && strings.TrimSpace(work.Narrator) != "" {
+		title, credit := audiobookCompatibilityLookup(work.Title, work.Narrator)
+		names = []plugin.Query{{Title: title, Narrator: credit}}
+	}
+	for _, query := range names {
 		for _, p := range sources {
 			if ctx.Err() != nil {
 				break
@@ -396,6 +402,10 @@ func (s *Server) scrapeWorkCandidates(ctx context.Context, work catalog.Work, so
 			s.logger.Info("自定义规则找到刮削候选", "category", "plugin", "work_id", work.ID, "title", work.Title, "query_title", query.Title, "candidates", len(candidates))
 			return candidates, failures, &query
 		}
+	}
+	// 已拆分的目录名不能再作为书名发给插件，否则作者又会混入检索词。
+	if len(names) > 0 {
+		return candidates, failures, nil
 	}
 	for _, p := range sources {
 		if ctx.Err() != nil {
@@ -424,7 +434,7 @@ func (s *Server) scrapeWorkCandidates(ctx context.Context, work catalog.Work, so
 		}
 		var matched []plugin.Candidate
 		for _, title := range queries {
-			items, err := s.plugins.ScrapeSource(ctx, src, plugin.Query{Title: title, Author: work.Author})
+			items, err := s.plugins.ScrapeSource(ctx, src, plugin.Query{Title: title, Narrator: work.Narrator})
 			if err != nil {
 				failures = append(failures, src.Plugin.Name+": "+err.Error())
 				break
@@ -482,51 +492,54 @@ func (s *Server) scrapeWorkCandidates(ctx context.Context, work catalog.Work, so
 }
 
 func (s *Server) scrapeNamedWork(ctx context.Context, work catalog.Work, p catalog.Plugin, query plugin.Query) ([]plugin.Candidate, error) {
+	// 官方插件先按书名和主播账号核对，简介中的演播署名未必是账号名。
+	if query.Narrator != "" && supportsAudiobookCreditLookup(p) {
+		item, err := s.scrapeAudiobookByCredit(ctx, work, p, query.Title, query.Narrator)
+		if err != nil {
+			return nil, err
+		}
+		if item != nil {
+			applyNamedCredits(item, query)
+			s.catalog.TouchPlugin(ctx, p.ID)
+			return []plugin.Candidate{*item}, nil
+		}
+	}
 	source, err := s.workScrapeSource(ctx, p)
 	if err != nil {
 		return nil, err
 	}
-	author := query.Author
-	if author == "" {
-		query.Author = work.Author
-	}
-	items, err := s.plugins.ScrapeSource(ctx, source, query)
+	// 作者只属于本地资料，不传给插件，也不参与候选校验。
+	items, err := s.plugins.ScrapeSource(ctx, source, plugin.Query{Title: query.Title, Narrator: query.Narrator})
 	s.catalog.TouchPlugin(ctx, p.ID)
 	if err != nil {
 		return nil, err
 	}
 	var matches []plugin.Candidate
 	for _, item := range items {
+		if !sameScrapeTitle(query.Title, item.Title) {
+			continue
+		}
 		fillAudiobookCredits(work, &item)
-		if sameScrapeTitle(query.Title, item.Title) && matchesNameCredit(author, item.Author) &&
-			matchesNameCredit(query.Narrator, item.Narrator) {
-			matches = append(matches, item)
+		if !matchesNameCredit(query.Narrator, item.Narrator) {
+			continue
 		}
-	}
-	if len(matches) == 0 && query.Narrator != "" && supportsAudiobookCreditLookup(p) {
-		work.Author = query.Author
-		item, err := s.scrapeAudiobookByCredit(ctx, work, p, query.Title, query.Narrator)
-		if err != nil {
-			return nil, err
-		}
-		if item != nil && matchesNameCredit(author, item.Author) {
-			matches = append(matches, *item)
-		}
+		applyNamedCredits(&item, query)
+		matches = append(matches, item)
 	}
 	return matches, nil
 }
 
-func matchesNameCredit(wanted, actual string) bool {
-	return wanted == "" || similarScrapeCredit(normalizeScrapeScore(wanted), normalizeScrapeScore(actual))
+func applyNamedCredits(item *plugin.Candidate, name plugin.Query) {
+	if name.Author != "" {
+		item.Author = name.Author
+	}
+	if name.Narrator != "" {
+		item.Narrator = name.Narrator
+	}
 }
 
-func matchesNamedWorkTitle(work catalog.Work, title string, rules []compiledScrapeNameRule) bool {
-	for _, query := range workScrapeNameQueries(work, rules) {
-		if sameScrapeTitle(query.Title, title) {
-			return true
-		}
-	}
-	return false
+func matchesNameCredit(wanted, actual string) bool {
+	return wanted == "" || similarScrapeCredit(normalizeScrapeScore(wanted), normalizeScrapeScore(actual))
 }
 
 func (s *Server) workScrapeSource(ctx context.Context, p catalog.Plugin) (plugin.Source, error) {
@@ -548,7 +561,7 @@ func (s *Server) scrapeAudiobookByCredit(ctx context.Context, work catalog.Work,
 		return nil, err
 	}
 	items, err := s.plugins.ScrapeSource(ctx, plugin.Source{Plugin: p, Wasm: bin}, plugin.Query{
-		Title: title, Author: work.Author, Narrator: credit, Compatibility: true,
+		Title: title, Narrator: credit, Compatibility: true,
 	})
 	if err != nil {
 		return nil, err
@@ -556,7 +569,7 @@ func (s *Server) scrapeAudiobookByCredit(ctx context.Context, work catalog.Work,
 	// Older official versions may ignore the query flag.
 	if len(items) == 1 && items[0].Compatibility && strings.EqualFold(items[0].Title, title) {
 		fillAudiobookCredits(work, &items[0])
-		items[0].Title = work.Title
+		items[0].Narrator = credit
 		return &items[0], nil
 	}
 	return nil, nil
@@ -589,18 +602,23 @@ func (s *Server) applyScrape(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "internal_error", "could not load work")
 		return
 	}
-	if !sameScrapeTitle(work.Title, body.Title) {
-		rules, ok := s.readScrapeNameRules(w, r, work.ContentType)
-		if !ok {
-			return
-		}
-		if !matchesNamedWorkTitle(work, body.Title, rules) {
-			writeError(w, 400, "title_mismatch", "candidate title does not match work")
-			return
+	rules, ok := s.readScrapeNameRules(w, r, work.ContentType)
+	if !ok {
+		return
+	}
+	var name *plugin.Query
+	for _, q := range workScrapeNameQueries(work, rules) {
+		if sameScrapeTitle(q.Title, body.Title) {
+			name = &q
+			break
 		}
 	}
+	if name == nil && !sameScrapeTitle(work.Title, body.Title) {
+		writeError(w, 400, "title_mismatch", "candidate title does not match work")
+		return
+	}
 	ctx := r.Context()
-	updated, err := s.applyWorkScrape(ctx, work, body)
+	updated, err := s.applyWorkScrape(ctx, work, body, name)
 	if work.ContentType == catalog.ContentAudiobook && ctx.Err() == nil {
 		if saveErr := s.recordScrapeResult(ctx, catalog.ScrapeTarget{WorkID: id}, scrapeFailureReason("", nil, err)); saveErr != nil && err == nil {
 			writeError(w, 500, "internal_error", "could not save scrape result")
@@ -616,18 +634,24 @@ func (s *Server) applyScrape(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	writeJSON(w, 200, viewWork(updated))
+	writeJSON(w, 200, s.viewWork(updated))
 }
 
 type scrapeCoverError struct{ cause error }
 
 func (e *scrapeCoverError) Error() string { return "could not download cover: " + e.cause.Error() }
 
-func (s *Server) applyWorkScrape(ctx context.Context, work catalog.Work, body scrapeWorkUpdate) (catalog.Work, error) {
+func (s *Server) applyWorkScrape(ctx context.Context, work catalog.Work, body scrapeWorkUpdate, name *plugin.Query) (catalog.Work, error) {
 	candidate := plugin.Candidate{Title: body.Title, Author: body.Author, Narrator: body.Narrator, Summary: body.Summary}
 	fillAudiobookCredits(work, &candidate)
-	body.Author, body.Narrator = candidate.Author, candidate.Narrator
 	patch := catalog.WorkPatch{}
+	if name != nil && work.ContentType == catalog.ContentAudiobook {
+		applyNamedCredits(&candidate, *name)
+		if work.Title != name.Title {
+			patch.Title = &name.Title
+		}
+	}
+	body.Author, body.Narrator = candidate.Author, candidate.Narrator
 	if (body.ReplaceMetadata || strings.TrimSpace(work.Author) == "") && strings.TrimSpace(body.Author) != "" {
 		patch.Author = &body.Author
 	}
@@ -650,9 +674,9 @@ func (s *Server) applyWorkScrape(ctx context.Context, work catalog.Work, body sc
 	if err != nil {
 		return catalog.Work{}, fmt.Errorf("could not apply metadata: %w", err)
 	}
-	if patch.CoverPath != nil {
+	if patch.CoverPath != nil || patch.Title != nil || patch.Author != nil || patch.Narrator != nil || patch.Summary != nil {
 		if err := s.catalog.RecordWorkUpsert(ctx, updated, updated.CoverHash); err != nil {
-			s.logger.Warn("记录封面变更失败", "category", "plugin", "work_id", work.ID, "error", err.Error())
+			s.logger.Warn("记录作品资料变更失败", "category", "plugin", "work_id", work.ID, "error", err.Error())
 		}
 	}
 	s.logger.Info("刮削结果已应用", "category", "plugin", "work_id", work.ID, "title", work.Title, "cover", body.CoverURL != "")

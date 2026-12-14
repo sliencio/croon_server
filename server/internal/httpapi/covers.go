@@ -89,7 +89,7 @@ func (s *Server) uploadCover(w http.ResponseWriter, r *http.Request) {
 	if err := s.catalog.RecordWorkUpsert(r.Context(), work, hash); err != nil {
 		s.logger.Warn("记录封面变更失败", "category", "library", "work_id", workID, "error", err.Error())
 	}
-	writeJSON(w, http.StatusOK, viewWork(work))
+	writeJSON(w, http.StatusOK, s.viewWork(work))
 }
 
 func (s *Server) serveCover(w http.ResponseWriter, r *http.Request) {

@@ -39,7 +39,10 @@ type trackView struct {
 	AudioFormat string `json:"audio_format,omitempty"`
 }
 
-func viewWork(w catalog.Work) workView {
+func (s *Server) viewWork(w catalog.Work) workView {
+	if w.ContentType == catalog.ContentAudiobook {
+		w.Title, w.Author, w.Narrator = s.displayBookName(w.Title, w.Author, w.Narrator)
+	}
 	return workView{
 		ID: w.ID, SourceID: w.SourceID, Title: w.Title,
 		Author: w.Author, Narrator: w.Narrator, Summary: w.Summary,
@@ -160,7 +163,7 @@ func (s *Server) listWorks(w http.ResponseWriter, r *http.Request) {
 
 	views := make([]workView, 0, len(works))
 	for _, item := range works {
-		views = append(views, viewWork(item))
+		views = append(views, s.viewWork(item))
 	}
 
 	response := map[string]any{
@@ -190,7 +193,7 @@ func (s *Server) getWork(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal_error", "could not load work")
 		return
 	}
-	writeJSON(w, http.StatusOK, viewWork(work))
+	writeJSON(w, http.StatusOK, s.viewWork(work))
 }
 
 func (s *Server) listWorkTracks(w http.ResponseWriter, r *http.Request) {

@@ -38,7 +38,7 @@ func (s *Server) listFavorites(w http.ResponseWriter, r *http.Request) {
 
 	views := make([]workView, 0, len(items))
 	for _, it := range items {
-		views = append(views, viewWork(it.Work))
+		views = append(views, s.viewWork(it.Work))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"works": views, "total": total, "limit": limit, "offset": offset,
@@ -117,7 +117,7 @@ func (s *Server) listRecent(w http.ResponseWriter, r *http.Request) {
 	}
 	views := make([]item, 0, len(items))
 	for _, it := range items {
-		row := item{Work: viewWork(it.Work), Position: viewPosition(it.Position), ChapterOrdinal: it.ChapterOrdinal}
+		row := item{Work: s.viewWork(it.Work), Position: viewPosition(it.Position), ChapterOrdinal: it.ChapterOrdinal}
 		if it.Song != nil {
 			song := viewSong(*it.Song)
 			row.Song = &song
@@ -465,7 +465,7 @@ func (s *Server) listCollectionWorks(w http.ResponseWriter, r *http.Request) {
 
 	views := make([]workView, 0, len(works))
 	for _, item := range works {
-		views = append(views, viewWork(item))
+		views = append(views, s.viewWork(item))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"works": views, "total": total, "limit": limit, "offset": offset,

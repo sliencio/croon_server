@@ -25,7 +25,7 @@ import (
 
 type Query struct {
 	Title         string `json:"title"`
-	Author        string `json:"author"`
+	Author        string `json:"author,omitempty"`
 	ContentType   string `json:"content_type,omitempty"`
 	Album         string `json:"album,omitempty"`
 	DurationMS    int64  `json:"duration_ms,omitempty"`

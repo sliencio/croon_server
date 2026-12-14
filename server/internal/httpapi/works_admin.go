@@ -54,7 +54,7 @@ func (s *Server) patchWork(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal_error", "could not update work")
 		return
 	}
-	writeJSON(w, http.StatusOK, viewWork(work))
+	writeJSON(w, http.StatusOK, s.viewWork(work))
 
 	s.emit(r.Context(), "work.updated", map[string]any{"work_id": workID})
 }
@@ -108,7 +108,7 @@ func (s *Server) getWorkDetail(w http.ResponseWriter, r *http.Request) {
 	order, _ := s.catalog.SeriesOrder(r.Context(), workID)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"series_order": order,
-		"work":         viewWork(work),
+		"work":         s.viewWork(work),
 		"labels":       labelNames,
 		"favorite":     favorite,
 		"position":     pos,

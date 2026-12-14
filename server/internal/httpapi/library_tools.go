@@ -20,7 +20,7 @@ func (s *Server) continueSeries(w http.ResponseWriter, r *http.Request) {
 		if err == nil {
 			views := make([]workView, 0, len(works))
 			for _, work := range works {
-				views = append(views, viewWork(work))
+				views = append(views, s.viewWork(work))
 			}
 			writeJSON(w, http.StatusOK, map[string]any{"works": views})
 			return

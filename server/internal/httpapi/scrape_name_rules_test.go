@@ -52,10 +52,10 @@ func TestAudiobookNameRulesAndApply(t *testing.T) {
 		}
 		calls <- q.Title
 		var candidates []plugin.Candidate
-		if q.Title == "三体" && q.Author == "刘慈欣" && q.Narrator == "有声社" {
+		if q.Title == "三体" && q.Author == "" && q.Narrator == "有声社" {
 			candidates = []plugin.Candidate{
 				{Title: "三体", Author: "刘慈欣", Narrator: "另一个演播"},
-				{Title: "三体", Author: "刘慈欣", Narrator: "有声社", Summary: "新简介"},
+				{Title: "三体", Author: "其他作者", Narrator: "有声社", Summary: "新简介"},
 			}
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"candidates": candidates})
@@ -70,7 +70,7 @@ func TestAudiobookNameRulesAndApply(t *testing.T) {
 	for len(calls) > 0 {
 		searched = append(searched, <-calls)
 	}
-	if !slices.Equal(searched, []string{"刘慈欣", "三体"}) || len(result.Candidates) != 1 || result.Candidates[0].Narrator != "有声社" {
+	if !slices.Equal(searched, []string{"三体"}) || len(result.Candidates) != 1 || result.Candidates[0].Narrator != "有声社" || result.Candidates[0].Author != "刘慈欣" {
 		t.Fatalf("wrong rule order or candidates: %v %+v", searched, result.Candidates)
 	}
 	picked := result.Candidates[0]
@@ -78,7 +78,7 @@ func TestAudiobookNameRulesAndApply(t *testing.T) {
 		"title": picked.Title, "author": picked.Author, "narrator": picked.Narrator, "summary": picked.Summary, "replace_metadata": true,
 	}, token)
 	work := decode[struct{ Title, Author, Narrator, Summary string }](t, resp)
-	if resp.StatusCode != http.StatusOK || work.Title != title || work.Author != "刘慈欣" || work.Narrator != "有声社" || work.Summary != "新简介" {
+	if resp.StatusCode != http.StatusOK || work.Title != "三体" || work.Author != "刘慈欣" || work.Narrator != "有声社" || work.Summary != "新简介" {
 		t.Fatalf("apply: %d %+v", resp.StatusCode, work)
 	}
 }

@@ -92,7 +92,7 @@ func (s *Server) listListeningActivity(w http.ResponseWriter, r *http.Request) {
 	}
 	views := make([]entry, 0, len(items))
 	for _, item := range items {
-		view := entry{Work: viewWork(item.Work), Position: viewPosition(item.Position), Chapter: item.Chapter, ChapterOrdinal: item.ChapterOrdinal, ListenedMS: item.ListenedMS, TrackDurationMS: item.TrackDurationMS}
+		view := entry{Work: s.viewWork(item.Work), Position: viewPosition(item.Position), Chapter: item.Chapter, ChapterOrdinal: item.ChapterOrdinal, ListenedMS: item.ListenedMS, TrackDurationMS: item.TrackDurationMS}
 		if item.Song != nil {
 			song := viewSong(*item.Song)
 			view.Song = &song

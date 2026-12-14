@@ -4880,6 +4880,7 @@ function openScrapeNameRules(onSave) {
   let ready = false;
   const examples = {
     audiobook: [
+      ['三途志 - 崔走召 - 张二狗讲故事', ['title', ' - ', 'author', ' - ', 'narrator']],
       ['轮回乐园-悦音涟漪丶不倾', ['title', '-', 'narrator']],
       ['《轮回乐园》主播：悦音涟漪丶不倾', ['《', 'title', '》主播：', 'narrator']],
     ],

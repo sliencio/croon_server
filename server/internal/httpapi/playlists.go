@@ -161,7 +161,7 @@ func (s *Server) getPlaylist(w http.ResponseWriter, r *http.Request) {
 		}
 		views := make([]workView, 0, len(works))
 		for _, item := range works {
-			views = append(views, viewWork(item))
+			views = append(views, s.viewWork(item))
 		}
 		resp["works"] = views
 	}

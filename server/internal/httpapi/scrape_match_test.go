@@ -1,10 +1,15 @@
 package httpapi
 
 import (
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"croon/server/internal/catalog"
 	"croon/server/internal/plugin"
+	"croon/server/internal/store"
 )
 
 func TestFillAudiobookCredits(t *testing.T) {
@@ -36,6 +41,7 @@ func TestFillAudiobookCredits(t *testing.T) {
 
 func TestAudiobookCompatibilityLookup(t *testing.T) {
 	for _, test := range []struct{ title, narrator, wantTitle, wantCredit string }{
+		{"三途志 - 崔走召 - 张二狗讲故事", "", "三途志", "张二狗讲故事"},
 		{"44号棺材铺 - 雁栖鸣工作室", "", "44号棺材铺", "雁栖鸣工作室"},
 		{"李哪吒上学记｜一二年级 - 东海小学广播站", "", "李哪吒上学记｜一二年级", "东海小学广播站"},
 		{"4-7岁睡前故事 - 宝宝巴士", "已确认演播者", "4-7岁睡前故事", "已确认演播者"},
@@ -81,5 +87,104 @@ func TestScrapeTitleMatch(t *testing.T) {
 		if got := sameScrapeTitle(tt.a, tt.b); got != tt.want {
 			t.Errorf("%q %q: got %v", tt.a, tt.b, got)
 		}
+	}
+}
+
+func TestAudiobookNameMetadataOnly(t *testing.T) {
+	checkBookNames(t, []plugin.Query{
+		{Title: "三途志", Author: "崔走召", Narrator: "张二狗讲故事"},
+		{Title: "测试作品", Author: "佚名", Narrator: "工作室"},
+		{Title: "缺少作者", Narrator: "有声社"},
+	})
+}
+
+func checkBookNames(t *testing.T, names []plugin.Query) {
+	t.Helper()
+	ctx := t.Context()
+	db, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	repo := catalog.NewRepo(db)
+	s := Server{db: db, catalog: repo, logger: slog.Default(), plugins: plugin.NewClient()}
+	rules, err := compileScrapeNameRules(catalog.ContentAudiobook, []scrapeNameRule{
+		{{Kind: "title"}, {Kind: "literal", Text: "-"}, {Kind: "author"}, {Kind: "literal", Text: "-"}, {Kind: "narrator"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.bookNameRules.Store(&rules)
+	for _, raw := range []string{"测试作品-有声社", "测试作品--有声社", "测试作品-作者-有声社"} {
+		parsed := workScrapeNameQueries(catalog.Work{ContentType: catalog.ContentAudiobook, Title: raw}, rules)
+		if len(parsed) != 1 || parsed[0].Title != "测试作品" || parsed[0].Narrator != "有声社" {
+			t.Fatalf("拆分失败：%s %+v", raw, parsed)
+		}
+	}
+	source, err := repo.CreateSource(ctx, catalog.SourceSpec{Kind: "local", Title: "测试", RootPath: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := make(chan map[string]any, 8)
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var q map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&q); err != nil {
+			t.Error(err)
+			return
+		}
+		calls <- q
+		_ = json.NewEncoder(w).Encode(map[string]any{"candidates": []any{
+			map[string]any{"title": q["title"], "narrator": "错误版本"},
+			map[string]any{"title": q["title"], "narrator": q["narrator"], "summary": "作者：平台作者，演播：错误署名。"},
+		}})
+	}))
+	defer provider.Close()
+	providerInfo, err := repo.CreatePlugin(ctx, "测试插件", provider.URL, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range names {
+		raw := name.Title + " - " + name.Author + " - " + name.Narrator
+		id, err := repo.UpsertWorkTyped(ctx, source.ID, raw, raw, catalog.ContentAudiobook)
+		if err != nil {
+			t.Fatal(err)
+		}
+		work, err := repo.GetWork(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if view := s.viewWork(work); view.Title != name.Title || view.Author != name.Author || view.Narrator != name.Narrator {
+			t.Fatalf("作品展示错误：%+v", view)
+		}
+		result, outcome := s.scrapeBatchItem(ctx, catalog.ScrapeTarget{WorkID: id}, catalog.ContentAudiobook, []catalog.Plugin{providerInfo}, scrapeOptions{nameRules: rules}, func(string) {})
+		if outcome != scrapeMatched || len(calls) != 1 {
+			t.Fatalf("匹配失败：%+v，请求次数 %d", result, len(calls))
+		}
+		q := <-calls
+		if _, sent := q["author"]; sent || q["title"] != name.Title || q["narrator"] != name.Narrator {
+			t.Fatalf("搜索条件有误：%v", q)
+		}
+		saved, err := repo.GetWork(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		author := name.Author
+		if author == "" {
+			author = "平台作者"
+		}
+		if saved.Title != name.Title || saved.Author != author || saved.Narrator != name.Narrator || saved.RelPath != raw {
+			t.Fatalf("保存错误：%+v", saved)
+		}
+	}
+}
+
+func TestAudiobookAuthorDoesNotRankCandidates(t *testing.T) {
+	work := catalog.Work{Title: "测试作品", Author: "作者甲", Narrator: "演播乙"}
+	candidates := []plugin.Candidate{
+		{Title: work.Title, Author: work.Author, Narrator: "演播甲"},
+		{Title: work.Title, Narrator: "演播乙"},
+	}
+	if bestWorkScrapeCandidate(work, candidates).Narrator != "演播乙" {
+		t.Fatal("作者不应参与排序")
 	}
 }
