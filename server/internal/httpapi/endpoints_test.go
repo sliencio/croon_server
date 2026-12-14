@@ -1,6 +1,7 @@
 package httpapi_test
 
 import (
+	"croon/server/internal/catalog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -134,6 +135,41 @@ func TestCreateWebDAVSourceRequiresURL(t *testing.T) {
 	}, token)
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400", resp.StatusCode)
+	}
+}
+
+func TestManualScanModes(t *testing.T) {
+	h := newHarness(t)
+	token := h.tokenFor(t, h.seedAdmin(t, "admin", "pw"))
+	src := seedLibrary(t, h, token)
+	url := "/library/sources/" + itoa(src) + "/scan"
+	tracks := func() []catalog.Track {
+		works, _, err := h.cat.ListWorks(t.Context(), "", 10, 0)
+		if err != nil || len(works) != 1 {
+			t.Fatal(works, err)
+		}
+		items, err := h.cat.ListTracks(t.Context(), works[0].ID)
+		if err != nil || len(items) != 2 {
+			t.Fatal(items, err)
+		}
+		return items
+	}
+	before := tracks()
+	for _, tc := range []struct {
+		query string
+		skip  int
+	}{{"", 1}, {"?mode=full", 0}, {"?mode=incremental", 1}} {
+		result := decode[struct{ Skipped, Tracks, Works int }](t, h.doJSON(t, "POST", url+tc.query, nil, token))
+		if result.Skipped != tc.skip || result.Tracks != 2 || result.Works != 1 {
+			t.Fatal(tc.query, result)
+		}
+	}
+	after := tracks()
+	if after[0].ID != before[0].ID || after[1].ID != before[1].ID {
+		t.Fatal("全量扫描改变了音轨编号")
+	}
+	if resp := h.doJSON(t, "POST", url+"?mode=bad", nil, token); resp.StatusCode != 400 {
+		t.Fatal(resp.StatusCode)
 	}
 }
 

@@ -20,7 +20,7 @@ const maxRemoteDepth = 8
 //
 // 远程不做时长探测（那等于把每个文件都拉一遍），所以 duration 记为 0；
 // 服务端未返回修改时间时，指纹退回路径与大小。
-func (s *Scanner) scanWebDAV(ctx context.Context, src catalog.Source, ignored []string) (Result, error) {
+func (s *Scanner) scanWebDAV(ctx context.Context, src catalog.Source, ignored []string, full bool) (Result, error) {
 	if len(s.vaultKey) == 0 {
 		return Result{}, errors.New("vault key is not configured, cannot read remote credentials")
 	}
@@ -94,7 +94,7 @@ func (s *Scanner) scanWebDAV(ctx context.Context, src catalog.Source, ignored []
 		if err != nil {
 			return result, err
 		}
-		if found && prevStamp == stamp && prevCount == len(entries) {
+		if !full && found && prevStamp == stamp && prevCount == len(entries) {
 			result.Tracks += prevCount
 			result.Skipped++
 			continue

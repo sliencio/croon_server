@@ -188,7 +188,16 @@ func (s *Server) scanSource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, err := s.scanner.ScanSource(r.Context(), id)
+	scan := s.scanner.ScanSource
+	switch r.URL.Query().Get("mode") {
+	case "", "incremental":
+	case "full":
+		scan = s.scanner.FullScanSource
+	default:
+		writeError(w, http.StatusBadRequest, "bad_request", "无效的扫描模式")
+		return
+	}
+	result, err := scan(r.Context(), id)
 	if scanConflict(w, err) {
 		return
 	}

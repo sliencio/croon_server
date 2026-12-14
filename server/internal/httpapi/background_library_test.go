@@ -363,5 +363,9 @@ func TestWebDAVIncrementalReplacement(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("Mon, 14 Dec 2026 00:00:00 GMT", 0)
+	if result, err := scan.FullScanSource(ctx, src.ID); err != nil || result.Skipped != 0 || result.Tracks != 1 {
+		t.Fatal(result, err)
+	}
+	check("Mon, 14 Dec 2026 00:00:00 GMT", 0)
 	check("Mon, 14 Dec 2026 00:01:00 GMT", 1)
 }

@@ -115,7 +115,11 @@ func (s *Scanner) ScanSource(ctx context.Context, sourceID int64) (Result, error
 	return s.ScanSourceContext(context.WithoutCancel(ctx), sourceID)
 }
 
-// ScanSourceContext respects cancellation from background jobs.
+// FullScanSource 手动全量核对所有目录，复用音轨记录和已有的播放进度。
+func (s *Scanner) FullScanSource(ctx context.Context, sourceID int64) (Result, error) {
+	return s.scanSource(context.WithoutCancel(ctx), sourceID, true)
+}
+
 // ScanSourceContext 索引目录：走目录、取 stat、比对指纹、落库。
 // 全程不读取音频内容，所以几千个文件也是毫秒级。
 //
@@ -124,7 +128,11 @@ func (s *Scanner) ScanSource(ctx context.Context, sourceID int64) (Result, error
 // 增量规则：
 //   - 整目录指纹没变 → 直接跳过
 //   - 指纹变了 → 按文件路径增量同步音轨，音轨 id 保持稳定
-func (s *Scanner) ScanSourceContext(ctx context.Context, sourceID int64) (result Result, err error) {
+func (s *Scanner) ScanSourceContext(ctx context.Context, sourceID int64) (Result, error) {
+	return s.scanSource(ctx, sourceID, false)
+}
+
+func (s *Scanner) scanSource(ctx context.Context, sourceID int64, full bool) (result Result, err error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	if !s.registerCancel(sourceID, cancel) {
@@ -161,7 +169,7 @@ func (s *Scanner) ScanSourceContext(ctx context.Context, sourceID int64) (result
 	}
 
 	if src.Kind == "webdav" {
-		result, err = s.scanWebDAV(ctx, src, ignored)
+		result, err = s.scanWebDAV(ctx, src, ignored, full)
 		return result, err
 	}
 
@@ -221,7 +229,7 @@ func (s *Scanner) ScanSourceContext(ctx context.Context, sourceID int64) (result
 		if err != nil {
 			return result, err
 		}
-		if found && prevStamp == stamp && prevCount == len(entries) {
+		if !full && found && prevStamp == stamp && prevCount == len(entries) {
 			if src.ContentType == catalog.ContentAudiobook {
 				if err := s.importLocalBook(ctx, existingID, filepath.Join(root, relDir), entries[0].Path, false); err != nil {
 					s.logger.Warn("load local book metadata failed", "work_id", existingID, "err", err)

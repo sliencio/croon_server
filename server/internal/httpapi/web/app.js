@@ -3490,6 +3490,20 @@ async function loadRootOptions() {
 
 /* ---------- 媒体库管理 ---------- */
 
+// 点击菜单外、选择操作或按退出键时关闭已展开的操作菜单。
+document.addEventListener('click', event => {
+  for (const menu of $$('details.row-actions[open]')) {
+    if (!menu.contains(event.target) || event.target.closest('.row-action-menu button')) menu.open = false;
+  }
+}, true);
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape') return;
+  for (const menu of $$('details.row-actions[open]')) {
+    menu.open = false;
+    $('summary', menu)?.focus();
+  }
+});
+
 async function loadLibrary({ silent = false } = {}) {
   const root = $('#view-library');
   if (!silent) root.innerHTML = "<p class=\"empty\">" + htmlText("加载中…") + "</p>";
@@ -3512,6 +3526,7 @@ async function loadLibrary({ silent = false } = {}) {
           <details class="row-actions"><summary>${htmlText("更多")}</summary>
             <div class="row-action-menu">
               <button data-edit-source="${s.id}">${htmlText("编辑")}</button>
+              <button data-full-scan="${s.id}" ${s.enabled === false ? 'disabled' : ''}>${htmlText("全量扫描")}</button>
               <button data-scan-schedule="${s.id}">${htmlText("定时扫描")}</button>
               <button data-del-source="${s.id}" class="danger">${htmlText("删除")}</button>
             </div>
@@ -3574,9 +3589,11 @@ async function loadLibrary({ silent = false } = {}) {
   $$('[data-scan-schedule]', root).forEach(btn => btn.onclick = () =>
     showSchedule("定时扫描", `/library/sources/${btn.dataset.scanSchedule}/schedule`, false).catch(error => toast(error.message)));
   $$('[data-scan]', root).forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const sourceId = Number(btn.dataset.scan);
-      btn.disabled = true;
+    const sourceId = Number(btn.dataset.scan);
+    const fullButton = $(`[data-full-scan="${sourceId}"]`, root);
+    const scan = async full => {
+      if (btn.disabled) return;
+      fullButton.disabled = btn.disabled = true;
       btn.textContent = tr("扫描中…");
       updateScanProgress(sourceId, 0, 0, tr("索引中…"));
 
@@ -3594,7 +3611,7 @@ async function loadLibrary({ silent = false } = {}) {
       btn.after(cancel);
 
       try {
-        const r = await api(`/library/sources/${sourceId}/scan`, { method: 'POST' });
+        const r = await api(`/library/sources/${sourceId}/scan${full ? '?mode=full' : ''}`, { method: 'POST' });
         await pollScan(sourceId);
         toast(tr("扫描完成：{0} 部作品 / {1} 条音频 · 跳过 {2} 部未变作品", r.works, r.tracks, r.skipped));
         // 扫描后留在当前页面刷新数据，不切回书架，也不闪一下“加载中”。
@@ -3603,11 +3620,13 @@ async function loadLibrary({ silent = false } = {}) {
       } catch (ex) {
         toast(ex.message);
         await pollScan(sourceId);
-        btn.disabled = false;
+        fullButton.disabled = btn.disabled = false;
         btn.textContent = tr("增量扫描");
         cancel.remove();
       }
-    });
+    };
+    btn.onclick = () => scan(false);
+    fullButton.onclick = () => scan(true);
   });
 
   $$('[data-edit-source]', root).forEach((btn) => {
