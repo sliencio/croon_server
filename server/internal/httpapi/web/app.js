@@ -3843,6 +3843,11 @@ async function downloadScrapeFailures(type, workID) {
   const query = new URLSearchParams({content_type: type});
   if (workID) query.set('work_id', workID);
   const data = await api('/scrape/failures?' + query);
+  if (type === 'audiobook') {
+    for (const item of data.failures || []) {
+      if (item.narrator) item.title = [item.title, item.narrator].join(' - ');
+    }
+  }
   const file = new Blob([JSON.stringify(data, null, 2) + '\n'], {type: 'application/json'});
   const url = URL.createObjectURL(file);
   const link = document.createElement('a');

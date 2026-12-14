@@ -104,6 +104,20 @@ func (s *Server) scrapeBatchStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"batches": batches})
 }
 
+func setBookFailureName(item *catalog.ScrapeFailure, work catalog.Work, rules []compiledScrapeNameRule) {
+	item.Title, item.Author, item.Narrator = work.Title, work.Author, work.Narrator
+	if names := workScrapeNameQueries(work, rules); len(names) > 0 {
+		name := names[0]
+		item.Title = name.Title
+		if name.Author != "" {
+			item.Author = name.Author
+		}
+		if name.Narrator != "" {
+			item.Narrator = name.Narrator
+		}
+	}
+}
+
 func (s *Server) listScrapeFailures(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	contentType, valid := catalog.ParseContentType(query.Get("content_type"))
@@ -126,9 +140,13 @@ func (s *Server) listScrapeFailures(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	if contentType == catalog.ContentAudiobook {
+		var rules []compiledScrapeNameRule
+		if current := s.bookNameRules.Load(); current != nil {
+			rules = *current
+		}
 		for i := range failures {
 			f := &failures[i]
-			f.Title, f.Author, _ = s.displayBookName(f.Title, f.Author, "")
+			setBookFailureName(f, catalog.Work{ContentType: contentType, Title: f.Title, Author: f.Author, Narrator: f.Narrator, RelPath: f.RelPath}, rules)
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"content_type": contentType, "failures": failures})
@@ -448,13 +466,7 @@ func (s *Server) scrapeBatchItem(ctx context.Context, target catalog.ScrapeTarge
 		return item, scrapeFailed
 	}
 
-	item.Title = work.Title
-	if names := workScrapeNameQueries(work, options.nameRules); len(names) > 0 {
-		item.Title = names[0].Title
-		if names[0].Author != "" {
-			item.Author = names[0].Author
-		}
-	}
+	setBookFailureName(&item, work, options.nameRules)
 	onTitle(item.Title)
 	candidates, failures, custom := s.scrapeWorkCandidates(ctx, work, providers, options)
 	if len(candidates) == 0 {
@@ -463,6 +475,10 @@ func (s *Server) scrapeBatchItem(ctx context.Context, target catalog.ScrapeTarge
 			return item, scrapeMissed
 		}
 		return item, scrapeFailed
+	}
+	if custom != nil && custom.Narrator != "" && len(candidates) > 1 && candidates[0].Narrator == "" {
+		item.Reason = "多个同名版本缺少演播署名，请手动选择"
+		return item, scrapeMissed
 	}
 	latest, err := s.catalog.GetWork(ctx, work.ID)
 	if errors.Is(err, catalog.ErrNotFound) || (err == nil && latest.ContentType != contentType) {

@@ -383,12 +383,18 @@ func (s *Server) scrapeWorkCandidates(ctx context.Context, work catalog.Work, so
 		title, credit := audiobookCompatibilityLookup(work.Title, work.Narrator)
 		names = []plugin.Query{{Title: title, Narrator: credit}}
 	}
+	var unsigned []plugin.Candidate
+	var fallbackName *plugin.Query
 	for _, query := range names {
 		for _, p := range sources {
 			if ctx.Err() != nil {
 				break
 			}
-			matches, err := s.scrapeNamedWork(ctx, work, p, query)
+			matches, pending, err := s.scrapeNamedWork(ctx, work, p, query)
+			if len(pending) > 0 && (fallbackName == nil || *fallbackName == query) {
+				fallbackName = &query
+				unsigned = append(unsigned, pending...)
+			}
 			if err != nil {
 				failures = append(failures, p.Name+": "+err.Error())
 				continue
@@ -402,6 +408,9 @@ func (s *Server) scrapeWorkCandidates(ctx context.Context, work catalog.Work, so
 			s.logger.Info("自定义规则找到刮削候选", "category", "plugin", "work_id", work.ID, "title", work.Title, "query_title", query.Title, "candidates", len(candidates))
 			return candidates, failures, &query
 		}
+	}
+	if fallbackName != nil {
+		return unsigned, failures, fallbackName
 	}
 	// 已拆分的目录名不能再作为书名发给插件，否则作者又会混入检索词。
 	if len(names) > 0 {
@@ -491,42 +500,84 @@ func (s *Server) scrapeWorkCandidates(ctx context.Context, work catalog.Work, so
 	return candidates, failures, nil
 }
 
-func (s *Server) scrapeNamedWork(ctx context.Context, work catalog.Work, p catalog.Plugin, query plugin.Query) ([]plugin.Candidate, error) {
+func (s *Server) scrapeNamedWork(ctx context.Context, work catalog.Work, p catalog.Plugin, query plugin.Query) ([]plugin.Candidate, []plugin.Candidate, error) {
 	// 官方插件先按书名和主播账号核对，简介中的演播署名未必是账号名。
 	if query.Narrator != "" && supportsAudiobookCreditLookup(p) {
 		item, err := s.scrapeAudiobookByCredit(ctx, work, p, query.Title, query.Narrator)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if item != nil {
 			applyNamedCredits(item, query)
 			s.catalog.TouchPlugin(ctx, p.ID)
-			return []plugin.Candidate{*item}, nil
+			return []plugin.Candidate{*item}, nil, nil
 		}
 	}
 	source, err := s.workScrapeSource(ctx, p)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// 作者只属于本地资料，不传给插件，也不参与候选校验。
 	items, err := s.plugins.ScrapeSource(ctx, source, plugin.Query{Title: query.Title, Narrator: query.Narrator})
 	s.catalog.TouchPlugin(ctx, p.ID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var matches []plugin.Candidate
+	// 官方插件的普通查询已经按纯书名检索，其他插件可能在内部严格过滤账号。
+	if len(items) == 0 && work.ContentType == catalog.ContentAudiobook && query.Narrator != "" && !supportsAudiobookCreditLookup(p) {
+		items, err = s.plugins.ScrapeSource(ctx, source, plugin.Query{Title: query.Title})
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	matches, unsigned := matchNamedCandidates(work, query, items)
+	// 同名分册可能挤掉整套结果，只在官方插件返回多册且未核实演播者时补查一次合集。
+	if len(matches) == 0 && supportsAudiobookCreditLookup(p) && query.Narrator != "" && !strings.Contains(query.Title, "合集") && numberedBook.FindString(query.Title) == "" {
+		volumes := 0
+		for _, item := range items {
+			if strings.HasPrefix(item.Title, query.Title+"|") {
+				volumes++
+			}
+		}
+		if volumes >= 2 {
+			series, retryErr := s.plugins.ScrapeSource(ctx, source, plugin.Query{Title: query.Title + "系列大合集", Narrator: query.Narrator})
+			if retryErr != nil && len(unsigned) == 0 {
+				return nil, nil, retryErr
+			}
+			matches, _ = matchNamedCandidates(work, query, series)
+		}
+	}
+	return matches, unsigned, nil
+}
+
+func matchNamedCandidates(work catalog.Work, query plugin.Query, items []plugin.Candidate) ([]plugin.Candidate, []plugin.Candidate) {
+	var matches, unsigned []plugin.Candidate
 	for _, item := range items {
 		if !sameScrapeTitle(query.Title, item.Title) || !matchesBookVolume(query.Title, item.Title) {
 			continue
 		}
 		fillAudiobookCredits(work, &item)
-		// 出品账号可能和演播者不同，只用独立的版本署名核实已知姓名。
 		if item.Narrator == "" && query.Narrator != "" && work.ContentType == catalog.ContentAudiobook {
-			for _, part := range strings.FieldsFunc(item.Title, func(r rune) bool { return strings.ContainsRune("|｜丨（()）【】", r) }) {
-				if label := strings.TrimSpace(part); label == query.Narrator+"经典版" || label == query.Narrator+"有声版" {
+			parts := strings.FieldsFunc(item.Title, func(r rune) bool { return strings.ContainsRune("|｜丨（()）【】", r) })
+			edition := false
+			for i, part := range parts {
+				if i == 0 {
+					continue
+				}
+				label := strings.TrimSpace(part)
+				if rest, ok := strings.CutPrefix(label, query.Narrator); ok &&
+					(rest == "" || rest == "经典版" || rest == "有声版" || rest == "工作室" || strings.HasPrefix(rest, "领衔")) {
 					item.Narrator = query.Narrator
 					break
 				}
+				if strings.HasSuffix(label, "经典版") || strings.Contains(label, "工作室") || strings.HasSuffix(label, "有声版") {
+					edition = true
+				}
+			}
+			// 缺少署名不等于署名冲突。只保留主标题完全相同的候选，等所有规则和插件核对完再用。
+			if item.Narrator == "" && !edition && len(parts) > 0 && strings.EqualFold(strings.TrimSpace(parts[0]), query.Title) {
+				unsigned = append(unsigned, item)
+				continue
 			}
 		}
 		if !matchesNameCredit(query.Narrator, item.Narrator) {
@@ -535,7 +586,7 @@ func (s *Server) scrapeNamedWork(ctx context.Context, work catalog.Work, p catal
 		applyNamedCredits(&item, query)
 		matches = append(matches, item)
 	}
-	return matches, nil
+	return matches, unsigned
 }
 
 func applyNamedCredits(item *plugin.Candidate, name plugin.Query) {

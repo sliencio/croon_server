@@ -236,3 +236,22 @@ func TestScrapeBatchRetriesPersistedFailuresByTypeAndAlbum(t *testing.T) {
 	}
 
 }
+
+func TestBookFailuresKeepNarrator(t *testing.T) {
+	h := newHarness(t)
+	token := h.tokenFor(t, h.seedAdmin(t, "admin", "pw"))
+	seedLibrary(t, h, token)
+	id, _ := firstWork(t, h, token)
+	for _, tc := range []struct{ title, voice string }{{"三体-王明军", ""}, {"三体", "王明军"}} {
+		if _, err := h.db.Exec("UPDATE works SET title=?,narrator=? WHERE id=?", tc.title, tc.voice, id); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.cat.SaveScrapeResult(t.Context(), catalog.ScrapeTarget{WorkID: id}, "未匹配"); err != nil {
+			t.Fatal(err)
+		}
+		result := decode[struct{ Failures []catalog.ScrapeFailure }](t, h.doJSON(t, "GET", "/scrape/failures?content_type=audiobook", nil, token))
+		if len(result.Failures) != 1 || result.Failures[0].Title != "三体" || result.Failures[0].Narrator != "王明军" {
+			t.Fatal(result)
+		}
+	}
+}

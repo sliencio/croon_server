@@ -75,7 +75,13 @@ func matchesBookVolume(wanted, candidate string) bool {
 	}
 	heading = strings.TrimSpace(heading)
 	if heading == parts[1] {
-		return strings.Contains(candidate, "《"+parts[3]+"》")
+		volume := parts[3]
+		if strings.Contains(candidate, "《"+volume+"》") {
+			return true
+		}
+		// 分成上下两册的单卷在全集目录里常合并标成“上下”。
+		base := strings.TrimSuffix(strings.TrimSuffix(volume, "上"), "下")
+		return base != volume && base != "" && strings.Contains(candidate, "《"+base+"上下》")
 	}
 	suffix, ok := strings.CutPrefix(heading, parts[1]+parts[2])
 	return ok && strings.HasPrefix(strings.TrimLeft(suffix, " 之-–—·：:"), parts[3])
@@ -87,6 +93,10 @@ func sameScrapeTitle(a, b string) bool {
 		return false
 	}
 	if strings.EqualFold(a, b) {
+		return true
+	}
+	// 系列大合集常把“系列大合集”直接写在主标题后面。
+	if heading, _, ok := strings.Cut(b, "系列大合集"); ok && strings.TrimSpace(heading) == a {
 		return true
 	}
 	keyA, keyB := scrapeTitleKey(a), scrapeTitleKey(b)

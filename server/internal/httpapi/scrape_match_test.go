@@ -16,6 +16,9 @@ import (
 func TestFillAudiobookCredits(t *testing.T) {
 	for _, tc := range []struct{ title, summary, author, narrator string }{
 		{"凡人修仙传｜忘语原著｜姜广涛演播", "", "忘语", "姜广涛"},
+		{"凡人修仙传|上部|桑梓单播版本", "", "", "桑梓"},
+		{"凡人修仙传|姜广涛配音多播版本", "", "", "姜广涛"},
+		{"庆余年 | 墨法歌单播版", "", "", "墨法歌"},
 		{"灵境行者", "旁白/张元清：有声的紫襟\n作者：卖报小郎君", "卖报小郎君", "有声的紫襟"},
 		{"三体", "作者：刘慈欣，播讲：有声社。", "刘慈欣", "有声社"},
 		{"盗墓笔记", "原著南派三叔，欢迎订阅。", "南派三叔", ""},
@@ -250,5 +253,80 @@ func TestBookVolumeNarratorEdition(t *testing.T) {
 	candidates, failures, name := s.scrapeWorkCandidates(ctx, work, []catalog.Plugin{source}, scrapeOptions{})
 	if len(candidates) != 1 || candidates[0].Narrator != "周建龙" || !strings.Contains(candidates[0].Title, "1-8部") || name == nil || name.Title != "盗墓笔记2之秦岭神树" {
 		t.Fatal(candidates, failures, name)
+	}
+}
+
+func TestBookCreditFallback(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	s := Server{db: db, catalog: catalog.NewRepo(db), logger: slog.Default(), plugins: plugin.NewClient()}
+	src, err := s.catalog.CreateSource(ctx, catalog.SourceSpec{Kind: "local", Title: "测试", RootPath: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var q plugin.Query
+		if err := json.NewDecoder(r.Body).Decode(&q); err != nil || q.Author != "" {
+			t.Errorf("查询有误：%+v %v", q, err)
+		}
+		var items []plugin.Candidate
+		switch q.Title {
+		case "三体":
+			items = []plugin.Candidate{{Title: "三体（全六季）| 精品广播剧"}, {Title: "三体|有声书全本无删减|王明军单播|刘慈欣原著", Summary: "已核对"}}
+		case "大奉打更人":
+			items = []plugin.Candidate{{Title: "大奉打更人丨头陀渊领衔多人有声剧|畅听全集", Summary: "已核对"}, {Title: "大奉打更人丨边江工作室新版"}}
+		case "盗墓笔记8之大结局上", "盗墓笔记8之大结局下":
+			items = []plugin.Candidate{{Title: "盗墓笔记丨周建龙经典版丨1-8部全集，含《大结局上下》", Summary: "已核对"}}
+		case "法医秦明":
+			items = []plugin.Candidate{{Title: "法医秦明系列大合集(全22册)｜骆驼演播", Summary: "已核对"}}
+		case "唯一同名":
+			if q.Narrator == "" {
+				items = []plugin.Candidate{{Title: q.Title, Summary: "已核对"}}
+			}
+		case "多个同名":
+			items = []plugin.Candidate{{Title: q.Title}, {Title: q.Title + "丨完整版"}}
+		case "署名冲突":
+			items = []plugin.Candidate{{Title: q.Title, Narrator: "其他人"}, {Title: q.Title + "丨其他人经典版"}}
+		default:
+			t.Errorf("不应查询：%+v", q)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"candidates": items})
+	}))
+	defer provider.Close()
+	p, err := s.catalog.CreatePlugin(ctx, "测试", provider.URL, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		title, voice string
+		want         scrapeOutcome
+	}{
+		{"三体", "王明军", scrapeMatched}, {"大奉打更人", "头陀渊", scrapeMatched},
+		{"盗墓笔记8之大结局上", "周建龙", scrapeMatched}, {"盗墓笔记8之大结局下", "周建龙", scrapeMatched},
+		{"法医秦明", "骆驼", scrapeMatched}, {"唯一同名", "演播甲", scrapeMatched}, {"多个同名", "演播甲", scrapeMissed}, {"署名冲突", "演播甲", scrapeMissed},
+	} {
+		raw := tc.title + " - 本地作者 - " + tc.voice
+		id, err := s.catalog.UpsertWorkTyped(ctx, src.ID, raw, raw, catalog.ContentAudiobook)
+		if err != nil {
+			t.Fatal(err)
+		}
+		item, outcome := s.scrapeBatchItem(ctx, catalog.ScrapeTarget{WorkID: id}, catalog.ContentAudiobook, []catalog.Plugin{p}, scrapeOptions{}, func(string) {})
+		if outcome != tc.want || item.Narrator != tc.voice || item.Title != tc.title {
+			t.Fatalf("%s：%v %+v", raw, outcome, item)
+		}
+		saved, err := s.catalog.GetWork(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if outcome == scrapeMatched && (saved.Title != tc.title || saved.Narrator != tc.voice || saved.Author != "本地作者" || saved.Summary != "已核对") {
+			t.Fatal(saved)
+		}
+		if outcome == scrapeMissed && saved.Title != raw {
+			t.Fatal(saved)
+		}
 	}
 }

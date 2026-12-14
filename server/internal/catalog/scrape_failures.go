@@ -104,6 +104,8 @@ type ScrapeFailure struct {
 	ScrapeTarget
 	Title     string `json:"title,omitempty"`
 	Author    string `json:"author,omitempty"`
+	Narrator  string `json:"narrator,omitempty"`
+	RelPath   string `json:"-"`
 	Album     string `json:"album,omitempty"`
 	File      string `json:"file,omitempty"`
 	Reason    string `json:"reason"`
@@ -112,7 +114,7 @@ type ScrapeFailure struct {
 
 func (r *Repo) ScrapeFailures(ctx context.Context, contentType string, workID int64) ([]ScrapeFailure, error) {
 	query := `
-		SELECT f.work_id, COALESCE(f.track_id, 0), w.title, w.author,
+		SELECT f.work_id, COALESCE(f.track_id, 0), w.title, w.author, w.narrator, w.rel_path,
 			COALESCE(t.title, ''), COALESCE(t.file_path, ''), f.reason, f.updated_at
 		FROM scrape_failures f JOIN works w ON w.id = f.work_id
 		LEFT JOIN tracks t ON t.id = f.track_id AND t.work_id = w.id
@@ -137,11 +139,12 @@ func (r *Repo) ScrapeFailures(ctx context.Context, contentType string, workID in
 	for rows.Next() {
 		var failure ScrapeFailure
 		var trackTitle, path string
-		if err := rows.Scan(&failure.WorkID, &failure.TrackID, &failure.Title, &failure.Author,
+		if err := rows.Scan(&failure.WorkID, &failure.TrackID, &failure.Title, &failure.Author, &failure.Narrator, &failure.RelPath,
 			&trackTitle, &path, &failure.Reason, &failure.UpdatedAt); err != nil {
 			return nil, err
 		}
 		if failure.TrackID != 0 {
+			failure.Narrator = ""
 			failure.Album, failure.Title = failure.Title, trackTitle
 			if path != "" {
 				failure.File = filepath.Base(path)
