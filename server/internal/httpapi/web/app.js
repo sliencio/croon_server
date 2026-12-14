@@ -59,6 +59,37 @@ function chapterText(no, total) {
   if (!no || no <= 0) return '';
   return tr("第 {0} 集", total >= no ? no + '/' + total : no);
 }
+// 只折叠与演播字段一致的标题后缀，编辑、搜索和刮削仍使用原始标题。
+function bookDisplayTitle(work) {
+  const title = work.title || '';
+  if (work.content_type === 'music' || !work.narrator?.trim()) return title;
+  const suffix = title.match(/^(.+)\s*[-—–|｜丨]\s*(?:演播[：:]?\s*)?([^—–|｜丨]+)$/u);
+  const normalize = value => value.replace(/[、,&，＆/\s]+/gu, '、').replace(/^、|、$/g, '');
+  return suffix && normalize(suffix[2]) === normalize(work.narrator) ? suffix[1].trim() : title;
+}
+
+const creditIcons = {
+  author: '<circle cx="12" cy="7" r="4"/><path d="M4 20v-1c0-4 5-6 8-6s8 2 8 6v1a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1"/>',
+  narrator: '<rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>',
+  chapters: '<path d="M3 5h11v2H3zm0 5h11v2H3zm0 5h7v2H3zm14-10h5v3h-3v9a3.5 3.5 0 1 1-2-3.16z"/>',
+  duration: '<path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 7v5l3 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+};
+
+function bookCredits(work, compact = false) {
+  const parts = [];
+  function add(icon, label, value) {
+    if (!value) return;
+    parts.push(`<span class="book-credit" title="${esc(label)} · ${esc(value)}">
+      <svg viewBox="0 0 24 24" role="img" aria-label="${esc(label)}">${creditIcons[icon]}</svg>
+      <span>${esc(value)}</span></span>`);
+  }
+  add('author', tr("作者"), work.author?.trim());
+  add('narrator', tr("演播"), work.narrator?.trim());
+  if (work.track_count != null) add('chapters', tr("章节"), tr("{0} 章", work.track_count));
+  if (!compact && work.total_ms > 0) add('duration', tr("时长"), fmtDur(work.total_ms));
+  return parts.length ? `<span class="book-credits${compact ? ' compact' : ''}">${parts.join('')}</span>` : '';
+}
+
 function bookLine(work) { return [work.title, work.narrator].filter((v) => v && v.trim()).join(' - '); }
 function playbackSource(pos) {
   const platform = pos?.platform?.trim() || '';
@@ -1227,8 +1258,8 @@ function continueHTML(item) {
       ${coverHTML(w, 'cover continue-cover')}
       <div class="continue-body">
         <span class="muted" style="font-size:12px">${htmlText("继续播放")}</span>
-        <div class="continue-title">${esc(w.title)}</div>
-        <div class="muted">${htmlText("{0} · {1} 章", (esc(w.author || tr("未知作者"))), (w.track_count))}</div>
+        <div class="continue-title">${esc(bookDisplayTitle(w))}</div>
+        ${bookCredits(w, true)}
         <div class="progress-track" style="max-width:320px;margin-top:10px">
           <div class="progress-fill" style="width:${pct}%"></div>
         </div>
@@ -1402,8 +1433,10 @@ function cardHTML(work, progress, selectable = false) {
       ${selectable ? `<input type="checkbox" class="pick" data-pick="${work.id}">` : ''}
       ${coverHTML(work, 'cover shelf-cover', 'div', read ? bookReadBadge() : shelfProgressBar(work, progress))}
       <div class="card-body">
-        <div class="card-title" title="${esc(work.title)}">${esc(work.title)}</div>
-        <div class="card-meta">${esc(work.author || tr("未知作者"))} · ${htmlText(work.content_type === 'music' ? "{0} 首歌曲" : "{0} 章", work.track_count)}</div>
+        <div class="card-title" title="${esc(work.title)}">${esc(bookDisplayTitle(work))}</div>
+        <div class="card-meta">${work.content_type === 'music'
+          ? `${esc(work.author || tr("未知作者"))} · ${htmlText("{0} 首歌曲", work.track_count)}`
+          : bookCredits(work, true)}</div>
       </div>
     </article>`;
 }
@@ -1927,12 +1960,12 @@ function renderDetail(detail, collections = state.detailCollections || []) {
   detailSummaryObserver?.disconnect();
   root.innerHTML = `
     <button id="detail-back" class="text-button">${htmlText("← 返回媒体库")}</button>
-    <div class="detail-head">
+    <div class="detail-head${music ? '' : ' book-detail'}">
       ${coverHTML(w, 'cover', 'div', music ? '' : bookReadBadge(!detailBookIsRead(w)))}
       <div>
-        <h1 class="detail-title">${esc(w.title)}</h1>
-        <p class="muted">${esc(w.author || tr("未知作者"))}${w.narrator ? tr(" · 演播 ") + esc(w.narrator) : ''}</p>
-        <p class="muted">${htmlText(music ? "{0} 首歌曲" : "{0} 章", w.track_count)} · ${fmtDur(w.total_ms)}</p>
+        <h1 class="detail-title">${esc(bookDisplayTitle(w))}</h1>
+        ${music ? `<p class="muted">${esc(w.author || tr("未知作者"))}${w.narrator ? tr(" · 演播 ") + esc(w.narrator) : ''}</p>
+        <p class="muted">${htmlText("{0} 首歌曲", w.track_count)} · ${fmtDur(w.total_ms)}</p>` : bookCredits(w)}
         ${labels ? `<p>${labels}</p>` : ''}
         ${w.summary?.trim() ? music ? `<p>${esc(w.summary)}</p>` : `
           <div class="detail-summary-card">
@@ -3375,7 +3408,7 @@ function renderNowPlaying() {
     nowLyrics = parseLyrics(metadata?.id === track.id ? metadata.data?.lyrics : '');
     content.innerHTML = nowLyrics.length ? nowLyrics.map(line => `<p>${esc(line.text)}</p>`).join('') : "<p class=\"now-empty\">" + htmlText("暂无歌词") + "</p>";
   } else if (nowTab === 'about') {
-    content.innerHTML = `<p>${esc([work.author, work.narrator].filter(Boolean).join(' · '))}</p><p>${esc(work.summary || tr("暂无简介"))}</p>`;
+    content.innerHTML = `${bookCredits(work)}<p>${esc(work.summary || tr("暂无简介"))}</p>`;
   } else if (!music && playback.embedded?.id === track.id && playback.embedded.chapters.length) {
     bindEmbeddedChapterRows(content, playback.embedded.chapters);
   } else {
@@ -4715,13 +4748,10 @@ function openScrapeResults(work, result) {
         ? `<img class="scrape-cover" src="${esc(c.cover_url)}" alt="" referrerpolicy="no-referrer" loading="lazy">`
         : "<span class=\"scrape-cover scrape-cover-empty\">" + htmlText("无封面") + "</span>"}
       <span class="scrape-body">
-        <span class="scrape-title">${esc(c.title || tr("(无标题)"))}</span>
-        <span class="scrape-meta">
-          <span class="scrape-chip">${esc(c.plugin)}</span>
-          ${c.author ? `<span class="scrape-chip">${htmlText("作者 {0}", (esc(c.author)))}</span>` : ''}
-          ${c.narrator ? `<span class="scrape-chip">${htmlText("演播 {0}", (esc(c.narrator)))}</span>` : ''}
-        </span>
+        <span class="scrape-title">${esc(bookDisplayTitle(c) || tr("(无标题)"))}</span>
+        ${bookCredits(c, true)}
         <span class="scrape-summary">${c.summary ? esc(c.summary) : tr("没有简介")}</span>
+        ${c.plugin ? `<span class="scrape-chip">${esc(c.plugin)}</span>` : ''}
       </span>
     </label>`).join('');
 

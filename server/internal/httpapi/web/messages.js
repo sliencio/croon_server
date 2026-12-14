@@ -1,6 +1,7 @@
 // Text catalogs keyed by the Simplified Chinese source message.
 const croonMessages = {
   "en": {
+    "作者": "Author",
     "全量扫描": "Full scan",
     "周": "Weeks",
     "天": "Days",
@@ -4189,6 +4190,7 @@ const croonMessages = {
     "{0} 分钟": "{0} Min.",
   },
   "zh-Hant": {
+    "作者": "作者",
     "全量扫描": "全量掃描",
     "周": "週",
     "天": "天",
