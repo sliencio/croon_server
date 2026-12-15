@@ -544,6 +544,9 @@ const croonMessages = {
     "沐声，听见喜欢。": "Croon — hear what you love.",
     "沐声，戴上耳机，放松一下。": "Croon — put your headphones on and unwind.",
     "沐声，给心情放个假。": "Croon — give your mood a break.",
+    "沐声，把世界调小一点。": "Croon — turn the world down a little.",
+    "沐声，让喜欢有声。": "Croon — let what you love be heard.",
+    "沐声，把时间留给自己。": "Croon — save a little time for yourself.",
   },
   "es": {
     "列表视图": "Vista de lista",
@@ -1004,6 +1007,9 @@ const croonMessages = {
     "沐声，听见喜欢。": "Croon: escucha lo que te gusta.",
     "沐声，戴上耳机，放松一下。": "Croon: ponte los auriculares y relájate.",
     "沐声，给心情放个假。": "Croon: dale un respiro a tu ánimo.",
+    "沐声，把世界调小一点。": "Croon: baja un poco el volumen del mundo.",
+    "沐声，让喜欢有声。": "Croon: que se escuche lo que te gusta.",
+    "沐声，把时间留给自己。": "Croon: resérvate un poco de tiempo.",
   },
   "hi": {
     "列表视图": "सूची दृश्य",
@@ -1464,6 +1470,9 @@ const croonMessages = {
     "沐声，听见喜欢。": "Croon — जो पसंद है, उसे सुनें।",
     "沐声，戴上耳机，放松一下。": "Croon — हेडफ़ोन लगाएँ और सुकून पाएँ।",
     "沐声，给心情放个假。": "Croon — मन को थोड़ा विराम दें।",
+    "沐声，把世界调小一点。": "Croon — दुनिया की आवाज़ थोड़ी धीमी करें।",
+    "沐声，让喜欢有声。": "Croon — जो पसंद है, उसे सुनाई देने दें।",
+    "沐声，把时间留给自己。": "Croon — कुछ समय खुद के लिए रखें।",
   },
   "ar": {
     "列表视图": "عرض القائمة",
@@ -1924,6 +1933,9 @@ const croonMessages = {
     "沐声，听见喜欢。": "كرون — استمع لما تحب.",
     "沐声，戴上耳机，放松一下。": "كرون — ارتدِ سماعاتك واسترخِ.",
     "沐声，给心情放个假。": "كرون — امنح مزاجك استراحة.",
+    "沐声，把世界调小一点。": "كرون — اخفض ضجيج العالم قليلاً.",
+    "沐声，让喜欢有声。": "كرون — دع ما تحبه يُسمَع.",
+    "沐声，把时间留给自己。": "كرون — احتفظ ببعض الوقت لنفسك.",
   },
   "fr": {
     "列表视图": "Vue en liste",
@@ -2384,6 +2396,9 @@ const croonMessages = {
     "沐声，听见喜欢。": "Croon — écoutez ce que vous aimez.",
     "沐声，戴上耳机，放松一下。": "Croon — mettez vos écouteurs et détendez-vous.",
     "沐声，给心情放个假。": "Croon — offrez une pause à votre humeur.",
+    "沐声，把世界调小一点。": "Croon — baissez un peu le volume du monde.",
+    "沐声，让喜欢有声。": "Croon — faites entendre ce que vous aimez.",
+    "沐声，把时间留给自己。": "Croon — gardez un peu de temps pour vous.",
   },
   "pt": {
     "列表视图": "Vista em lista",
@@ -2844,6 +2859,9 @@ const croonMessages = {
     "沐声，听见喜欢。": "Croon — ouça o que você ama.",
     "沐声，戴上耳机，放松一下。": "Croon — coloque os fones e relaxe.",
     "沐声，给心情放个假。": "Croon — dê um descanso ao seu humor.",
+    "沐声，把世界调小一点。": "Croon — abaixe um pouco o volume do mundo.",
+    "沐声，让喜欢有声。": "Croon — deixe o que você ama ser ouvido.",
+    "沐声，把时间留给自己。": "Croon — guarde um tempo para você.",
   },
   "ru": {
     "列表视图": "Список",
@@ -3304,6 +3322,9 @@ const croonMessages = {
     "沐声，听见喜欢。": "Croon — слушайте любимое.",
     "沐声，戴上耳机，放松一下。": "Croon — наденьте наушники и расслабьтесь.",
     "沐声，给心情放个假。": "Croon — дайте настроению передышку.",
+    "沐声，把世界调小一点。": "Croon — сделайте мир чуть тише.",
+    "沐声，让喜欢有声。": "Croon — пусть любимое звучит.",
+    "沐声，把时间留给自己。": "Croon — оставьте немного времени себе.",
   },
   "ja": {
     "列表视图": "リスト表示",
@@ -3764,6 +3785,9 @@ const croonMessages = {
     "沐声，听见喜欢。": "Croon — 好きな音を、聴こう。",
     "沐声，戴上耳机，放松一下。": "Croon — ヘッドホンをつけて、ひと息。",
     "沐声，给心情放个假。": "Croon — 気分に、休暇を。",
+    "沐声，把世界调小一点。": "Croon — 世界の音を、少し小さく。",
+    "沐声，让喜欢有声。": "Croon — 好きを、音にする。",
+    "沐声，把时间留给自己。": "Croon — 自分のための時間を。",
   },
   "de": {
     "列表视图": "Listenansicht",
@@ -4224,6 +4248,9 @@ const croonMessages = {
     "沐声，听见喜欢。": "Croon — höre, was du liebst.",
     "沐声，戴上耳机，放松一下。": "Croon — Kopfhörer auf und entspannen.",
     "沐声，给心情放个假。": "Croon — gönn deiner Stimmung eine Pause.",
+    "沐声，把世界调小一点。": "Croon — dreh die Welt ein bisschen leiser.",
+    "沐声，让喜欢有声。": "Croon — lass hören, was du liebst.",
+    "沐声，把时间留给自己。": "Croon — nimm dir Zeit für dich.",
   },
   "zh-Hant": {
     "作者": "作者",
@@ -4755,5 +4782,8 @@ const croonMessages = {
     "沐声，听见喜欢。": "沐聲，聽見喜歡。",
     "沐声，戴上耳机，放松一下。": "沐聲，戴上耳機，放鬆一下。",
     "沐声，给心情放个假。": "沐聲，給心情放個假。",
+    "沐声，把世界调小一点。": "沐聲，把世界調小一點。",
+    "沐声，让喜欢有声。": "沐聲，讓喜歡有聲。",
+    "沐声，把时间留给自己。": "沐聲，把時間留給自己。",
   }
 };
