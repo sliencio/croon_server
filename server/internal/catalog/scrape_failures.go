@@ -13,8 +13,9 @@ type ScrapeTarget struct {
 }
 
 // ScrapeTargets snapshots the batch before any metadata updates can affect its selection.
-func (r *Repo) ScrapeTargets(ctx context.Context, contentType string, workID int64, failedOnly bool) ([]ScrapeTarget, error) {
-	return r.scrapeTargets(ctx, contentType, workID, failedOnly, 0)
+// incremental 只挑有失败记录或从未尝试过刮削的目标。
+func (r *Repo) ScrapeTargets(ctx context.Context, contentType string, workID int64, incremental bool) ([]ScrapeTarget, error) {
+	return r.scrapeTargets(ctx, contentType, workID, incremental, 0)
 }
 
 // PendingScrapeTargets 仅选指定媒体源中扫描发现的变化。
@@ -22,7 +23,7 @@ func (r *Repo) PendingScrapeTargets(ctx context.Context, contentType string, sou
 	return r.scrapeTargets(ctx, contentType, 0, false, sourceID)
 }
 
-func (r *Repo) scrapeTargets(ctx context.Context, contentType string, workID int64, failedOnly bool, sourceID int64) ([]ScrapeTarget, error) {
+func (r *Repo) scrapeTargets(ctx context.Context, contentType string, workID int64, incremental bool, sourceID int64) ([]ScrapeTarget, error) {
 	query := "SELECT w.id, 0, IFNULL(p.id,0) FROM works w LEFT JOIN pending_scrapes p ON p.work_id=w.id AND IFNULL(p.track_id,0)=0"
 	if contentType == ContentMusic {
 		query = "SELECT w.id, t.id, IFNULL(p.id,0) FROM works w JOIN tracks t ON t.work_id = w.id LEFT JOIN pending_scrapes p ON p.work_id=w.id AND IFNULL(p.track_id,0)=t.id"
@@ -34,12 +35,12 @@ func (r *Repo) scrapeTargets(ctx context.Context, contentType string, workID int
 			query = "SELECT w.id,t.id,p.id FROM pending_scrapes p JOIN tracks t ON t.id=p.track_id JOIN works w ON w.id=p.work_id AND t.work_id=w.id"
 		}
 	}
-	if failedOnly {
-		query += " JOIN scrape_failures f ON f.work_id = w.id"
+	if incremental {
+		// 失败/未匹配的记录和「从未尝试」都算待处理；刮削成功过的目标不再重扫。
 		if contentType == ContentMusic {
-			query += " AND f.track_id = t.id"
+			query += " LEFT JOIN scrape_failures f ON f.work_id = w.id AND f.track_id = t.id"
 		} else {
-			query += " AND f.track_id IS NULL"
+			query += " LEFT JOIN scrape_failures f ON f.work_id = w.id AND f.track_id IS NULL"
 		}
 	}
 	query += " WHERE w.content_type = ?"
@@ -51,6 +52,13 @@ func (r *Repo) scrapeTargets(ctx context.Context, contentType string, workID int
 	if sourceID > 0 {
 		query += " AND w.source_id=?"
 		args = append(args, sourceID)
+	}
+	if incremental {
+		if contentType == ContentMusic {
+			query += " AND (f.track_id IS NOT NULL OR t.scraped_at = '')"
+		} else {
+			query += " AND (f.work_id IS NOT NULL OR w.scraped_at = '')"
+		}
 	}
 	query += " ORDER BY w.id"
 	if contentType == ContentMusic {
@@ -86,17 +94,39 @@ func (r *Repo) SaveScrapeResult(ctx context.Context, target ScrapeTarget, reason
 }
 
 func (r *Repo) saveScrapeResult(ctx context.Context, target ScrapeTarget, reason string) error {
-	if reason == "" {
-		_, err := r.db.ExecContext(ctx, "DELETE FROM scrape_failures WHERE work_id = ? AND track_id IS NULLIF(?, 0)",
-			target.WorkID, target.TrackID)
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
 		return err
 	}
-	_, err := r.db.ExecContext(ctx, `
+	defer tx.Rollback()
+
+	// 成功和失败都算「尝试过」，增量刮削据此跳过已经处理过的目标。
+	if target.TrackID == 0 {
+		if _, err := tx.ExecContext(ctx, `UPDATE works SET scraped_at = ? WHERE id = ?`, nowISO(), target.WorkID); err != nil {
+			return err
+		}
+	} else {
+		if _, err := tx.ExecContext(ctx, `UPDATE tracks SET scraped_at = ? WHERE id = ?`, nowISO(), target.TrackID); err != nil {
+			return err
+		}
+	}
+
+	if reason == "" {
+		if _, err = tx.ExecContext(ctx, "DELETE FROM scrape_failures WHERE work_id = ? AND track_id IS NULLIF(?, 0)",
+			target.WorkID, target.TrackID); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
+	_, err = tx.ExecContext(ctx, `
 		INSERT INTO scrape_failures (work_id, track_id, reason, updated_at)
 		VALUES (?, NULLIF(?, 0), ?, ?)
 		ON CONFLICT DO UPDATE SET reason = excluded.reason, updated_at = excluded.updated_at`,
 		target.WorkID, target.TrackID, reason, nowISO())
-	return err
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // ScrapeFailure describes a pending failure without exposing the media's full path.

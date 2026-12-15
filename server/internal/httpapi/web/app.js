@@ -3806,7 +3806,7 @@ function renderScrapeProgress() {
     } else if (job.error) {
       message = summary + ' · ' + tr(job.error);
     } else if (!job.total) {
-      message = tr(job.failed_only ? "暂无失败项可重试" : type === 'music' ? "暂无待刮削歌曲" : "暂无待刮削书籍");
+      message = tr(job.incremental ? "暂无需要增量刮削的项目" : type === 'music' ? "暂无待刮削歌曲" : "暂无待刮削书籍");
     } else {
       message = tr("完成 · {0}", summary);
     }
@@ -3905,7 +3905,7 @@ function openBatchScrape(type, workID) {
       </label>
       <label class="scrape-option">
         <input id="batch-scrape-failed" type="checkbox">
-        <span><strong>${htmlText("只重试失败和未匹配的项目")}</strong></span>
+        <span><strong>${htmlText("增量刮削")}</strong></span>
       </label>
     </div>
     <p id="batch-scrape-status" class="scrape-status muted" role="status">${htmlText("正在读取插件…")}</p>
@@ -3957,7 +3957,7 @@ function openBatchScrape(type, workID) {
           plugin_id: Number(select.value),
           fallback: $('#batch-scrape-fallback', modal).checked,
           scan_first: !!$('#batch-scrape-sync', modal)?.checked,
-          failed_only: $('#batch-scrape-failed', modal).checked,
+          incremental: $('#batch-scrape-failed', modal).checked,
           parallel,
         }});
         scrapeBatches.set(type, batch);

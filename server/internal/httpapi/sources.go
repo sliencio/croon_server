@@ -221,6 +221,10 @@ func (s *Server) scanSource(w http.ResponseWriter, r *http.Request) {
 		"works":     result.Works,
 		"tracks":    result.Tracks,
 	})
+	// 开了自动增量刮削的源，手动扫描完也顺手把队列消费掉。
+	if s.autoScrapeEnabled(r.Context(), id) {
+		s.startPendingScrape(id)
+	}
 }
 
 // scanStatus 给界面轮询用：返回索引进度和后台补时长的进度。

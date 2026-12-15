@@ -20,16 +20,20 @@ type scrapeBatchRequest struct {
 	scrapeOptions
 	ContentType string `json:"content_type"`
 	WorkID      int64  `json:"work_id,omitempty"`
-	FailedOnly  bool   `json:"failed_only"`
-	ScanFirst   bool   `json:"scan_first"`
-	Parallel    int    `json:"parallel"`
+	Incremental bool   `json:"incremental"`
+	// FailedOnly 是旧客户端仍在发送的字段，和 Incremental 等价。
+	FailedOnly bool `json:"failed_only"`
+	ScanFirst  bool `json:"scan_first"`
+	Parallel   int  `json:"parallel"`
 }
+
+func (r scrapeBatchRequest) incremental() bool { return r.Incremental || r.FailedOnly }
 
 type scrapeBatchStatus struct {
 	ID          string `json:"id"`
 	ContentType string `json:"content_type"`
 	WorkID      int64  `json:"work_id,omitempty"`
-	FailedOnly  bool   `json:"failed_only"`
+	Incremental bool   `json:"incremental"`
 	Scanning    bool   `json:"scanning,omitempty"`
 	Automatic   bool   `json:"automatic,omitempty"`
 	Running     bool   `json:"running"`
@@ -203,7 +207,7 @@ func (s *Server) startScrapeBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.nameRules = rules
-	batch := s.reserveScrape(scrapeBatchStatus{ContentType: contentType, WorkID: req.WorkID, FailedOnly: req.FailedOnly, Scanning: req.ScanFirst})
+	batch := s.reserveScrape(scrapeBatchStatus{ContentType: contentType, WorkID: req.WorkID, Incremental: req.incremental(), Scanning: req.ScanFirst})
 	if batch == nil {
 		writeError(w, 409, "scrape_running", "已有刮削正在进行")
 		return
@@ -225,7 +229,7 @@ func (s *Server) startScrapeBatch(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 			}
-			targets, err := s.catalog.ScrapeTargets(ctx, contentType, 0, req.FailedOnly)
+			targets, err := s.catalog.ScrapeTargets(ctx, contentType, 0, req.incremental())
 			if err != nil {
 				batch.finishScan(err)
 				return
@@ -235,7 +239,7 @@ func (s *Server) startScrapeBatch(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	targets, err := s.catalog.ScrapeTargets(ctx, contentType, req.WorkID, req.FailedOnly)
+	targets, err := s.catalog.ScrapeTargets(ctx, contentType, req.WorkID, req.incremental())
 	if err != nil {
 		batch.finishScan(err)
 		writeError(w, 500, "internal_error", "could not load scrape targets")
@@ -305,7 +309,13 @@ func (s *Server) scanAndScrape(ctx context.Context, id int64) (err error) {
 	if err = s.scanLibrary(ctx, id); err != nil {
 		return err
 	}
-	targets, err := s.catalog.PendingScrapeTargets(ctx, kind, id)
+	return s.runPendingScrape(ctx, batch, source)
+}
+
+// runPendingScrape 消费扫描写入的待刮削队列：只有新增和替换过的音频会进来。
+func (s *Server) runPendingScrape(ctx context.Context, batch *scrapeBatch, source catalog.Source) error {
+	kind := source.ContentType
+	targets, err := s.catalog.PendingScrapeTargets(ctx, kind, source.ID)
 	if err != nil {
 		return err
 	}
@@ -342,6 +352,37 @@ func (s *Server) scanAndScrape(ctx context.Context, id int64) (err error) {
 	batch.setTotal(len(targets))
 	s.launchScrape(func() { s.runScrapeBatch(batch, targets, providers, options, 1) })
 	return nil
+}
+
+// startPendingScrape 在手动扫描结束后立刻消费一次待刮削队列，不必等下一个定时周期。
+// 只在媒体源开了「扫描后自动增量刮削」时调用；同类刮削正在运行时跳过，队列留给下一次。
+func (s *Server) startPendingScrape(sourceID int64) {
+	s.launchScrape(func() {
+		ctx := s.background
+		source, err := s.catalog.GetSource(ctx, sourceID)
+		if err != nil {
+			s.logger.Warn("读取媒体源失败，跳过自动增量刮削", "category", "library", "source_id", sourceID, "error", err.Error())
+			return
+		}
+		batch := s.reserveScrape(scrapeBatchStatus{ContentType: source.ContentType, Automatic: true})
+		if batch == nil {
+			return
+		}
+		if err := s.runPendingScrape(ctx, batch, source); err != nil {
+			batch.finishScan(err)
+			s.logger.Warn("扫描后自动增量刮削失败", "category", "library", "source_id", sourceID, "error", err.Error())
+		}
+	})
+}
+
+// autoScrapeEnabled 报告该媒体源是否启用了「扫描后自动增量刮削」。
+func (s *Server) autoScrapeEnabled(ctx context.Context, sourceID int64) bool {
+	var enabled bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(
+		SELECT 1 FROM maintenance_jobs
+		WHERE key = 'scan:' || ? AND interval_minutes > 0 AND auto_scrape = 1
+	)`, sourceID).Scan(&enabled)
+	return err == nil && enabled
 }
 
 func (b *scrapeBatch) claim(total int) (int, bool) {
@@ -426,7 +467,7 @@ func (s *Server) runScrapeBatch(batch *scrapeBatch, targets []catalog.ScrapeTarg
 		logger = s.logger.Warn
 	}
 	logger(message, "category", "plugin", "batch_id", status.ID, "content_type", status.ContentType,
-		"work_id", status.WorkID, "failed_only", status.FailedOnly, "total", status.Total, "done", status.Done,
+		"work_id", status.WorkID, "incremental", status.Incremental, "total", status.Total, "done", status.Done,
 		"matched", status.Matched, "missed", status.Missed, "failed", status.Failed, "skipped", status.Skipped,
 		"error", status.Error, "failed_items", failedItems)
 	status.Running = false
