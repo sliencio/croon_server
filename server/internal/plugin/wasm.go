@@ -187,6 +187,7 @@ func (c *Client) ScrapeWasm(ctx context.Context, p catalog.Plugin, binary []byte
 	}
 	for i := range payload.Candidates {
 		payload.Candidates[i].Plugin = p.Name
+		payload.Candidates[i].MatchScore = 0
 	}
 	return payload.Candidates, nil
 }

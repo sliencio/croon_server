@@ -2104,7 +2104,10 @@ function renderDetail(detail, collections = state.detailCollections || []) {
         const list = await api('/plugins');
         const available = list.plugins.filter(p => p.enabled && p.content_type === w.content_type);
         if (!available.length) { toast(tr("没有适用于此类型的已启用插件")); return; }
-        showModal(`<h3>${htmlText("选择刮削插件")}</h3><select id="scrape-plugin"><option value="">${htmlText("全部适用插件")}</option>${available.map(p => `<option value="${p.id}"${p.scrape_default ? ' selected' : ''}>${esc(p.name)}${p.scrape_default ? tr("（默认）") : ''}</option>`).join('')}</select><label class="check-item"><input type="checkbox" id="scrape-fallback" checked><span>${htmlText("无匹配时尝试其他适用插件")}</span></label><div class="scrape-footer"><button id="scrape-plugin-cancel">${htmlText("取消")}</button><button id="scrape-plugin-start" class="primary">${htmlText("开始刮削")}</button></div>`, back => {
+        showModal(`<h3>${htmlText("选择刮削插件")}</h3><select id="scrape-plugin"><option value="">${htmlText(w.content_type === 'audiobook' ? "全部插件并行择优" : "全部适用插件")}</option>${available.map(p => `<option value="${p.id}"${w.content_type !== 'audiobook' && p.scrape_default ? ' selected' : ''}>${esc(p.name)}${p.scrape_default ? tr("（默认）") : ''}</option>`).join('')}</select><label class="check-item"><input type="checkbox" id="scrape-fallback" checked><span>${htmlText("无匹配时尝试其他适用插件")}</span></label><div class="scrape-footer"><button id="scrape-plugin-cancel">${htmlText("取消")}</button><button id="scrape-plugin-start" class="primary">${htmlText("开始刮削")}</button></div>`, back => {
+          const chooser = $('#scrape-plugin', back);
+          chooser.onchange = () => { $('#scrape-fallback', back).disabled = !chooser.value; };
+          chooser.onchange();
           $('#scrape-plugin-cancel', back).onclick = () => back.remove();
           $('#scrape-plugin-start', back).onclick = async () => {
             const id = $('#scrape-plugin', back).value; const btn = $('#scrape-plugin-start', back); btn.disabled = true;
@@ -3937,7 +3940,11 @@ function openBatchScrape(type, workID) {
         status.textContent = tr("没有适用于此类型的已启用插件");
         return;
       }
-      select.innerHTML = available.map(p => `<option value="${p.id}" ${p.scrape_default ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+      select.innerHTML = (music ? '' : `<option value="0">${htmlText("全部插件并行择优")}</option>`) +
+        available.map(p => `<option value="${p.id}" ${music && p.scrape_default ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+      const fallback = $('#batch-scrape-fallback', modal);
+      select.onchange = () => { fallback.disabled = !music && !Number(select.value); };
+      select.onchange();
       status.textContent = '';
       start.disabled = false;
     } catch (ex) {
@@ -4778,7 +4785,7 @@ function openScrapeResults(work, result) {
         <span class="scrape-title">${esc(bookDisplayTitle(c) || tr("(无标题)"))}</span>
         ${bookCredits(c, true)}
         <span class="scrape-summary">${c.summary ? esc(c.summary) : tr("没有简介")}</span>
-        ${c.plugin ? `<span class="scrape-chip">${esc(c.plugin)}</span>` : ''}
+        ${c.plugin ? `<span class="scrape-chip">${esc(c.plugin)}${Number.isInteger(c.match_score) ? ' · ' + c.match_score + '/100' : ''}</span>` : ''}
       </span>
     </label>`).join('');
 

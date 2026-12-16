@@ -358,9 +358,9 @@ func workScrapePlugins(plugins []catalog.Plugin, contentType string, request scr
 		}
 		sources = append(sources, p)
 	}
-	if request.PluginID != 0 && request.Fallback {
+	if request.PluginID != 0 && request.Fallback || request.PluginID == 0 && contentType == catalog.ContentAudiobook {
 		for i, p := range sources {
-			if p.ID == request.PluginID {
+			if p.ID == request.PluginID || request.PluginID == 0 && p.ScrapeDefault {
 				sources[0], sources[i] = sources[i], sources[0]
 				break
 			}
@@ -369,7 +369,7 @@ func workScrapePlugins(plugins []catalog.Plugin, contentType string, request scr
 	return sources
 }
 
-func (s *Server) scrapeWorkCandidates(ctx context.Context, work catalog.Work, sources []catalog.Plugin, request scrapeOptions) ([]plugin.Candidate, []string, *plugin.Query) {
+func (s *Server) lookupWorkCandidates(ctx context.Context, work catalog.Work, sources []catalog.Plugin, request scrapeOptions) ([]plugin.Candidate, []string, *plugin.Query) {
 	s.logger.Info("开始刮削", "category", "plugin", "work_id", work.ID, "title", work.Title)
 	failures := []string{}
 	if len(sources) == 0 {
@@ -449,12 +449,12 @@ func (s *Server) scrapeWorkCandidates(ctx context.Context, work catalog.Work, so
 				break
 			}
 			for _, item := range items {
-				if sameScrapeTitle(work.Title, item.Title) {
+				if sameScrapeTitle(work.Title, item.Title) && matchesBookVolume(work.Title, item.Title) && !derivedBook(work.Title, item.Title) {
 					fillAudiobookCredits(work, &item)
 					matched = append(matched, item)
 				}
 			}
-			if len(matched) > 0 {
+			if len(matched) > 0 || bookTitleOnlySource(p) {
 				break
 			}
 		}
@@ -524,7 +524,7 @@ func (s *Server) scrapeNamedWork(ctx context.Context, work catalog.Work, p catal
 		return nil, nil, err
 	}
 	// 官方插件的普通查询已经按纯书名检索，其他插件可能在内部严格过滤账号。
-	if len(items) == 0 && work.ContentType == catalog.ContentAudiobook && query.Narrator != "" && !supportsAudiobookCreditLookup(p) {
+	if len(items) == 0 && work.ContentType == catalog.ContentAudiobook && query.Narrator != "" && !supportsAudiobookCreditLookup(p) && !bookTitleOnlySource(p) {
 		items, err = s.plugins.ScrapeSource(ctx, source, plugin.Query{Title: query.Title})
 		if err != nil {
 			return nil, nil, err
@@ -553,10 +553,14 @@ func (s *Server) scrapeNamedWork(ctx context.Context, work catalog.Work, p catal
 func matchNamedCandidates(work catalog.Work, query plugin.Query, items []plugin.Candidate) ([]plugin.Candidate, []plugin.Candidate) {
 	var matches, unsigned []plugin.Candidate
 	for _, item := range items {
-		if !sameScrapeTitle(query.Title, item.Title) || !matchesBookVolume(query.Title, item.Title) {
+		if !sameScrapeTitle(query.Title, item.Title) || !matchesBookVolume(query.Title, item.Title) || derivedBook(query.Title, item.Title) {
 			continue
 		}
 		fillAudiobookCredits(work, &item)
+		// 发布账号只作核对，不用它覆盖作品已有的演播署名。
+		if item.Narrator == "" && query.Narrator != "" && normalizeScrapeScore(item.Publisher) == normalizeScrapeScore(query.Narrator) {
+			item.Narrator = query.Narrator
+		}
 		if item.Narrator == "" && query.Narrator != "" && work.ContentType == catalog.ContentAudiobook {
 			parts := strings.FieldsFunc(item.Title, func(r rune) bool { return strings.ContainsRune("|｜丨（()）【】", r) })
 			edition := false
@@ -583,6 +587,7 @@ func matchNamedCandidates(work catalog.Work, query plugin.Query, items []plugin.
 		if !matchesNameCredit(query.Narrator, item.Narrator) {
 			continue
 		}
+		item.MatchScore = bookMatchScore(query.Title, query.Narrator, item)
 		applyNamedCredits(&item, query)
 		matches = append(matches, item)
 	}

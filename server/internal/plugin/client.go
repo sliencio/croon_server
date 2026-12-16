@@ -34,6 +34,8 @@ type Query struct {
 }
 
 type Candidate struct {
+	MatchScore      int    `json:"match_score,omitempty"`
+	Publisher       string `json:"publisher,omitempty"`
 	Plugin          string `json:"plugin"`
 	Title           string `json:"title"`
 	Author          string `json:"author"`
@@ -118,6 +120,7 @@ func (c *Client) Scrape(ctx context.Context, p catalog.Plugin, q Query) ([]Candi
 
 	for i := range payload.Candidates {
 		payload.Candidates[i].Plugin = p.Name
+		payload.Candidates[i].MatchScore = 0
 	}
 	return payload.Candidates, nil
 }

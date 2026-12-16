@@ -329,7 +329,7 @@ func (s *Server) runPendingScrape(ctx context.Context, batch *scrapeBatch, sourc
 	}
 	options := scrapeOptions{Fallback: true}
 	for _, p := range enabled {
-		if p.ContentType == kind && p.ScrapeDefault {
+		if kind == catalog.ContentMusic && p.ContentType == kind && p.ScrapeDefault {
 			options.PluginID = p.ID
 			break
 		}
@@ -587,27 +587,10 @@ func (s *Server) scrapeBatchItem(ctx context.Context, target catalog.ScrapeTarge
 func bestWorkScrapeCandidate(work catalog.Work, candidates []plugin.Candidate) plugin.Candidate {
 	best := candidates[0]
 	score := -1
-	wanted, narrator := normalizeScrapeScore(work.Title), normalizeScrapeScore(work.Narrator)
 	for _, c := range candidates {
-		points := 0
-		title := normalizeScrapeScore(c.Title)
-		if title != "" && title == wanted {
-			points += 3
-		} else if similarScrapeCredit(title, wanted) {
-			points += 2
-		}
-		if similarScrapeCredit(normalizeScrapeScore(c.Narrator), narrator) {
-			points += 2
-		} else if mentionsScrapeCredit(c, narrator) {
-			// 插件大多不给演播署名，标题或简介里出现账号名同样算对上。
-			points += 4
-		}
-		// 同名多版本时优先选资料完整的，避免只拿到标题的空壳。
-		if strings.TrimSpace(c.Summary) != "" {
-			points++
-		}
-		if strings.TrimSpace(c.CoverURL) != "" {
-			points++
+		points := c.MatchScore
+		if points == 0 {
+			points = bookMatchScore(work.Title, work.Narrator, c)
 		}
 		if points > score {
 			best, score = c, points

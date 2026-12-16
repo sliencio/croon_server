@@ -1,0 +1,86 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"croon/server/internal/catalog"
+	"croon/server/internal/plugin"
+	"croon/server/internal/store"
+)
+
+func TestParallelBookSearch(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	s := Server{db: db, catalog: catalog.NewRepo(db), logger: slog.Default(), plugins: plugin.NewClient()}
+	started := make(chan struct{}, 3)
+	release := make(chan struct{})
+	var providers []catalog.Plugin
+	for _, name := range []string{"缺署名", "已核实", "平台异常"} {
+		h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var q plugin.Query
+			if err := json.NewDecoder(r.Body).Decode(&q); err != nil || q.Title != "三体" || q.Narrator != "王明军" || q.Author != "" {
+				t.Errorf("查询条件错误：%v %v", q, err)
+			}
+			started <- struct{}{}
+			<-release
+			c := plugin.Candidate{Title: "三体", MatchScore: 999, Summary: "资料", CoverURL: "https://example.org/a.jpg"}
+			switch name {
+			case "平台异常":
+				http.Error(w, "错误", 503)
+				return
+			case "已核实":
+				c = plugin.Candidate{Title: "三体|王明军单播", Narrator: "王明军"}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"candidates": []plugin.Candidate{c, {Title: "三体|深度解析", Narrator: "王明军"}, {Title: "三体", Narrator: "李四"}}})
+		}))
+		defer h.Close()
+		p, err := s.catalog.CreatePlugin(ctx, name, h.URL, "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		providers = append(providers, p)
+	}
+	go func() {
+		defer close(release)
+		for range providers {
+			select {
+			case <-started:
+			case <-time.After(3 * time.Second):
+				t.Error("平台未并行启动")
+				return
+			}
+		}
+	}()
+	work := catalog.Work{Title: "三体 - 刘慈欣 - 王明军", ContentType: catalog.ContentAudiobook}
+	items, errors, q := s.scrapeWorkCandidates(ctx, work, providers, scrapeOptions{})
+	if len(items) != 1 || items[0].Plugin != "已核实" || items[0].MatchScore != 95 || len(errors) != 1 || q == nil || q.Author != "刘慈欣" {
+		t.Fatal(items, errors, q)
+	}
+}
+
+func TestBookRanking(t *testing.T) {
+	p := []catalog.Plugin{{ID: 1, ContentType: "audiobook"}, {ID: 2, ContentType: "audiobook", ScrapeDefault: true}}
+	if workScrapePlugins(p, "audiobook", scrapeOptions{})[0].ID != 2 {
+		t.Fatal("同分时应先使用默认插件")
+	}
+	if selected := workScrapePlugins(p, "audiobook", scrapeOptions{PluginID: 1}); len(selected) != 1 || selected[0].ID != 1 {
+		t.Fatal(selected)
+	}
+	a := plugin.Candidate{Title: "三体", Narrator: "王明军"}
+	b := plugin.Candidate{Title: "三体", Narrator: "王明军工作室", Summary: "简介", CoverURL: "封面"}
+	if bookMatchScore("三体", "王明军", a) <= bookMatchScore("三体", "王明军", b) {
+		t.Fatal("精确署名应优先")
+	}
+	if !derivedBook("三体", "《三体》深度解析") || derivedBook("三体解读", "三体解读") {
+		t.Fatal("衍生节目过滤错误")
+	}
+}

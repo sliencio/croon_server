@@ -69,6 +69,8 @@ type Server struct {
 	logger                *slog.Logger
 	transcodeTest         sync.Mutex
 	plugins               *plugin.Client
+	bookSearchSlots       chan struct{}
+	bookSearchOnce        sync.Once
 	official              officialplugin.Decoder
 	officialRepo          string
 	officialAPI           string
