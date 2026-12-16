@@ -67,6 +67,20 @@ func TestParallelBookSearch(t *testing.T) {
 	}
 }
 
+func TestBookReferences(t *testing.T) {
+	ref := plugin.Candidate{Title: "三体", Publisher: "讲书人", Summary: "演播：讲书人", CoverURL: "封面", ReferenceOnly: true}
+	audio := plugin.Candidate{Title: "三体"}
+	for _, voice := range []string{"", "讲书人"} {
+		if bookMatchScore("三体", voice, ref) >= bookMatchScore("三体", voice, audio) {
+			t.Fatal("参考资料覆盖有声书版本")
+		}
+	}
+	hits, refs := matchNamedCandidates(catalog.Work{ContentType: catalog.ContentAudiobook}, plugin.Query{Title: "三体", Narrator: "讲书人"}, []plugin.Candidate{ref})
+	if len(hits) != 0 || len(refs) != 1 || refs[0].Narrator != "" {
+		t.Fatal(hits, refs)
+	}
+}
+
 func TestBookRanking(t *testing.T) {
 	p := []catalog.Plugin{{ID: 1, ContentType: "audiobook"}, {ID: 2, ContentType: "audiobook", ScrapeDefault: true}}
 	if workScrapePlugins(p, "audiobook", scrapeOptions{})[0].ID != 2 {

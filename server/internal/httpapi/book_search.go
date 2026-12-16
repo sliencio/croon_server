@@ -63,6 +63,10 @@ func bookMatchScore(title, narrator string, c plugin.Candidate) int {
 	if strings.TrimSpace(c.CoverURL) != "" {
 		points += 2
 	}
+	// 图书和讲书资料可以补缺，但不应凭封面和简介排在有声书版本之前。
+	if c.ReferenceOnly {
+		return points * 59 / 100
+	}
 	return points
 }
 
@@ -129,7 +133,7 @@ func (s *Server) scrapeWorkCandidates(ctx context.Context, work catalog.Work, so
 	items := []plugin.Candidate{}
 	var name *plugin.Query
 	for _, hit := range hits {
-		if verified && hit.c.Narrator == "" {
+		if verified && hit.c.Narrator == "" && !hit.c.ReferenceOnly {
 			continue
 		}
 		if len(items) == 0 {

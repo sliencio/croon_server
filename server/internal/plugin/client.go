@@ -34,6 +34,7 @@ type Query struct {
 }
 
 type Candidate struct {
+	ReferenceOnly   bool   `json:"reference_only,omitempty"`
 	MatchScore      int    `json:"match_score,omitempty"`
 	Publisher       string `json:"publisher,omitempty"`
 	Plugin          string `json:"plugin"`

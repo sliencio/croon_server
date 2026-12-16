@@ -4749,6 +4749,7 @@ function showModal(html, onMount) {
 
 function scrapeApplyBody(work, c) {
   const body = {title: c.title};
+  if (c.reference_only) body.reference_only = true;
   if (!work.author && c.author) body.author = c.author;
   if (!work.narrator && c.narrator) body.narrator = c.narrator;
   if (!work.summary && c.summary) body.summary = c.summary;
@@ -4785,7 +4786,7 @@ function openScrapeResults(work, result) {
         <span class="scrape-title">${esc(bookDisplayTitle(c) || tr("(无标题)"))}</span>
         ${bookCredits(c, true)}
         <span class="scrape-summary">${c.summary ? esc(c.summary) : tr("没有简介")}</span>
-        ${c.plugin ? `<span class="scrape-chip">${esc(c.plugin)}${Number.isInteger(c.match_score) ? ' · ' + c.match_score + '/100' : ''}</span>` : ''}
+        ${c.plugin ? `<span class="scrape-chip">${esc(c.plugin)}${c.reference_only ? ' · 参考资料' : ''}${Number.isInteger(c.match_score) ? ' · ' + c.match_score + '/100' : ''}</span>` : ''}
       </span>
     </label>`).join('');
 

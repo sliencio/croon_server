@@ -450,7 +450,11 @@ func (s *Server) lookupWorkCandidates(ctx context.Context, work catalog.Work, so
 			}
 			for _, item := range items {
 				if sameScrapeTitle(work.Title, item.Title) && matchesBookVolume(work.Title, item.Title) && !derivedBook(work.Title, item.Title) {
-					fillAudiobookCredits(work, &item)
+					if !item.ReferenceOnly {
+						fillAudiobookCredits(work, &item)
+					} else if normalizeScrapeScore(work.Title) != normalizeScrapeScore(item.Title) {
+						continue
+					}
 					matched = append(matched, item)
 				}
 			}
@@ -556,6 +560,14 @@ func matchNamedCandidates(work catalog.Work, query plugin.Query, items []plugin.
 		if !sameScrapeTitle(query.Title, item.Title) || !matchesBookVolume(query.Title, item.Title) || derivedBook(query.Title, item.Title) {
 			continue
 		}
+		// 参考书目只按完整书名匹配，保留资料来源，不把讲书人当成原著演播者。
+		if item.ReferenceOnly {
+			if normalizeScrapeScore(query.Title) == normalizeScrapeScore(item.Title) {
+				item.Narrator = ""
+				unsigned = append(unsigned, item)
+			}
+			continue
+		}
 		fillAudiobookCredits(work, &item)
 		// 发布账号只作核对，不用它覆盖作品已有的演播署名。
 		if item.Narrator == "" && query.Narrator != "" && normalizeScrapeScore(item.Publisher) == normalizeScrapeScore(query.Narrator) {
@@ -655,6 +667,7 @@ func (s *Server) scrapeAudiobookByCredit(ctx context.Context, work catalog.Work,
 }
 
 type scrapeWorkUpdate struct {
+	ReferenceOnly   bool   `json:"reference_only,omitempty"`
 	Title           string `json:"title"`
 	Author          string `json:"author"`
 	Narrator        string `json:"narrator"`
@@ -722,7 +735,11 @@ func (e *scrapeCoverError) Error() string { return "could not download cover: " 
 
 func (s *Server) applyWorkScrape(ctx context.Context, work catalog.Work, body scrapeWorkUpdate, name *plugin.Query) (catalog.Work, error) {
 	candidate := plugin.Candidate{Title: body.Title, Author: body.Author, Narrator: body.Narrator, Summary: body.Summary}
-	fillAudiobookCredits(work, &candidate)
+	if body.ReferenceOnly {
+		candidate.Narrator = ""
+	} else {
+		fillAudiobookCredits(work, &candidate)
+	}
 	patch := catalog.WorkPatch{}
 	if name != nil && work.ContentType == catalog.ContentAudiobook {
 		applyNamedCredits(&candidate, *name)

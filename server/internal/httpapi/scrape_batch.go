@@ -575,7 +575,7 @@ func (s *Server) scrapeBatchItem(ctx context.Context, target catalog.ScrapeTarge
 		return item, scrapeFailed
 	}
 	_, err = s.applyWorkScrape(ctx, latest, scrapeWorkUpdate{
-		Title: best.Title, Author: best.Author, Narrator: best.Narrator, Summary: best.Summary, CoverURL: best.CoverURL,
+		Title: best.Title, Author: best.Author, Narrator: best.Narrator, Summary: best.Summary, CoverURL: best.CoverURL, ReferenceOnly: best.ReferenceOnly,
 	}, custom)
 	if err != nil {
 		item.Reason = err.Error()
