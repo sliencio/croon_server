@@ -317,6 +317,8 @@ func New(opts Options) http.Handler {
 	mux.HandleFunc("DELETE /plugins/{id}", s.requireAuth(requireAdmin(s.deletePlugin)))
 	mux.HandleFunc("POST /works/{id}/scrape", s.requireAuth(requireAdmin(s.scrapeWork)))
 	mux.HandleFunc("POST /works/{id}/scrape/apply", s.requireAuth(requireAdmin(s.applyScrape)))
+	// 单本试刮：和正式刮削走同一套规则、插件、匹配和挑选逻辑，只返回结果不写库。
+	mux.HandleFunc("POST /scrape/test", s.requireAuth(requireAdmin(s.scrapeTestWork)))
 
 	// --- 长连接：音频与事件流 ---
 	// 都额外接受 ?token=，因为播放器和 EventSource 都不方便加请求头。

@@ -526,54 +526,37 @@ func (s *Server) scrapeBatchItem(ctx context.Context, target catalog.ScrapeTarge
 		return item, scrapeFailed
 	}
 	scoringWork := latest
-	if custom != nil {
-		scoringWork.Title = custom.Title
-		if custom.Narrator != "" {
-			scoringWork.Narrator = custom.Narrator
-		}
+	best, reason, err := s.settleScrapeCandidate(ctx, scoringWork, providers, candidates, custom)
+	if err != nil {
+		item.Reason = err.Error()
+		return item, scrapeFailed
 	}
-	best := bestWorkScrapeCandidate(scoringWork, candidates)
 	if custom != nil && custom.Narrator != "" && strings.TrimSpace(best.Narrator) == "" {
 		// 插件普遍不给演播字段，同名多版本时按标题和简介自动挑一部，别再整批卡在人工选择。
 		s.logger.Info("候选缺少演播署名，按标题和简介自动选择", "category", "plugin", "work_id", work.ID,
 			"title", work.Title, "narrator", custom.Narrator, "candidate", best.Title)
 	}
-	title, credit := audiobookCompatibilityLookup(latest.Title, latest.Narrator)
-	if custom == nil && len(candidates) > 1 && title != strings.TrimSpace(latest.Title) &&
-		!similarScrapeCredit(normalizeScrapeScore(best.Narrator), normalizeScrapeScore(credit)) {
-		for _, p := range providers {
-			if !supportsAudiobookCreditLookup(p) || !slices.ContainsFunc(candidates, func(c plugin.Candidate) bool { return c.Plugin == p.Name }) {
-				continue
-			}
-			verified, err := s.scrapeAudiobookByCredit(ctx, latest, p, title, credit)
-			if err != nil {
-				item.Reason = err.Error()
-				return item, scrapeFailed
-			}
-			if verified == nil {
-				item.Reason = "有多个同名候选，无法核对演播署名，请手动选择"
-				return item, scrapeMissed
-			}
-			current, err := s.catalog.GetWork(ctx, work.ID)
-			if errors.Is(err, catalog.ErrNotFound) || (err == nil && current.ContentType != contentType) {
-				return item, scrapeSkipped
-			}
-			if err != nil {
-				item.Reason = err.Error()
-				return item, scrapeFailed
-			}
-			if current.Title != latest.Title || current.Narrator != latest.Narrator || current.Author != latest.Author {
-				item.Reason = "作品资料在刮削期间已更新"
-				return item, scrapeFailed
-			}
-			latest, best = current, *verified
-			break
+	if reason != "" {
+		item.Reason = reason
+		if reason == "有多个同名候选，无法核对演播署名，请手动选择" {
+			return item, scrapeMissed
 		}
+		return item, scrapeFailed
 	}
-	if latest.Title != work.Title || (custom == nil && !sameScrapeTitle(latest.Title, best.Title)) {
+	// 应用前再确认作品没有被并发改过。
+	current, err := s.catalog.GetWork(ctx, work.ID)
+	if errors.Is(err, catalog.ErrNotFound) || (err == nil && current.ContentType != contentType) {
+		return item, scrapeSkipped
+	}
+	if err != nil {
+		item.Reason = err.Error()
+		return item, scrapeFailed
+	}
+	if current.Title != work.Title || current.Title != latest.Title || current.Narrator != latest.Narrator || current.Author != latest.Author {
 		item.Reason = "作品资料在刮削期间已更新"
 		return item, scrapeFailed
 	}
+	latest = current
 	_, err = s.applyWorkScrape(ctx, latest, scrapeWorkUpdate{
 		Title: best.Title, Author: best.Author, Narrator: best.Narrator, Summary: best.Summary, CoverURL: best.CoverURL, ReferenceOnly: best.ReferenceOnly,
 	}, custom)
@@ -582,6 +565,45 @@ func (s *Server) scrapeBatchItem(ctx context.Context, target catalog.ScrapeTarge
 		return item, scrapeFailed
 	}
 	return item, scrapeMatched
+}
+
+// settleScrapeCandidate 选出一条最终要应用的候选；reason 非空表示这次不能自动应用。
+// 批量刮削和「刮削插件」页签里的单本测试共用这段逻辑，保证两边结论一致。
+func (s *Server) settleScrapeCandidate(ctx context.Context, work catalog.Work, providers []catalog.Plugin, candidates []plugin.Candidate, custom *plugin.Query) (plugin.Candidate, string, error) {
+	if len(candidates) == 0 {
+		return plugin.Candidate{}, "", nil
+	}
+	scoring := work
+	if custom != nil {
+		scoring.Title = custom.Title
+		if custom.Narrator != "" {
+			scoring.Narrator = custom.Narrator
+		}
+	}
+	best := bestWorkScrapeCandidate(scoring, candidates)
+	title, credit := audiobookCompatibilityLookup(work.Title, work.Narrator)
+	if custom == nil && len(candidates) > 1 && title != strings.TrimSpace(work.Title) &&
+		!similarScrapeCredit(normalizeScrapeScore(best.Narrator), normalizeScrapeScore(credit)) {
+		for _, p := range providers {
+			if !supportsAudiobookCreditLookup(p) ||
+				!slices.ContainsFunc(candidates, func(c plugin.Candidate) bool { return c.Plugin == p.Name }) {
+				continue
+			}
+			verified, err := s.scrapeAudiobookByCredit(ctx, work, p, title, credit)
+			if err != nil {
+				return best, "", err
+			}
+			if verified == nil {
+				return best, "有多个同名候选，无法核对演播署名，请手动选择", nil
+			}
+			best = *verified
+			break
+		}
+	}
+	if custom == nil && !sameScrapeTitle(work.Title, best.Title) {
+		return best, "作品资料在刮削期间已更新", nil
+	}
+	return best, "", nil
 }
 
 func bestWorkScrapeCandidate(work catalog.Work, candidates []plugin.Candidate) plugin.Candidate {

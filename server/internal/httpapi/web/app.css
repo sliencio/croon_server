@@ -773,6 +773,43 @@ main {
   font-size: 11px;
 }
 
+/* 刮削插件页签里的单本试刮 */
+.scrape-probe {
+  margin: 14px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--panel-2);
+}
+
+.scrape-probe h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 10px;
+  font-size: 15px;
+}
+
+.scrape-probe h3 svg,
+.scrape-probe button svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.scrape-probe .scrape-list {
+  margin-top: 8px;
+}
+
+.scrape-probe .scrape-item {
+  cursor: default;
+}
+
 .scrape-body {
   display: flex;
   flex-direction: column;

@@ -28,6 +28,8 @@ import (
 //   croon.http_get(url_ptr, url_len) -> i64          返回 (ptr<<32 | len)，0 表示失败
 //   croon.http_post(url_ptr, url_len, body_ptr, body_len, ctype_ptr, ctype_len) -> i64
 //   croon.http_request(json_ptr, json_len) -> i64    结构化 HTTP 请求与响应
+//   croon.http_request_batch(json_ptr, json_len) -> i64
+//                                                    并发执行多个 HTTP 请求
 //   croon.log(level, ptr, len)                       level: 0 debug 1 info 2 warn 3 error
 //   croon.config() -> i64                            插件注册时的配置 JSON
 //   croon.last_error() -> i64                        最近一次 host 调用的错误文本
@@ -84,6 +86,7 @@ func (c *Client) wazeroRuntime(ctx context.Context) (wazero.Runtime, error) {
 			NewFunctionBuilder().WithFunc(c.hostHTTPGet).Export("http_get").
 			NewFunctionBuilder().WithFunc(c.hostHTTPPost).Export("http_post").
 			NewFunctionBuilder().WithFunc(c.hostHTTPRequest).Export("http_request").
+			NewFunctionBuilder().WithFunc(c.hostHTTPRequestBatch).Export("http_request_batch").
 			NewFunctionBuilder().WithFunc(c.hostLog).Export("log").
 			NewFunctionBuilder().WithFunc(c.hostConfig).Export("config").
 			NewFunctionBuilder().WithFunc(c.hostLastError).Export("last_error").
@@ -186,7 +189,10 @@ func (c *Client) ScrapeWasm(ctx context.Context, p catalog.Plugin, binary []byte
 		return nil, fmt.Errorf("plugin %s returned invalid JSON: %w", p.Name, err)
 	}
 	for i := range payload.Candidates {
-		payload.Candidates[i].Plugin = p.Name
+		// 合并插件会在候选里带上具体平台名，保留它；旧插件没填时退回插件名。
+		if payload.Candidates[i].Plugin == "" {
+			payload.Candidates[i].Plugin = p.Name
+		}
 		payload.Candidates[i].MatchScore = 0
 	}
 	return payload.Candidates, nil

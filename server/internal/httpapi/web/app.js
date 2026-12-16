@@ -4041,6 +4041,16 @@ async function loadPlugins() {
         <div class="row"><button type="button" data-scrape-name-rules>${htmlText("自定义匹配规则")}</button></div>
         <div class="scrape-name-saved" data-saved-name-rules hidden></div>
       </section>
+      <section class="scrape-probe">
+        <h3><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6M10 3v5.5L5.5 16a3 3 0 0 0 2.6 4.5h7.8a3 3 0 0 0 2.6-4.5L14 8.5V3"/><path d="M7.5 14.5h9"/></svg>${htmlText("刮削测试")}</h3>
+        <div class="row">
+          <input data-scrape-probe-title class="grow" placeholder="${htmlText("书名 - 作者 - 演播（目录名）")}" aria-label="${htmlText("书名 - 作者 - 演播（目录名）")}">
+          <button type="button" data-scrape-probe-run class="primary"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m16 16 4.5 4.5"/></svg>${htmlText("测试单本")}</button>
+        </div>
+        <p class="muted">${htmlText("按正式刮削流程试刮一本书，不写入资料；用于和刮削测试工具逐本对比。")}</p>
+        <p class="muted"><span data-scrape-probe-rules></span> <button type="button" class="link" data-scrape-probe-edit-rules>${htmlText("编辑匹配规则")}</button></p>
+        <div data-scrape-probe-result></div>
+      </section>
       <p class="muted">${htmlText("WASM 插件在服务端沙箱里执行；HTTP 插件是独立服务，实现 POST /scrape。\n        为有声书和音乐分别设置默认插件，详情页可选择其他适用插件。")}</p>
       <div class="row"><button data-scrape-all="audiobook" class="primary">${htmlText("刮削所有书籍")}</button><button data-scrape-all="music">${htmlText("一键刮削音乐")}</button></div>
       ${scrapeProgressHTML('audiobook')}
@@ -4100,11 +4110,46 @@ async function loadPlugins() {
   });
   const nameRulesSummary = $('[data-saved-name-rules]', root);
   const savedNameRules = {};
+  const probeRules = $('[data-scrape-probe-rules]', root);
+  const showProbeRules = () => {
+    const count = (savedNameRules.audiobook || []).length;
+    probeRules.textContent = count
+      ? tr("当前有声书规则：{0} 条，与正式刮削一致", String(count))
+      : tr("当前有声书规则：默认（未配置，按「书名 - 作者 - 演播」识别）");
+  };
   const showSavedRules = (type, rules) => {
     savedNameRules[type] = rules;
     if (nameRulesSummary.isConnected) renderSavedScrapeNameRules(nameRulesSummary, savedNameRules);
+    showProbeRules();
   };
+  showProbeRules();
   $('[data-scrape-name-rules]', root).onclick = () => openScrapeNameRules(showSavedRules);
+  $('[data-scrape-probe-edit-rules]', root).onclick = () => $('[data-scrape-name-rules]', root).click();
+  const probeRun = $('[data-scrape-probe-run]', root);
+  const probeTitle = $('[data-scrape-probe-title]', root);
+  const probeResult = $('[data-scrape-probe-result]', root);
+  const runProbe = async () => {
+    const title = probeTitle.value.trim();
+    if (!title) {
+      toast(tr("请输入书名"));
+      probeTitle.focus();
+      return;
+    }
+    probeRun.disabled = true;
+    probeResult.innerHTML = `<p class="muted">${htmlText("正在刮削…")}</p>`;
+    try {
+      const result = await api('/scrape/test', {method: 'POST', body: {title}});
+      probeResult.innerHTML = scrapeProbeHTML(result);
+    } catch (ex) {
+      probeResult.innerHTML = `<p class="bad">${esc(ex.message)}</p>`;
+    } finally {
+      probeRun.disabled = false;
+    }
+  };
+  probeRun.onclick = runProbe;
+  probeTitle.onkeydown = (e) => {
+    if (e.key === 'Enter' && !e.isComposing && !probeRun.disabled) runProbe();
+  };
   for (const type of ['audiobook', 'music']) {
     void api('/scrape/name-rules/' + type).then(({rules}) => {
       if (!Object.hasOwn(savedNameRules, type)) showSavedRules(type, rules);
@@ -5343,6 +5388,48 @@ async function installOfficialRow(back, button) {
     fill.style.width = '0%';
     button.disabled = false;
   }
+}
+
+// 单本试刮的结果：和正式刮削一样给出 matched / missed / failed 和最终选中的候选，并显示封面。
+function scrapeProbeHTML(result) {
+  const manual = result.reason === '有多个同名候选，无法核对演播署名，请手动选择';
+  const label =
+    result.outcome === 'matched'
+      ? '已匹配'
+      : result.outcome === 'failed'
+        ? '失败'
+        : manual
+          ? '待人工选择'
+          : '未匹配';
+  const cover = (c) =>
+    c.cover_url
+      ? `<img class="scrape-cover" src="${esc(c.cover_url)}" alt="" referrerpolicy="no-referrer" loading="lazy">`
+      : `<span class="scrape-cover scrape-cover-empty">${htmlText("无封面")}</span>`;
+  const item = (c, chip) => `
+    <div class="scrape-item">
+      ${cover(c)}
+      <span class="scrape-body">
+        <span class="scrape-title">${esc(c.title || '')}</span>
+        <span class="scrape-summary">${esc([c.author, c.narrator].filter(Boolean).join(' · ') || '—')}</span>
+        <span class="scrape-chip">${esc(c.plugin || '')}${c.reference_only ? ' · ' + htmlText("参考资料") : ''}${Number.isInteger(c.match_score) ? ' · ' + c.match_score + '/100' : ''}${chip ? ' · ' + chip : ''}</span>
+      </span>
+    </div>`;
+  const key = (c) => [c.title, c.narrator, c.plugin].join('\u0001');
+  const bestKey = result.best && result.best.title ? key(result.best) : '';
+  const rows = (result.candidates || [])
+    .map((c) => item(c, bestKey && key(c) === bestKey ? htmlText("最终选择") : ''))
+    .join('');
+  // 核对出来的候选可能不在候选列表里，单独补一条。
+  const extra =
+    bestKey && !(result.candidates || []).some((c) => key(c) === bestKey)
+      ? `<p><strong>${htmlText("最终选择")}</strong></p><div class="scrape-list">${item(result.best, htmlText("最终选择"))}</div>`
+      : '';
+  return `
+    <p><strong>${htmlText(label)}</strong>${result.reason ? ' · ' + esc(result.reason) : ''} · ${result.ms} ms</p>
+    <p class="muted">${htmlText("解析结果")}：${esc(result.title || '')}${result.narrator ? ' · ' + esc(result.narrator) : ''}</p>
+    ${extra}
+    ${rows ? `<p><strong>${htmlText("全部候选")}</strong></p><div class="scrape-list">${rows}</div>` : `<p class="muted">${htmlText("没有候选")}</p>`}
+    ${result.failures?.length ? `<p class="scrape-failures">${htmlText("部分插件失败：{0}", result.failures.map(esc).join('；'))}</p>` : ''}`;
 }
 
 function pluginHelpHTML() {

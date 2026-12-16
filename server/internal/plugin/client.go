@@ -120,7 +120,10 @@ func (c *Client) Scrape(ctx context.Context, p catalog.Plugin, q Query) ([]Candi
 	}
 
 	for i := range payload.Candidates {
-		payload.Candidates[i].Plugin = p.Name
+		// 合并插件会在候选里带上具体平台名，保留它；旧插件没填时退回插件名。
+		if payload.Candidates[i].Plugin == "" {
+			payload.Candidates[i].Plugin = p.Name
+		}
 		payload.Candidates[i].MatchScore = 0
 	}
 	return payload.Candidates, nil

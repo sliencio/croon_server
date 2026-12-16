@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -32,6 +33,70 @@ type wasmHTTPResponse struct {
 	Headers    http.Header `json:"headers"`
 	Body       *string     `json:"body,omitempty"`
 	BodyBase64 string      `json:"body_base64,omitempty"`
+}
+
+type wasmHTTPBatch struct {
+	Requests []wasmHTTPRequest `json:"requests"`
+}
+
+// hostHTTPRequestBatch 一次接收多个请求，并发执行后按原顺序写回响应。
+// 插件里没法开线程，要同时查多个平台只能靠这里。
+func (c *Client) hostHTTPRequestBatch(ctx context.Context, m api.Module, ptr, size uint32) uint64 {
+	h := c.hostFor(m)
+	if h == nil {
+		return 0
+	}
+	if size > maxHTTPRequest {
+		h.fail(errors.New("HTTP batch exceeds size limit"))
+		return 0
+	}
+	raw, err := readGuest(m, ptr, size)
+	if err != nil {
+		h.fail(err)
+		return 0
+	}
+	var batch wasmHTTPBatch
+	if err = json.Unmarshal(raw, &batch); err != nil {
+		h.fail(errors.New("invalid HTTP batch JSON"))
+		return 0
+	}
+	if len(batch.Requests) == 0 || len(batch.Requests) > 16 {
+		h.fail(errors.New("HTTP batch must contain 1-16 requests"))
+		return 0
+	}
+	responses := make([]*wasmHTTPResponse, len(batch.Requests))
+	slots := make(chan struct{}, 8)
+	var wg sync.WaitGroup
+	for i := range batch.Requests {
+		select {
+		case slots <- struct{}{}:
+		case <-ctx.Done():
+			wg.Wait()
+			h.fail(ctx.Err())
+			return 0
+		}
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			defer func() { <-slots }()
+			response, err := h.request(ctx, batch.Requests[i])
+			if err == nil {
+				responses[i] = response
+			}
+		}(i)
+	}
+	wg.Wait()
+	data, err := json.Marshal(map[string]any{"responses": responses})
+	if err != nil {
+		h.fail(err)
+		return 0
+	}
+	packed, err := h.writeGuest(ctx, m, data)
+	if err != nil {
+		h.fail(err)
+		return 0
+	}
+	return packed
 }
 
 // hostHTTPRequest 接收 JSON 格式的请求，并将 JSON 响应写回插件内存。
