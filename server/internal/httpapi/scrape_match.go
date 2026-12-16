@@ -143,7 +143,47 @@ func sameScrapeTitle(a, b string) bool {
 	if numberA != "" && numberB != "" && numberA != numberB {
 		return false
 	}
-	return short >= 6 && editDistance(looseA, looseB) <= 1
+	if short >= 6 && editDistance(looseA, looseB) <= 1 {
+		return true
+	}
+	return sameScrapeHeading(a, b)
+}
+
+// 平台专辑名常写成「免费|书名|卖点标签|演播者」，书名可能落在任意一段，
+// 前面还常挂「完结」「精品」这类标签，所以逐段比一次。
+func sameScrapeHeading(a, b string) bool {
+	looseA := looseScrapeTitle(a)
+	if len([]rune(looseA)) < 2 {
+		return false
+	}
+	if looseB := looseScrapeTitle(b); len([]rune(looseB)) >= 2 && strings.EqualFold(looseA, looseB) {
+		return true
+	}
+	runesA := len([]rune(looseA))
+	segments := strings.FieldsFunc(b, func(r rune) bool { return strings.ContainsRune("|｜丨", r) })
+	for _, segment := range segments {
+		looseB := looseScrapeTitle(segment)
+		if len([]rune(looseB)) < 2 {
+			continue
+		}
+		if strings.EqualFold(looseA, looseB) {
+			return true
+		}
+		extra := len([]rune(looseB)) - runesA
+		if extra <= 0 {
+			continue
+		}
+		// 「完结⭐穿成大佬黑月光」这类前挂标签，去掉后就是同一个书名。
+		if extra <= 4 && strings.HasSuffix(looseB, looseA) {
+			return true
+		}
+		// 「上下五千年：秒懂中国」对「…秒懂中国史」这种只多一两个字的平台写法，
+		// 书名本身够长才放宽，免得「斩仙缘」被判成「斩仙」。
+		if runesA >= 4 && extra <= 2 && strings.HasPrefix(looseB, looseA) {
+			return true
+		}
+	}
+	return false
 }
 
 // looseScrapeTitle 只留下书名内容：去掉制作信息、演播者、分隔符和「之」。
@@ -161,7 +201,7 @@ func looseScrapeTitle(title string) string {
 	title = strings.TrimSpace(title[:cut])
 	title = stripNarratorSuffix(title)
 
-	const separators = "·・|｜丨︱:：,，.。-_—–/\\()（）【】[]！!?？\"“”'‘’ \t"
+	const separators = "·・|｜丨︱:：,，.。-_—–~～〜/\\()（）【】[]！!?？\"“”'‘’ \t"
 	var b strings.Builder
 	for _, r := range title {
 		if strings.ContainsRune(separators, r) || r == '之' {

@@ -251,8 +251,14 @@ func TestBookVolumeNarratorEdition(t *testing.T) {
 	}
 	work := catalog.Work{ContentType: catalog.ContentAudiobook, Title: "盗墓笔记2之秦岭神树-周建龙"}
 	candidates, failures, name := s.scrapeWorkCandidates(ctx, work, []catalog.Plugin{source}, scrapeOptions{})
-	if len(candidates) != 1 || candidates[0].Narrator != "周建龙" || !strings.Contains(candidates[0].Title, "1-8部") || name == nil || name.Title != "盗墓笔记2之秦岭神树" {
+	if len(candidates) == 0 || candidates[0].Narrator != "周建龙" || !strings.Contains(candidates[0].Title, "1-8部") || name == nil || name.Title != "盗墓笔记2之秦岭神树" {
 		t.Fatal(candidates, failures, name)
+	}
+	// 只带《秦岭神树》的单卷版可以作为候选留下，但不能混进别的卷或别的演播者。
+	for _, c := range candidates {
+		if c.Narrator != "周建龙" || !strings.Contains(c.Title, "秦岭神树") {
+			t.Fatalf("候选不该包含别的卷或别的演播者：%+v", c)
+		}
 	}
 }
 

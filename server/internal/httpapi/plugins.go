@@ -579,6 +579,10 @@ func matchNamedCandidates(work catalog.Work, query plugin.Query, items []plugin.
 		if item.Narrator == "" && query.Narrator != "" && normalizeScrapeScore(item.Publisher) == normalizeScrapeScore(query.Narrator) {
 			item.Narrator = query.Narrator
 		}
+		// 标题里点名的演播者比简介里抠出来的更可靠，即使已经填过也以标题为准。
+		if query.Narrator != "" && work.ContentType == catalog.ContentAudiobook && titleNamesCredit(item.Title, query.Narrator) {
+			item.Narrator = query.Narrator
+		}
 		if item.Narrator == "" && query.Narrator != "" && work.ContentType == catalog.ContentAudiobook {
 			parts := strings.FieldsFunc(item.Title, func(r rune) bool { return strings.ContainsRune("|｜丨（()）【】", r) })
 			edition := false
@@ -595,14 +599,15 @@ func matchNamedCandidates(work catalog.Work, query plugin.Query, items []plugin.
 					edition = true
 				}
 			}
-			// 缺少署名不等于署名冲突。只保留主标题相同的候选，等所有规则和插件核对完再用。
-			if item.Narrator == "" && !edition && len(parts) > 0 &&
-				normalizeScrapeScore(parts[0]) != "" && normalizeScrapeScore(parts[0]) == normalizeScrapeScore(query.Title) {
+			// 缺少署名不等于署名冲突：同名但没写演播的版本先留着，
+			// 等所有规则和插件核对完，没有更合适的再拿出来。
+			if item.Narrator == "" && !edition {
 				unsigned = append(unsigned, item)
 				continue
 			}
 		}
 		if !matchesNameCredit(query.Narrator, item.Narrator) {
+			// 别的账号明确署名时直接排除，避免把别的版本当成这本书。
 			continue
 		}
 		item.MatchScore = bookMatchScore(query.Title, query.Narrator, item)
@@ -624,7 +629,7 @@ func narratorTitleTail(rest string) bool {
 			return true
 		}
 	}
-	for _, tail := range []string{"经典版", "有声版", "工作室", "领衔", "演播", "播讲", "主播", "讲述", "朗读", "领读", "配音", "单播", "多播", "版"} {
+	for _, tail := range []string{"经典版", "有声版", "工作室", "领衔", "执导", "导演", "献声", "演播", "播讲", "主播", "主讲", "讲述", "朗读", "领读", "配音", "单播", "多播", "演绎", "出品", "版"} {
 		if strings.HasPrefix(rest, tail) {
 			return true
 		}
@@ -658,7 +663,60 @@ func applyNamedCredits(item *plugin.Candidate, name plugin.Query) {
 }
 
 func matchesNameCredit(wanted, actual string) bool {
-	return wanted == "" || similarScrapeCredit(normalizeScrapeScore(wanted), normalizeScrapeScore(actual))
+	if wanted == "" {
+		return true
+	}
+	wanted = scrapeCreditName(wanted)
+	if similarScrapeCredit(wanted, normalizeScrapeScore(actual)) {
+		return true
+	}
+	// 平台常把多人署名写成「子铭&陌上&莱兮」，逐个比对才不会判成冲突。
+	for _, name := range scrapeCreditNames(actual) {
+		if similarScrapeCredit(wanted, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// scrapeCreditName 去掉署名里不成名的前缀（CV、声优），只留名字本身。
+func scrapeCreditName(credit string) string {
+	name := normalizeScrapeScore(credit)
+	for _, prefix := range []string{"cv", "声优", "配音员", "配音"} {
+		name = strings.TrimPrefix(name, prefix)
+	}
+	return name
+}
+
+// scrapeCreditNames 把多人署名拆成单个名字。
+func scrapeCreditNames(credit string) []string {
+	fields := strings.FieldsFunc(credit, func(r rune) bool {
+		return strings.ContainsRune("&＆、/／,，+＋和与及|｜丨 ()（）【】", r)
+	})
+	names := make([]string, 0, len(fields))
+	for _, field := range fields {
+		if name := scrapeCreditName(field); name != "" {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// titleNamesCredit 判断专辑标题的片段里是否点名了这位演播者。
+func titleNamesCredit(title, narrator string) bool {
+	if narrator == "" {
+		return false
+	}
+	parts := strings.FieldsFunc(title, func(r rune) bool { return strings.ContainsRune("|｜丨（()）【】", r) })
+	for i, part := range parts {
+		if i == 0 {
+			continue
+		}
+		if rest, ok := cutScrapeCredit(strings.TrimSpace(part), narrator); ok && narratorTitleTail(rest) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) workScrapeSource(ctx context.Context, p catalog.Plugin) (plugin.Source, error) {
