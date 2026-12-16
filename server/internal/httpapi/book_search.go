@@ -129,7 +129,13 @@ func (s *Server) scrapeWorkCandidates(ctx context.Context, work catalog.Work, so
 			hits = append(hits, hit{c, r.name})
 		}
 	}
-	slices.SortStableFunc(hits, func(a, b hit) int { return cmp.Compare(b.c.MatchScore, a.c.MatchScore) })
+	slices.SortStableFunc(hits, func(a, b hit) int {
+		if a.c.MatchScore != b.c.MatchScore {
+			return cmp.Compare(b.c.MatchScore, a.c.MatchScore)
+		}
+		// 同分按固定平台优先级排列，和最终选择保持同一套顺序。
+		return cmp.Compare(scrapePlatformRank(a.c.Plugin), scrapePlatformRank(b.c.Plugin))
+	})
 	items := []plugin.Candidate{}
 	var name *plugin.Query
 	for _, hit := range hits {

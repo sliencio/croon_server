@@ -606,16 +606,31 @@ func (s *Server) settleScrapeCandidate(ctx context.Context, work catalog.Work, p
 	return best, "", nil
 }
 
+// 同分时按固定平台优先级挑选：评分只说明像不像，同分时由来源决定谁更可信，
+// 不跟着插件返回顺序或响应快慢变化。
+var scrapePlatformOrder = []string{"\u559c\u9a6c\u62c9\u96c5", "\u61d2\u4eba\u542c\u4e66", "\u8d77\u70b9\u542c\u4e66", "\u873b\u8713 FM", "\u732b\u8033 FM", "\u6a0a\u767b\u8bb2\u4e66", "\u8c46\u74e3\u8bfb\u4e66"}
+
+func scrapePlatformRank(name string) int {
+	for i, known := range scrapePlatformOrder {
+		if strings.HasPrefix(name, known) {
+			return i
+		}
+	}
+	return len(scrapePlatformOrder)
+}
+
 func bestWorkScrapeCandidate(work catalog.Work, candidates []plugin.Candidate) plugin.Candidate {
 	best := candidates[0]
 	score := -1
+	rank := len(scrapePlatformOrder) + 1
 	for _, c := range candidates {
 		points := c.MatchScore
 		if points == 0 {
 			points = bookMatchScore(work.Title, work.Narrator, c)
 		}
-		if points > score {
-			best, score = c, points
+		current := scrapePlatformRank(c.Plugin)
+		if points > score || (points == score && current < rank) {
+			best, score, rank = c, points, current
 		}
 	}
 	return best

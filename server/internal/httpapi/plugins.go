@@ -527,14 +527,20 @@ func (s *Server) scrapeNamedWork(ctx context.Context, work catalog.Work, p catal
 	if err != nil {
 		return nil, nil, err
 	}
-	// 官方插件的普通查询已经按纯书名检索，其他插件可能在内部严格过滤账号。
-	if len(items) == 0 && work.ContentType == catalog.ContentAudiobook && query.Narrator != "" && !supportsAudiobookCreditLookup(p) && !bookTitleOnlySource(p) {
-		items, err = s.plugins.ScrapeSource(ctx, source, plugin.Query{Title: query.Title})
-		if err != nil {
-			return nil, nil, err
-		}
-	}
 	matches, unsigned := matchNamedCandidates(work, query, items)
+	// 平台对「书名+演播」这类长检索词经常直接空手而归（部分平台尤其明显），
+	// 插件在带演播时又会过滤掉没写署名的版本；两边都落空时再按纯书名检索一遍，
+	// 没写署名的结果只会进 unsigned，留到所有规则都试完再兜底。
+	if len(matches) == 0 && len(unsigned) == 0 && work.ContentType == catalog.ContentAudiobook && query.Narrator != "" && !bookTitleOnlySource(p) {
+		retried, retryErr := s.plugins.ScrapeSource(ctx, source, plugin.Query{Title: query.Title})
+		if retryErr != nil && len(items) == 0 {
+			return nil, nil, retryErr
+		}
+		items = append(items, retried...)
+		more, pending := matchNamedCandidates(work, query, retried)
+		matches = append(matches, more...)
+		unsigned = append(unsigned, pending...)
+	}
 	// 同名分册可能挤掉整套结果，只在官方插件返回多册且未核实演播者时补查一次合集。
 	if len(matches) == 0 && supportsAudiobookCreditLookup(p) && query.Narrator != "" && !strings.Contains(query.Title, "合集") && numberedBook.FindString(query.Title) == "" {
 		volumes := 0
@@ -581,7 +587,7 @@ func matchNamedCandidates(work catalog.Work, query plugin.Query, items []plugin.
 					continue
 				}
 				label := strings.TrimSpace(part)
-				if rest, ok := strings.CutPrefix(label, query.Narrator); ok && narratorTitleTail(rest) {
+				if rest, ok := cutScrapeCredit(label, query.Narrator); ok && narratorTitleTail(rest) {
 					item.Narrator = query.Narrator
 					break
 				}
@@ -606,11 +612,17 @@ func matchNamedCandidates(work catalog.Work, query plugin.Query, items []plugin.
 	return matches, unsigned
 }
 
-// 标题里演播账号后面常跟「演播」「播讲」「工作室」「经典版」这类说明。
+// 标题里演播账号后面常跟「演播」「播讲」「工作室」「经典版」这类说明，
+// 或者直接跟 &、/ 等分隔符列出其他演播者。
 func narratorTitleTail(rest string) bool {
 	rest = strings.TrimSpace(rest)
 	if rest == "" {
 		return true
+	}
+	for _, separator := range []string{"&", "＆", "+", "＋", "/", "／", "、", "，", ",", "和", "与", "及"} {
+		if strings.HasPrefix(rest, separator) {
+			return true
+		}
 	}
 	for _, tail := range []string{"经典版", "有声版", "工作室", "领衔", "演播", "播讲", "主播", "讲述", "朗读", "领读", "配音", "单播", "多播", "版"} {
 		if strings.HasPrefix(rest, tail) {
@@ -618,6 +630,22 @@ func narratorTitleTail(rest string) bool {
 		}
 	}
 	return false
+}
+
+// cutScrapeCredit 从标题片段开头切出演播账号。
+// 目录里常写完整账号名（「讲故事的周默」「小嘛小安可」），标题只写核心名字
+// （「周默」「安可」），所以除了完整名字，也按前缀逐段尝试账号名的后缀。
+func cutScrapeCredit(label, narrator string) (string, bool) {
+	if rest, ok := strings.CutPrefix(label, narrator); ok {
+		return rest, true
+	}
+	runes := []rune(narrator)
+	for i := 1; i+2 <= len(runes); i++ {
+		if rest, ok := strings.CutPrefix(label, string(runes[i:])); ok {
+			return rest, true
+		}
+	}
+	return "", false
 }
 
 func applyNamedCredits(item *plugin.Candidate, name plugin.Query) {
