@@ -11,13 +11,13 @@ import (
 	"croon/server/internal/plugin"
 )
 
-// 独立平台插件已按书名搜索，避免重复请求，尤其是按次计费的听书目录。
+// 独立平台插件已按书名搜索，避免重复请求。
 func bookTitleOnlySource(p catalog.Plugin) bool {
 	switch p.OfficialID {
-	case "croon-fanq\u0069e-scraper", "croon-mao\u0065r-scraper", "croon-qingt\u0069ng-scraper", "croon-lanr\u0065n-scraper":
+	case "croon-mao\u0065r-scraper", "croon-qingt\u0069ng-scraper", "croon-lanr\u0065n-scraper":
 		return true
 	}
-	return p.Kind == catalog.PluginKindWasm && strings.Contains(p.Config, `"allow_paid_search"`)
+	return false
 }
 
 // 只排除书名之外的解读、衍生节目，保留用户本来就搜索的作品。
