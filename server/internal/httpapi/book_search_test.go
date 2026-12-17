@@ -107,3 +107,65 @@ func TestBookRanking(t *testing.T) {
 		t.Fatal("衍生节目过滤错误")
 	}
 }
+
+func TestBookSearchKeepsPublisherMatchedCandidate(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	s := Server{db: db, catalog: catalog.NewRepo(db), logger: slog.Default(), plugins: plugin.NewClient()}
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"candidates": []plugin.Candidate{
+			// 演播字段为空，但发布账号就是要求的演播者（如喜马拉雅只写“出品：北冥有声”）。
+			{Title: "修真四万年|星域四万年|修真科技|重生热血|多人", Publisher: "北冥有声", Summary: "简介", CoverURL: "https://example.org/a.jpg"},
+			{Title: "修真四万年", Narrator: "北冥有声"},
+			// 既没有演播也没有能对上的发布账号，仍应被过滤。
+			{Title: "修真四万年", Summary: "没有署名"},
+		}})
+	}))
+	defer provider.Close()
+	p, err := s.catalog.CreatePlugin(ctx, "测试", provider.URL, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := catalog.Work{Title: "修真四万年 - 卧牛真人 - 北冥有声", ContentType: catalog.ContentAudiobook}
+	items, failures, _ := s.scrapeWorkCandidates(ctx, work, []catalog.Plugin{p}, scrapeOptions{})
+	if len(failures) != 0 {
+		t.Fatal(failures)
+	}
+	var publisherMatched bool
+	for _, item := range items {
+		if item.Narrator == "" && item.Publisher == "" {
+			t.Fatalf("unsigned candidate should be dropped: %+v", item)
+		}
+		if item.Publisher == "北冥有声" && item.Title == "修真四万年|星域四万年|修真科技|重生热血|多人" {
+			publisherMatched = true
+		}
+	}
+	if !publisherMatched || len(items) != 2 {
+		t.Fatalf("publisher matched candidate missing: %+v", items)
+	}
+}
+
+func TestPublisherAccountWinsOverTitleNarrator(t *testing.T) {
+	work := catalog.Work{ContentType: catalog.ContentAudiobook, Title: "春来枕星河 - 程饭饭 - 金鲸鱼声工场"}
+	query := plugin.Query{Title: "春来枕星河", Narrator: "金鲸鱼声工场"}
+	item := plugin.Candidate{
+		Title:     "春来枕星河 | 古言甜宠多人剧 | 周帅领衔演播 | 金鲸鱼声工场",
+		Narrator:  "周帅领衔",
+		Publisher: "金鲸鱼声工场",
+		Summary:   "简介",
+		CoverURL:  "https://example.org/a.jpg",
+	}
+	matches, _ := matchNamedCandidates(work, query, []plugin.Candidate{item})
+	if len(matches) != 1 || matches[0].Narrator != "金鲸鱼声工场" || matches[0].MatchScore != 100 {
+		t.Fatalf("publisher-matched candidate should win: %+v", matches)
+	}
+	// 发布账号对不上时仍按原有演播署名核对，不放过别的版本。
+	other := plugin.Candidate{Title: "春来枕星河", Narrator: "周帅领衔", Publisher: "别的账号"}
+	if matches, _ := matchNamedCandidates(work, query, []plugin.Candidate{other}); len(matches) != 0 {
+		t.Fatalf("mismatched candidate should be dropped: %+v", matches)
+	}
+}

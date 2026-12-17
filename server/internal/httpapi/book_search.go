@@ -107,8 +107,9 @@ func (s *Server) scrapeWorkCandidates(ctx context.Context, work catalog.Work, so
 	wg.Wait()
 	var failures []string
 	type hit struct {
-		c    plugin.Candidate
-		name *plugin.Query
+		c     plugin.Candidate
+		name  *plugin.Query
+		voice string
 	}
 	var hits []hit
 	verified := false
@@ -125,7 +126,7 @@ func (s *Server) scrapeWorkCandidates(ctx context.Context, work catalog.Work, so
 			if voice != "" && c.Narrator != "" {
 				verified = true
 			}
-			hits = append(hits, hit{c, r.name})
+			hits = append(hits, hit{c, r.name, voice})
 		}
 	}
 	slices.SortStableFunc(hits, func(a, b hit) int {
@@ -138,7 +139,10 @@ func (s *Server) scrapeWorkCandidates(ctx context.Context, work catalog.Work, so
 	items := []plugin.Candidate{}
 	var name *plugin.Query
 	for _, hit := range hits {
-		if verified && hit.c.Narrator == "" && !hit.c.ReferenceOnly {
+		// 演播字段为空不等于署名不符：发布账号或标题已经点明这位演播者的候选要保留，
+		// 后续 matchNamedCandidates 会据此补全演播署名。
+		if verified && hit.c.Narrator == "" && !hit.c.ReferenceOnly &&
+			!candidateCreditsVoice(hit.c, hit.voice) {
 			continue
 		}
 		if len(items) == 0 {
@@ -147,4 +151,16 @@ func (s *Server) scrapeWorkCandidates(ctx context.Context, work catalog.Work, so
 		items = append(items, hit.c)
 	}
 	return items, failures, name
+}
+
+// candidateCreditsVoice 判断演播字段为空的候选是否能通过发布账号或标题确认演播者。
+// 规则与 bookMatchScore 一致：发布账号和演播署名相同就按同一位演播者处理。
+func candidateCreditsVoice(c plugin.Candidate, voice string) bool {
+	if voice == "" {
+		return false
+	}
+	if normalizeScrapeScore(c.Publisher) == normalizeScrapeScore(voice) {
+		return true
+	}
+	return titleNamesCredit(c.Title, voice)
 }

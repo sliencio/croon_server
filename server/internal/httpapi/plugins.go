@@ -505,18 +505,6 @@ func (s *Server) lookupWorkCandidates(ctx context.Context, work catalog.Work, so
 }
 
 func (s *Server) scrapeNamedWork(ctx context.Context, work catalog.Work, p catalog.Plugin, query plugin.Query) ([]plugin.Candidate, []plugin.Candidate, error) {
-	// 官方插件先按书名和主播账号核对，简介中的演播署名未必是账号名。
-	if query.Narrator != "" && supportsAudiobookCreditLookup(p) {
-		item, err := s.scrapeAudiobookByCredit(ctx, work, p, query.Title, query.Narrator)
-		if err != nil {
-			return nil, nil, err
-		}
-		if item != nil {
-			applyNamedCredits(item, query)
-			s.catalog.TouchPlugin(ctx, p.ID)
-			return []plugin.Candidate{*item}, nil, nil
-		}
-	}
 	source, err := s.workScrapeSource(ctx, p)
 	if err != nil {
 		return nil, nil, err
@@ -575,8 +563,9 @@ func matchNamedCandidates(work catalog.Work, query plugin.Query, items []plugin.
 			continue
 		}
 		fillAudiobookCredits(work, &item)
-		// 发布账号只作核对，不用它覆盖作品已有的演播署名。
-		if item.Narrator == "" && query.Narrator != "" && normalizeScrapeScore(item.Publisher) == normalizeScrapeScore(query.Narrator) {
+		// 发布账号就是要求的演播者时，以账号为准：标题或简介里常另写配音演员名
+		// （如“周帅领衔”“老K演播”），不能据此把正确的专辑判成别人演播。
+		if query.Narrator != "" && normalizeScrapeScore(item.Publisher) == normalizeScrapeScore(query.Narrator) {
 			item.Narrator = query.Narrator
 		}
 		// 标题里点名的演播者比简介里抠出来的更可靠，即使已经填过也以标题为准。
