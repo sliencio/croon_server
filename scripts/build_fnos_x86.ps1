@@ -320,7 +320,7 @@ function Copy-Template([string]$Destination, [string]$PackageVersion) {
             $content = [IO.File]::ReadAllText($source).Replace("`r`n", "`n")
             if ($relative -eq 'manifest') {
                 $content = $content -replace '(?m)^version\s*=.*$', "version = $PackageVersion"
-                $content = $content -replace '(?m)^arch\s*=.*$', 'arch = x86'
+                $content = $content -replace '(?m)^platform\s*=.*$', 'platform = x86'
             }
             [IO.File]::WriteAllText($target, $content, $utf8)
         } else {

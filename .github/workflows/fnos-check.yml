@@ -1,0 +1,22 @@
+name: 飞牛商店只读检查
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main'
+    environment: fnos-store
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: 核对应用包名和最近的上传错误
+        env:
+          FNOS_APP_ID: ${{ vars.FNOS_APP_ID }}
+          FNOS_COOKIE: ${{ secrets.FNOS_COOKIE }}
+        run: python3 scripts/fnos_upload.py --check

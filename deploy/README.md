@@ -27,6 +27,8 @@ scripts\build_fnos_x86.bat 0.1.20
 
 省略版本时，脚本取当前提交可达的最新正式标签，将补丁版本加一。产物为 `dist/croon-server_<版本>_x86_64.fpk`，可在飞牛应用中心手动安装。
 
+飞牛包名沿用 `croon-server`。升级前请备份应用数据，保留原安装目录。
+
 构建需要 cgo，脚本默认把编译交给 WSL（默认发行版 `croon-build`，`-WslDistro` 可改）。WSL 里需要 gcc 和 Go SDK，没有合适的 Go 时脚本会自动下载官方 Linux SDK 并校验。
 
 WSL 发行版的 libc 版本要**低于**目标系统：飞牛是 Debian 12（glibc 2.36），用 Ubuntu 24.04（glibc 2.39）编出来的二进制会因符号版本过高而启动失败，新版工具链还会带上 x86-64-v3 要求。Ubuntu 22.04 是合适的基线。
