@@ -32,18 +32,36 @@ func scrapeTitleKey(title string) string {
 	}
 	runes := []rune(title)
 	han := false
-	for i, r := range runes {
+	for i := 0; i < len(runes); {
+		r := runes[i]
 		if unicode.Is(unicode.Han, r) {
 			han = true
 		}
 		if i == 0 {
+			i++
 			continue
 		}
 		if r == '-' || r == '_' || r == '—' || r == '–' || r == '|' || r == '｜' || r == '丨' || r == '︱' ||
-			r == '(' || r == '（' || r == '[' || r == '【' || (unicode.IsDigit(r) && han) ||
-			(unicode.IsSpace(r) && (han || (i+1 < len(runes) && unicode.IsDigit(runes[i+1])))) {
+			r == '(' || r == '（' || r == '[' || r == '【' {
 			return strings.TrimSpace(string(runes[:i]))
 		}
+		if unicode.IsDigit(r) && han {
+			end := i
+			for end < len(runes) && unicode.IsDigit(runes[end]) {
+				end++
+			}
+			followedByHan := end < len(runes) && unicode.Is(unicode.Han, runes[end]) && runes[end] != '之'
+			// 年份等夹在书名里的多位数字保留；单字卷号或后接分隔/「之」的序号才算书名后缀。
+			if end-i == 1 || !followedByHan {
+				return strings.TrimSpace(string(runes[:i]))
+			}
+			i = end
+			continue
+		}
+		if unicode.IsSpace(r) && (han || (i+1 < len(runes) && unicode.IsDigit(runes[i+1]))) {
+			return strings.TrimSpace(string(runes[:i]))
+		}
+		i++
 	}
 	return title
 }
@@ -162,25 +180,33 @@ func sameScrapeHeading(a, b string) bool {
 	runesA := len([]rune(looseA))
 	segments := strings.FieldsFunc(b, func(r rune) bool { return strings.ContainsRune("|｜丨", r) })
 	for _, segment := range segments {
-		looseB := looseScrapeTitle(segment)
-		if len([]rune(looseB)) < 2 {
-			continue
+		parts := []string{strings.TrimSpace(segment)}
+		if trimmed := parts[0]; strings.HasPrefix(trimmed, "【") {
+			if _, rest, ok := strings.Cut(trimmed, "】"); ok && strings.TrimSpace(rest) != "" {
+				parts = append(parts, strings.TrimSpace(rest))
+			}
 		}
-		if strings.EqualFold(looseA, looseB) {
-			return true
-		}
-		extra := len([]rune(looseB)) - runesA
-		if extra <= 0 {
-			continue
-		}
-		// 「完结⭐穿成大佬黑月光」这类前挂标签，去掉后就是同一个书名。
-		if extra <= 4 && strings.HasSuffix(looseB, looseA) {
-			return true
-		}
-		// 「上下五千年：秒懂中国」对「…秒懂中国史」这种只多一两个字的平台写法，
-		// 书名本身够长才放宽，免得「斩仙缘」被判成「斩仙」。
-		if runesA >= 4 && extra <= 2 && strings.HasPrefix(looseB, looseA) {
-			return true
+		for _, part := range parts {
+			looseB := looseScrapeTitle(part)
+			if len([]rune(looseB)) < 2 {
+				continue
+			}
+			if strings.EqualFold(looseA, looseB) {
+				return true
+			}
+			extra := len([]rune(looseB)) - runesA
+			if extra <= 0 {
+				continue
+			}
+			// 「完结⭐穿成大佬黑月光」这类前挂标签，去掉后就是同一个书名。
+			if extra <= 4 && strings.HasSuffix(looseB, looseA) {
+				return true
+			}
+			// 「上下五千年：秒懂中国」对「…秒懂中国史」这种只多一两个字的平台写法，
+			// 书名本身够长才放宽，免得「斩仙缘」被判成「斩仙」。
+			if runesA >= 4 && extra <= 2 && strings.HasPrefix(looseB, looseA) {
+				return true
+			}
 		}
 	}
 	return false

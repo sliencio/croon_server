@@ -62,7 +62,7 @@ func TestParallelBookSearch(t *testing.T) {
 	}()
 	work := catalog.Work{Title: "三体 - 刘慈欣 - 王明军", ContentType: catalog.ContentAudiobook}
 	items, errors, q := s.scrapeWorkCandidates(ctx, work, providers, scrapeOptions{})
-	if len(items) != 1 || items[0].Plugin != "已核实" || items[0].MatchScore != 95 || len(errors) != 1 || q == nil || q.Author != "刘慈欣" {
+	if len(items) != 1 || items[0].Plugin != "已核实" || items[0].MatchScore != 79 || len(errors) != 1 || q == nil || q.Author != "刘慈欣" {
 		t.Fatal(items, errors, q)
 	}
 }
@@ -91,8 +91,17 @@ func TestBookRanking(t *testing.T) {
 	}
 	a := plugin.Candidate{Title: "三体", Narrator: "王明军"}
 	b := plugin.Candidate{Title: "三体", Narrator: "王明军工作室", Summary: "简介", CoverURL: "封面"}
-	if bookMatchScore("三体", "王明军", a) <= bookMatchScore("三体", "王明军", b) {
-		t.Fatal("精确署名应优先")
+	if bookMatchScore("三体", "王明军", a) >= bookMatchScore("三体", "王明军", b) {
+		t.Fatal("封面应与演播同等重要")
+	}
+	covered := plugin.Candidate{Title: "三体", CoverURL: "封面"}
+	if bookMatchScore("三体", "王明军", a) != bookMatchScore("三体", "王明军", covered) {
+		t.Fatal("有封面和署名一致应占相同权重")
+	}
+	withCover := plugin.Candidate{Title: "三体", Narrator: "王明军", CoverURL: "封面"}
+	summarized := plugin.Candidate{Title: "三体", Narrator: "王明军", Summary: "简介"}
+	if bookMatchScore("三体", "王明军", withCover) <= bookMatchScore("三体", "王明军", summarized) {
+		t.Fatal("封面应比简介权重更高")
 	}
 	if !derivedBook("三体", "《三体》深度解析") || derivedBook("三体解读", "三体解读") {
 		t.Fatal("衍生节目过滤错误")

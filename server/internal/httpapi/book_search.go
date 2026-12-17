@@ -33,26 +33,34 @@ func bookMatchScore(title, narrator string, c plugin.Candidate) int {
 	case normalizeScrapeScore(strings.Trim(strings.TrimSpace(heading), "《》")) == wanted:
 		points = 60
 	case normalizeScrapeScore(scrapeTitleKey(c.Title)) == wanted || numberedBook.MatchString(title) && matchesBookVolume(title, c.Title):
-		points = 55
+		points = 56
 	case similarScrapeCredit(normalizeScrapeScore(c.Title), wanted):
-		points = 50
+		points = 52
 	}
 	actual := normalizeScrapeScore(c.Narrator)
+	publisher := normalizeScrapeScore(c.Publisher)
+	// 发布账号和演播者一致时，服务端会据此补全演播署名，排序也要按同一规则计分。
+	// 标题里提取出的演播名（如“周帅领衔”）不能挡住账号本身与演播署名一致。
+	if voice != "" && publisher == voice && actual != voice {
+		actual = voice
+	}
 	switch {
 	case voice == "":
-		points = points * 95 / 60
+		// 未指定演播时把演播权重让给书名，最高仍为 100。
+		points = points * 79 / 60
 	case actual == voice:
-		points += 35
+		points += 19
 	case similarScrapeCredit(actual, voice):
-		points += 25
+		points += 11
 	case actual == "" && mentionsScrapeCredit(c, voice):
-		points += 20
+		points += 7
 	}
 	if strings.TrimSpace(c.Summary) != "" {
-		points += 3
-	}
-	if strings.TrimSpace(c.CoverURL) != "" {
 		points += 2
+	}
+	// 封面与演播署名同等重要：缺封面的结果不能压过有封面的完整结果。
+	if strings.TrimSpace(c.CoverURL) != "" {
+		points += 19
 	}
 	// 图书和讲书资料可以补缺，但不应凭封面和简介排在有声书版本之前。
 	if c.ReferenceOnly {
