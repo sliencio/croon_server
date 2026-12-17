@@ -55,12 +55,12 @@ func TestScrapeTestWorkReturnsProductionCandidates(t *testing.T) {
 		t.Fatalf("状态码 %d：%s", rec.Code, rec.Body.String())
 	}
 	var body struct {
-		Title      string            `json:"title"`
-		Narrator   string            `json:"narrator"`
-		Outcome    string            `json:"outcome"`
-		Reason     string            `json:"reason"`
+		Title      string             `json:"title"`
+		Narrator   string             `json:"narrator"`
+		Outcome    string             `json:"outcome"`
+		Reason     string             `json:"reason"`
 		Candidates []plugin.Candidate `json:"candidates"`
-		Best       plugin.Candidate  `json:"best"`
+		Best       plugin.Candidate   `json:"best"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)

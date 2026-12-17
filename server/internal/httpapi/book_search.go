@@ -11,15 +11,6 @@ import (
 	"croon/server/internal/plugin"
 )
 
-// 独立平台插件已按书名搜索，避免重复请求。
-func bookTitleOnlySource(p catalog.Plugin) bool {
-	switch p.OfficialID {
-	case "croon-mao\u0065r-scraper", "croon-qingt\u0069ng-scraper", "croon-lanr\u0065n-scraper":
-		return true
-	}
-	return false
-}
-
 // 只排除书名之外的解读、衍生节目，保留用户本来就搜索的作品。
 func derivedBook(title, candidate string) bool {
 	for _, marker := range []string{"深度解析", "解读", "解说", "精讲", "读后感", "同人", "番外", "前传", "续作", "续集"} {

@@ -22,6 +22,7 @@ func (s *Server) patchWork(w http.ResponseWriter, r *http.Request) {
 		ContentType     *string `json:"content_type"`
 		CollectionID    *int64  `json:"collection_id"`
 		ClearCollection bool    `json:"clear_collection"`
+		LockedFields    *int    `json:"locked_fields"`
 	}
 	if !decodeJSON(w, r, &body) {
 		return
@@ -43,6 +44,11 @@ func (s *Server) patchWork(w http.ResponseWriter, r *http.Request) {
 		Collection:     body.CollectionID,
 		ClearColl:      body.ClearCollection,
 		ManualMetadata: true,
+		MetadataLocked: body.LockedFields,
+	}
+	if body.LockedFields != nil && (*body.LockedFields&^catalog.LockAll) != 0 {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid locked_fields")
+		return
 	}
 
 	work, err := s.catalog.UpdateWork(r.Context(), workID, patch)

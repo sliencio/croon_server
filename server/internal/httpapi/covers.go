@@ -36,8 +36,13 @@ func (s *Server) uploadCover(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if _, err := s.catalog.GetWork(r.Context(), workID); errors.Is(err, catalog.ErrNotFound) {
+	work, err := s.catalog.GetWork(r.Context(), workID)
+	if errors.Is(err, catalog.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "not_found", "work does not exist")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "could not load work")
 		return
 	}
 
@@ -81,7 +86,11 @@ func (s *Server) uploadCover(w http.ResponseWriter, r *http.Request) {
 
 	rel := "covers/" + name
 	hash := coverHash(data)
-	work, err := s.catalog.UpdateWork(r.Context(), workID, catalog.WorkPatch{CoverPath: &rel, CoverHash: &hash})
+	// 用户自己换的封面要锁住，一键刮削不能把它替换掉。
+	locked := work.MetadataLocked | catalog.LockCover
+	work, err = s.catalog.UpdateWork(r.Context(), workID, catalog.WorkPatch{
+		CoverPath: &rel, CoverHash: &hash, MetadataLocked: &locked,
+	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "could not save cover path")
 		return

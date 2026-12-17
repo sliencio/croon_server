@@ -458,7 +458,7 @@ func (s *Server) lookupWorkCandidates(ctx context.Context, work catalog.Work, so
 					matched = append(matched, item)
 				}
 			}
-			if len(matched) > 0 || bookTitleOnlySource(p) {
+			if len(matched) > 0 {
 				break
 			}
 		}
@@ -528,10 +528,10 @@ func (s *Server) scrapeNamedWork(ctx context.Context, work catalog.Work, p catal
 		return nil, nil, err
 	}
 	matches, unsigned := matchNamedCandidates(work, query, items)
-	// 平台对「书名+演播」这类长检索词经常直接空手而归（部分平台尤其明显），
+	// 部分平台对「书名+演播」这类长检索词经常直接空手而归，
 	// 插件在带演播时又会过滤掉没写署名的版本；两边都落空时再按纯书名检索一遍，
 	// 没写署名的结果只会进 unsigned，留到所有规则都试完再兜底。
-	if len(matches) == 0 && len(unsigned) == 0 && work.ContentType == catalog.ContentAudiobook && query.Narrator != "" && !bookTitleOnlySource(p) {
+	if len(matches) == 0 && len(unsigned) == 0 && work.ContentType == catalog.ContentAudiobook && query.Narrator != "" {
 		retried, retryErr := s.plugins.ScrapeSource(ctx, source, plugin.Query{Title: query.Title})
 		if retryErr != nil && len(items) == 0 {
 			return nil, nil, retryErr
@@ -827,24 +827,27 @@ func (s *Server) applyWorkScrape(ctx context.Context, work catalog.Work, body sc
 		fillAudiobookCredits(work, &candidate)
 	}
 	patch := catalog.WorkPatch{}
-	if name != nil && work.ContentType == catalog.ContentAudiobook {
+	locked := work.MetadataLocked
+	if name != nil && work.ContentType == catalog.ContentAudiobook && locked&catalog.LockTitle == 0 {
 		applyNamedCredits(&candidate, *name)
 		// 只把「书名-演播者」这种原始目录名截成书名，不拿目录名改写已经正确的书名。
 		if work.Title != name.Title && strings.HasPrefix(strings.TrimSpace(work.Title), name.Title) {
 			patch.Title = &name.Title
 		}
+	} else if name != nil && work.ContentType == catalog.ContentAudiobook {
+		applyNamedCredits(&candidate, *name)
 	}
 	body.Author, body.Narrator = candidate.Author, candidate.Narrator
-	if (body.ReplaceMetadata || strings.TrimSpace(work.Author) == "") && strings.TrimSpace(body.Author) != "" {
+	if locked&catalog.LockAuthor == 0 && (body.ReplaceMetadata || strings.TrimSpace(work.Author) == "") && strings.TrimSpace(body.Author) != "" {
 		patch.Author = &body.Author
 	}
-	if (body.ReplaceMetadata || strings.TrimSpace(work.Narrator) == "") && strings.TrimSpace(body.Narrator) != "" {
+	if locked&catalog.LockNarrator == 0 && (body.ReplaceMetadata || strings.TrimSpace(work.Narrator) == "") && strings.TrimSpace(body.Narrator) != "" {
 		patch.Narrator = &body.Narrator
 	}
-	if (body.ReplaceMetadata || strings.TrimSpace(work.Summary) == "") && strings.TrimSpace(body.Summary) != "" {
+	if locked&catalog.LockSummary == 0 && (body.ReplaceMetadata || strings.TrimSpace(work.Summary) == "") && strings.TrimSpace(body.Summary) != "" {
 		patch.Summary = &body.Summary
 	}
-	if body.CoverURL != "" {
+	if body.CoverURL != "" && locked&catalog.LockCover == 0 {
 		path, hash, err := s.storeScrapeCover(ctx, fmt.Sprint(work.ID), body.CoverURL)
 		if err != nil {
 			s.logger.Warn("应用封面失败", "category", "plugin", "work_id", work.ID, "title", work.Title, "error", err.Error())

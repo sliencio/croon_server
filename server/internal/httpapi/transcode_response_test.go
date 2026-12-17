@@ -259,7 +259,7 @@ func streamCase(t *testing.T, srv *httptest.Server, token string, trackID int64,
 		t.Fatalf("stream body does not look like mp3: % x", body[:8])
 	}
 
-	// 起点参数要真的生效：从 0.5 秒开始的流比整段短。
+	// 起始参数要真的生效：从 0.5 秒开始的流比整段短。
 	full := len(body)
 	_, tail := fetch("?format=mp3&stream=1&start=0.5")
 	if len(tail) == 0 {
@@ -281,7 +281,7 @@ func streamCase(t *testing.T, srv *httptest.Server, token string, trackID int64,
 		t.Fatal("cached response differs from the streamed one")
 	}
 
-	// 非法起点要拒绝。
+	// 非法起始时间要拒绝。
 	if res3, _ := fetch("?format=mp3&stream=1&start=abc"); res3.StatusCode != http.StatusBadRequest {
 		t.Fatalf("start=abc status = %d, want 400", res3.StatusCode)
 	}

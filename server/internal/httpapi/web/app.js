@@ -204,16 +204,18 @@ async function api(path, opts = {}) {
   return type.includes('json') ? res.json() : res.text();
 }
 
-// apiRaw 发原始字节（上传 .wasm 用），不走 JSON.stringify。
+// apiRaw 发原始字节（上传 .wasm、封面用），不走 JSON.stringify。
 async function apiRaw(path, method, body, contentType) {
   const url = path.startsWith('/') ? path.slice(1) : path;
+  const headers = {
+    Authorization: 'Bearer ' + state.token,
+    'Accept-Language': croonLanguage,
+  };
+  // 交给浏览器自己带 multipart 边界。
+  if (contentType) headers['Content-Type'] = contentType;
   const res = await fetch(url, {
     method,
-    headers: {
-      Authorization: 'Bearer ' + state.token,
-      'Accept-Language': croonLanguage,
-      'Content-Type': contentType,
-    },
+    headers,
     body,
   });
 
@@ -2083,12 +2085,40 @@ function renderDetail(detail, collections = state.detailCollections || []) {
   });
 
   $('#edit-metadata')?.addEventListener('click', () => {
-    showModal(`<h3>${htmlText("编辑作品资料")}</h3><div class="form-grid"><label>${htmlText("书名 / 专辑名")}<input id="meta-title" value="${esc(w.title)}"></label><label>${htmlText("作者 / 歌手")}<input id="meta-author" value="${esc(w.author || '')}"></label><label>${htmlText("演播")}<input id="meta-narrator" value="${esc(w.narrator || '')}"></label></div><label>${htmlText("简介")}<textarea id="meta-summary" rows="5" style="width:100%">${esc(w.summary || '')}</textarea></label><div class="scrape-footer"><button id="meta-cancel">${htmlText("取消")}</button><button id="meta-save" class="primary">${htmlText("保存")}</button></div>`, back => {
+    const locked = (w.locked_fields || 0) !== 0;
+    const coverPreview = w.cover_path
+      ? `<img src="works/${w.id}/cover${coverQuery(w.cover_hash)}" alt="">`
+      : "<span class=\"muted\">" + htmlText("无封面") + "</span>";
+    showModal(`<h3>${htmlText("编辑作品资料")}</h3><div class="form-grid"><label>${htmlText("书名 / 专辑名")}<input id="meta-title" value="${esc(w.title)}"></label><label>${htmlText("作者 / 歌手")}<input id="meta-author" value="${esc(w.author || '')}"></label><label>${htmlText("演播")}<input id="meta-narrator" value="${esc(w.narrator || '')}"></label></div><label>${htmlText("简介")}<textarea id="meta-summary" rows="5" style="width:100%">${esc(w.summary || '')}</textarea></label>
+      <div class="row" style="margin:12px 0;gap:12px;align-items:center">
+        <div class="cover" style="width:72px;height:96px;flex:none">${coverPreview}</div>
+        <div>
+          <button type="button" id="meta-cover-pick">${htmlText("更换封面")}</button>
+          <input id="meta-cover-file" type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden>
+          <p class="muted" style="margin:4px 0 0">${htmlText("自定义封面会自动锁定，一键刮削不会替换。")}</p>
+        </div>
+      </div>
+      <label class="check-item"><input type="checkbox" id="meta-locked"${locked ? ' checked' : ''}><span>${htmlText("锁定书籍信息（一键刮削时不覆盖）")}</span></label>
+      <div class="scrape-footer"><button id="meta-cancel">${htmlText("取消")}</button><button id="meta-save" class="primary">${htmlText("保存")}</button></div>`, back => {
+      const coverInput = $('#meta-cover-file', back);
+      $('#meta-cover-pick', back).onclick = () => coverInput.click();
+      coverInput.onchange = async () => {
+        const file = coverInput.files[0];
+        if (!file) return;
+        const form = new FormData();
+        form.append('file', file);
+        try {
+          await apiRaw('/works/' + w.id + '/cover', 'POST', form);
+          back.remove();
+          toast(tr("封面已更新"));
+          await openWork(w.id);
+        } catch (ex) { toast(ex.message); }
+      };
       $('#meta-cancel', back).onclick = () => back.remove();
       $('#meta-save', back).onclick = async () => {
         const title = $('#meta-title', back).value.trim(); if (!title) { toast(tr("请输入名称")); return; }
         const btn = $('#meta-save', back); btn.disabled = true;
-        try { await api('/works/' + w.id, {method: 'PATCH', body: {title, author: $('#meta-author', back).value.trim(), narrator: $('#meta-narrator', back).value.trim(), summary: $('#meta-summary', back).value.trim()}}); back.remove(); toast(tr("资料已保存")); await openWork(w.id); }
+        try { await api('/works/' + w.id, {method: 'PATCH', body: {title, author: $('#meta-author', back).value.trim(), narrator: $('#meta-narrator', back).value.trim(), summary: $('#meta-summary', back).value.trim(), locked_fields: $('#meta-locked', back).checked ? 31 : 0}}); back.remove(); toast(tr("资料已保存")); await openWork(w.id); }
         catch (ex) { toast(ex.message); btn.disabled = false; }
       };
     });
@@ -2104,6 +2134,11 @@ function renderDetail(detail, collections = state.detailCollections || []) {
         const list = await api('/plugins');
         const available = list.plugins.filter(p => p.enabled && p.content_type === w.content_type);
         if (!available.length) { toast(tr("没有适用于此类型的已启用插件")); return; }
+        if (available.length === 1) {
+          const result = await api('/works/' + w.id + '/scrape', { method: 'POST', body: {plugin_id: available[0].id, fallback: true} });
+          openScrapeResults(w, result);
+          return;
+        }
         showModal(`<h3>${htmlText("选择刮削插件")}</h3><select id="scrape-plugin"><option value="">${htmlText(w.content_type === 'audiobook' ? "全部插件并行择优" : "全部适用插件")}</option>${available.map(p => `<option value="${p.id}"${w.content_type !== 'audiobook' && p.scrape_default ? ' selected' : ''}>${esc(p.name)}${p.scrape_default ? tr("（默认）") : ''}</option>`).join('')}</select><label class="check-item"><input type="checkbox" id="scrape-fallback" checked><span>${htmlText("无匹配时尝试其他适用插件")}</span></label><div class="scrape-footer"><button id="scrape-plugin-cancel">${htmlText("取消")}</button><button id="scrape-plugin-start" class="primary">${htmlText("开始刮削")}</button></div>`, back => {
           const chooser = $('#scrape-plugin', back);
           chooser.onchange = () => { $('#scrape-fallback', back).disabled = !chooser.value; };
@@ -3878,12 +3913,24 @@ async function downloadScrapeFailures(type, workID) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function openBatchScrape(type, workID) {
+async function openBatchScrape(type, workID) {
   const music = type === 'music';
   const title = music ? (workID ? "刮削目录中的歌曲" : "一键刮削音乐") : "刮削所有书籍";
   const summary = music
     ? (workID ? "为这个目录补全歌曲信息。" : "批量补全歌手、专辑、封面和歌词。")
     : "批量补全作者、简介和封面。";
+  let available;
+  try {
+    const {plugins} = await api('/plugins');
+    available = plugins.filter(p => p.enabled && p.content_type === type);
+  } catch (ex) {
+    toast(ex.message);
+    return;
+  }
+  if (!available.length) {
+    toast(tr("没有适用于此类型的已启用插件"));
+    return;
+  }
   showModal(`<div class="scrape-dialog">
     <div class="scrape-dialog-head">
       <h3>${htmlText(title)}</h3>
@@ -3914,14 +3961,14 @@ function openBatchScrape(type, workID) {
         <span><strong>${htmlText("增量刮削")}</strong></span>
       </label>
     </div>
-    <p id="batch-scrape-status" class="scrape-status muted" role="status">${htmlText("正在读取插件…")}</p>
+    <p id="batch-scrape-status" class="scrape-status muted" role="status"></p>
     <div class="scrape-footer">
       <button id="batch-scrape-export" class="ghost">${htmlText("导出失败列表")}</button>
       <span class="grow"></span>
       <button id="batch-scrape-close" class="ghost">${htmlText("关闭")}</button>
-      <button id="batch-scrape-start" class="primary" disabled>${htmlText("开始刮削")}</button>
+      <button id="batch-scrape-start" class="primary">${htmlText("开始刮削")}</button>
     </div>
-  </div>`, async modal => {
+  </div>`, modal => {
     const start = $('#batch-scrape-start', modal);
     const status = $('#batch-scrape-status', modal);
     const select = $('#batch-scrape-plugin', modal);
@@ -3933,23 +3980,19 @@ function openBatchScrape(type, workID) {
       catch (ex) { status.textContent = ex.message; }
       finally { exportButton.disabled = false; }
     };
-    try {
-      const {plugins} = await api('/plugins');
-      const available = plugins.filter(p => p.enabled && p.content_type === type);
-      if (!available.length) {
-        status.textContent = tr("没有适用于此类型的已启用插件");
-        return;
-      }
-      select.innerHTML = (music ? '' : `<option value="0">${htmlText("全部插件并行择优")}</option>`) +
-        available.map(p => `<option value="${p.id}" ${music && p.scrape_default ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
-      const fallback = $('#batch-scrape-fallback', modal);
+    const onlyOne = available.length === 1;
+    if (onlyOne) {
+      select.closest('.scrape-field').hidden = true;
+      $('#batch-scrape-fallback', modal).closest('.scrape-option').hidden = true;
+    }
+    select.innerHTML = (music || onlyOne ? '' : `<option value="0">${htmlText("全部插件并行择优")}</option>`) +
+      available.map(p => `<option value="${p.id}" ${(music && p.scrape_default) || (onlyOne && available.length === 1) ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+    const fallback = $('#batch-scrape-fallback', modal);
+    if (onlyOne) {
+      select.onchange = () => {};
+    } else {
       select.onchange = () => { fallback.disabled = !music && !Number(select.value); };
       select.onchange();
-      status.textContent = '';
-      start.disabled = false;
-    } catch (ex) {
-      status.textContent = ex.message;
-      return;
     }
     start.onclick = async () => {
       const parallelInput = $('#batch-scrape-concurrency', modal);

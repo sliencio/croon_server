@@ -198,7 +198,19 @@ type WorkPatch struct {
 	ClearCover     bool
 	ManualMetadata bool
 	ContentType    *string
+	// MetadataLocked 非 nil 时直接写入锁定掩码；见 Lock* 常量。
+	MetadataLocked *int
 }
+
+// 用户锁定资料后，一键刮削不会覆盖对应字段。
+const (
+	LockTitle    = 1 << 0
+	LockAuthor   = 1 << 1
+	LockNarrator = 1 << 2
+	LockSummary  = 1 << 3
+	LockCover    = 1 << 4
+	LockAll      = LockTitle | LockAuthor | LockNarrator | LockSummary | LockCover
+)
 
 func (r *Repo) UpdateWork(ctx context.Context, id int64, p WorkPatch) (Work, error) {
 	sets := []string{}
@@ -239,6 +251,9 @@ func (r *Repo) UpdateWork(ctx context.Context, id int64, p WorkPatch) (Work, err
 			return Work{}, errors.New("content_type must be audiobook or music")
 		}
 		add("content_type = ?", parsed)
+	}
+	if p.MetadataLocked != nil {
+		add("metadata_locked = ?", *p.MetadataLocked&LockAll)
 	}
 	switch {
 	case p.ClearColl:

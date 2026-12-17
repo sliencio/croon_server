@@ -23,6 +23,7 @@ type workView struct {
 	CoverHash     string                 `json:"cover_hash,omitempty"`
 	Accent        *string                `json:"accent"`
 	CollectionID  *int64                 `json:"collection_id"`
+	LockedFields  int                    `json:"locked_fields"`
 	TrackCount    int                    `json:"track_count"`
 	TotalMS       int64                  `json:"total_ms"`
 	ShelfProgress *catalog.ShelfProgress `json:"shelf_progress,omitempty"`
@@ -47,8 +48,8 @@ func (s *Server) viewWork(w catalog.Work) workView {
 		ID: w.ID, SourceID: w.SourceID, Title: w.Title,
 		Author: w.Author, Narrator: w.Narrator, Summary: w.Summary,
 		ContentType: w.ContentType, CoverPath: w.CoverPath, CoverHash: w.CoverHash, Accent: w.Accent,
-		CollectionID: w.CollectionID,
-		TrackCount:   w.TrackCount, TotalMS: w.TotalMS,
+		CollectionID: w.CollectionID, LockedFields: w.MetadataLocked,
+		TrackCount: w.TrackCount, TotalMS: w.TotalMS,
 		ShelfProgress: w.ShelfProgress,
 	}
 }

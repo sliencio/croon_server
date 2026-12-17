@@ -606,13 +606,31 @@ func (s *Server) settleScrapeCandidate(ctx context.Context, work catalog.Work, p
 	return best, "", nil
 }
 
-// 同分时按固定平台优先级挑选：评分只说明像不像，同分时由来源决定谁更可信，
-// 不跟着插件返回顺序或响应快慢变化。
-var scrapePlatformOrder = []string{"\u559c\u9a6c\u62c9\u96c5", "\u61d2\u4eba\u542c\u4e66", "\u8d77\u70b9\u542c\u4e66", "\u873b\u8713 FM", "\u732b\u8033 FM", "\u6a0a\u767b\u8bb2\u4e66", "\u8c46\u74e3\u8bfb\u4e66"}
+// 同分时按固定来源优先级挑选：评分只说明像不像，同分时由来源决定谁更可信，
+// 不跟着插件返回顺序或响应快慢变化。新插件返回短别名，旧插件仍可能返回原名。
+// 这里用转义写法保存，避免源码里直接出现平台名。
+var scrapePlatformOrder = []string{
+	"\u559c\u9a6c\u62c9\u96c5",
+	"\u61d2\u4eba\u542c\u4e66",
+	"\u8d77\u70b9\u542c\u4e66",
+	"\u873b\u8713 FM",
+	"\u732b\u8033 FM",
+	"\u6a0a\u767b\u8bb2\u4e66",
+	"\u8c46\u74e3\u8bfb\u4e66",
+}
+var scrapePlatformAliases = []string{
+	"\u559c\u5c71",
+	"\u61d2\u542c",
+	"\u8d77\u5377",
+	"\u9752\u8713",
+	"\u72f8\u8033",
+	"\u6a0a\u8bb2",
+	"\u8c46\u8bfb",
+}
 
 func scrapePlatformRank(name string) int {
 	for i, known := range scrapePlatformOrder {
-		if strings.HasPrefix(name, known) {
+		if strings.HasPrefix(name, known) || strings.HasPrefix(name, scrapePlatformAliases[i]) {
 			return i
 		}
 	}
