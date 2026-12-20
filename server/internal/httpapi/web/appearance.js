@@ -8,7 +8,7 @@ function applyAppearance() {
   const light = appearancePreference === 'light' ||
     (appearancePreference === 'system' && systemAppearance.matches);
   document.documentElement.dataset.theme = light ? 'light' : 'dark';
-  document.querySelector('meta[name="theme-color"]').content = light ? '#f6f6f0' : '#0f1511';
+  document.querySelector('meta[name="theme-color"]').content = light ? '#f7f8fa' : '#191a1d';
 }
 
 try {

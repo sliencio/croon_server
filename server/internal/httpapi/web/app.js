@@ -259,6 +259,8 @@ function logout() {
   $('#now-playing')?.close();
   stopLogFollow();
   clearScrapeProgress();
+  delete $('#view-plugins').dataset.activePane;
+  delete $('#settings-content').dataset.activePane;
   history.replaceState(null, '');
   state.token = '';
   state.member = null;
@@ -3939,6 +3941,7 @@ function renderScrapeProgress() {
     } else {
       message = tr("完成 · {0}", summary);
     }
+    if (row.closest('.batch-status')) message = tr(type === 'music' ? "音乐" : "有声书") + ' · ' + message;
     if (job.automatic) message = tr("自动增量刮削") + ' · ' + message;
     if (job.skipped) message += ' · ' + tr("已跳过 {0} 项", job.skipped);
     if (label.textContent !== message) {
@@ -4114,127 +4117,195 @@ async function openBatchScrape(type, workID) {
   });
 }
 
+// 切换面板时保留未提交的表单和测试结果。更新用户/插件列表时沿用当前分组。
+function managementNav(items) {
+  return `<div class="manage-nav">${items.map(([key, label, icon]) =>
+    `<button type="button" data-pane="${key}" aria-controls="pane-${key}">${settingsIcon(icon)}${htmlText(label)}</button>`
+  ).join('')}</div>`;
+}
+
+function bindManagementNav(root, onActivate) {
+  const buttons = $$('[data-pane]', root);
+  const activate = key => {
+    root.dataset.activePane = key;
+    for (const button of buttons) {
+      const active = button.dataset.pane === key;
+      button.setAttribute('aria-pressed', String(active));
+      $('#' + button.getAttribute('aria-controls'), root).hidden = !active;
+    }
+    onActivate?.(key);
+  };
+  for (const button of buttons) button.onclick = () => activate(button.dataset.pane);
+  const previous = buttons.find(b => b.dataset.pane === root.dataset.activePane);
+  activate((previous || buttons[0]).dataset.pane);
+}
+
+function pluginRow(p) {
+  const wasm = p.kind === 'wasm';
+  const detail = wasm ? `WASM · ${Math.max(1, Math.round(p.wasm_size / 1024))} KB` : `HTTP · ${esc(p.base_url)}`;
+  const official = p.official_id
+    ? `<span class="plugin-badge" title="${htmlText("官方加密包")}">${htmlText("官方")}${p.official_version ? ' · ' + esc(p.official_version) : ''}</span>` : '';
+  const toggle = htmlText(p.enabled ? "停用" : "启用");
+  return `
+    <article class="plugin-row">
+      <div class="plugin-info">
+        <div><strong title="${esc(p.name)}">${esc(p.name)}</strong>${official}</div>
+        <div class="management-path muted" title="${detail}">${detail}</div>
+      </div>
+      <div class="plugin-controls">
+        <label class="plugin-default" title="${htmlText("默认")}">
+          <input type="radio" name="default-${p.content_type}" data-default-plugin="${p.id}"${p.scrape_default ? ' checked' : ''} aria-label="${esc(p.name)} · ${htmlText("默认")}">
+          ${settingsIcon('m12 3 2.8 5.8 6.4.9-4.6 4.5 1.1 6.4-5.7-3-5.7 3 1.1-6.4-4.6-4.5 6.4-.9z')}
+          <span>${htmlText("默认")}</span>
+        </label>
+        <button role="switch" class="plugin-switch" data-toggle-plugin="${p.id}" data-enabled="${p.enabled ? 1 : 0}"
+          aria-checked="${!!p.enabled}" aria-label="${esc(p.name)} · ${htmlText("启用")}" title="${toggle}"></button>
+        <button class="ghost icon-action" data-config-plugin="${p.id}" aria-label="${htmlText("配置")} · ${esc(p.name)}" title="${htmlText("配置")}">
+          ${settingsIcon('M4 7h6m4 0h6M4 17h9m4 0h3M10 4h4v6h-4zM13 14h4v6h-4z')}</button>
+        <details class="row-actions">
+          <summary aria-label="${htmlText("更多")} · ${esc(p.name)}" title="${htmlText("更多")}">${settingsIcon('M5 12h.1m6.9 0h.1m6.9 0h.1')}</summary>
+          <div class="row-action-menu">
+            ${p.official_id ? '' : `<label>${htmlText("适用类型")}
+              <select data-type-plugin="${p.id}" aria-label="${htmlText("插件适用类型")}">
+                <option value="audiobook"${p.content_type === 'audiobook' ? ' selected' : ''}>${htmlText("有声书")}</option>
+                <option value="music"${p.content_type === 'music' ? ' selected' : ''}>${htmlText("音乐")}</option>
+              </select></label>`}
+            ${wasm ? `<button data-replace-plugin="${p.id}">${htmlText("替换文件")}</button>` : ''}
+            <button data-del-plugin="${p.id}" class="danger">${htmlText("删除")}</button>
+          </div>
+        </details>
+      </div>
+    </article>`;
+}
+
+function pluginGroup(type, plugins) {
+  const music = type === 'music';
+  const rows = plugins.filter(p => (p.content_type || 'audiobook') === type);
+  return `<section class="manage-group">
+    <div class="manage-heading">
+      <h2>${settingsIcon(music ? 'M9 18V6l11-2v12M9 18a3 3 0 1 1-3-3h3m11 1a3 3 0 1 1-3-3h3' : 'M12 6q-4-3-10-1v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14')}
+        ${htmlText(music ? "音乐" : "有声书")} <small>${rows.length}</small></h2>
+      <button data-scrape-all="${type}" class="batch-action">${settingsIcon('m4 17 10-10 3 3L7 20zM11 10l3 3M6 3v6M3 6h6m10-4v4m-2-2h4m-2 10v6m-3-3h6')}
+        ${htmlText(music ? "一键刮削音乐" : "刮削所有书籍")}</button>
+    </div>
+    <div class="panel plugin-list">${rows.map(pluginRow).join('') || `<div class="empty">${htmlText("还没有安装插件")}</div>`}</div>
+  </section>`;
+}
+
+async function loadOfficialPlugins(root, plugins) {
+  const summary = $('[data-official-summary]', root);
+  const button = $('[data-open-official]', root);
+  const link = $('[data-official-repo]', root);
+  button.disabled = true;
+  summary.textContent = tr("加载中…");
+  const official = await api('/plugins/official').catch(() => null);
+  if (!summary.isConnected) return;
+  if (!official) {
+    summary.textContent = tr("无法读取官方插件列表");
+    button.disabled = false;
+    button.textContent = tr("重试");
+    button.onclick = () => loadOfficialPlugins(root, plugins);
+    return;
+  }
+  const installed = new Map(plugins.filter(p => p.official_id).map(p => [p.official_id, p]));
+  const entries = official.releases.flatMap(release => release.assets.map(asset => ({release, asset})));
+  const count = entries.filter(({asset}) => installed.has(asset.id)).length;
+  const repo = official.repo || 'sliencio/croon_scraper_releases';
+  summary.textContent = tr("{0} 个可用，{1} 个已安装", entries.length, count);
+  link.href = 'https://github.com/' + repo + '/releases';
+  button.disabled = false;
+  button.textContent = tr("浏览官方插件");
+  button.onclick = () => openOfficialDialog(entries, installed, repo);
+}
+
 async function loadPlugins() {
   const root = $('#view-plugins');
-  root.innerHTML = "<p class=\"empty\">" + htmlText("加载中…") + "</p>";
-
-  const [plugins, official] = await Promise.all([
-    api('/plugins'),
-    api('/plugins/official').catch(() => null),
-  ]);
-  const pluginRows = plugins.plugins.map((p) => {
-    const detail = p.kind === 'wasm'
-      ? `WASM · ${Math.max(1, Math.round(p.wasm_size / 1024))} KB`
-      : `HTTP · ${esc(p.base_url)}`;
-    const official = p.official_id
-      ? `<span class="plugin-badge" title="${htmlText("官方加密包")}">${htmlText("官方")}${p.official_version ? ` · ${htmlText(p.official_version)}` : ''}</span>`
-      : '';
-    const typeLocked = p.official_id ? ' disabled' : '';
-    return `
-      <article class="management-card">
-        <div class="management-card-main">
-          <div class="management-card-info"><strong>${esc(p.name)}</strong>${official}
-            <div class="management-path muted">${detail}</div>
-            <div class="management-meta muted">${p.enabled ? tr("已启用") : tr("已停用")}</div>
-          </div>
-          <div class="management-actions">
-            <select data-type-plugin="${p.id}"${typeLocked} aria-label="${htmlText("插件适用类型")}"><option value="audiobook"${p.content_type === 'audiobook' ? ' selected' : ''}>${htmlText("有声书")}</option><option value="music"${p.content_type === 'music' ? ' selected' : ''}>${htmlText("音乐")}</option></select>
-            <label><input type="radio" name="default-${p.content_type}" data-default-plugin="${p.id}"${p.scrape_default ? ' checked' : ''}> ${htmlText("默认")}</label>
-            <details class="row-actions"><summary>${htmlText("更多")}</summary>
-              <div class="row-action-menu">
-                <button data-toggle-plugin="${p.id}" data-enabled="${p.enabled ? 1 : 0}">${p.enabled ? tr("停用") : tr("启用")}</button>
-                <button data-config-plugin="${p.id}">${htmlText("配置")}</button>
-                ${p.kind === 'wasm' ? `<button data-replace-plugin="${p.id}">${htmlText("替换文件")}</button>` : ''}
-                <button data-del-plugin="${p.id}" class="danger">${htmlText("删除")}</button>
-              </div>
-            </details>
-          </div>
-        </div>
-      </article>`;
-  }).join('');
-
-  const officialInstalled = new Map(plugins.plugins.filter((p) => p.official_id).map((p) => [p.official_id, p]));
-  const officialRepo = (official && official.repo) || 'sliencio/croon_scraper_releases';
-  const officialEntries = official
-    ? official.releases.flatMap((release) => release.assets.map((asset) => ({release, asset})))
-    : null;
-  const officialInstalledCount = officialEntries
-    ? officialEntries.filter(({asset}) => officialInstalled.has(asset.id)).length
-    : 0;
-  const officialSummary = officialEntries
-    ? htmlText("{0} 个可用，{1} 个已安装", String(officialEntries.length), String(officialInstalledCount))
-    : htmlText("无法读取官方插件列表");
-
+  root.innerHTML = `<p class="empty">${htmlText("加载中…")}</p>`;
+  const {plugins} = await api('/plugins');
   root.innerHTML = `
-    <div class="panel">
-      <h2>${htmlText("刮削插件 {0}", (pluginHelpHTML()))}</h2>
-      <section class="scrape-name-toolbar">
-        <div class="row"><button type="button" data-scrape-name-rules>${htmlText("自定义匹配规则")}</button></div>
+    <header class="page-heading"><h1>${htmlText("刮削插件")}</h1>${pluginHelpHTML()}</header>
+    ${managementNav([
+      ['installed', "已安装", 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z'],
+      ['install', "添加插件", 'M5 12h14M12 5v14'],
+      ['rules', "规则与测试", 'M4 5h16M4 12h9M4 19h7m4-1 2 2 5-6'],
+    ])}
+    <div class="batch-status">${scrapeProgressHTML('audiobook')}${scrapeProgressHTML('music')}</div>
+    <div id="pane-installed">
+      ${pluginGroup('audiobook', plugins)}
+      ${pluginGroup('music', plugins)}
+    </div>
+    <div id="pane-install" hidden>
+      <section class="panel catalog-banner">
+        <div><h2>${htmlText("官方插件库")}</h2>
+          <span data-official-summary class="muted">${htmlText("加载中…")}</span>
+          <a data-official-repo href="https://github.com/sliencio/croon_scraper_releases/releases" target="_blank" rel="noopener">${htmlText("在 GitHub 上查看")} ↗</a>
+        </div>
+        <button data-open-official class="primary" disabled>${htmlText("浏览官方插件")}</button>
+      </section>
+      <details class="panel manage-form">
+        <summary>${htmlText("上传 WASM 插件")}</summary>
+        <div class="row plugin-upload-file">
+          <input id="new-wasm-file" type="file" accept=".wasm,.croonplugin,application/wasm" hidden>
+          <button type="button" id="wasm-drop-zone" class="plugin-drop-zone grow">
+            <span id="new-wasm-selection" class="plugin-file-selection" aria-live="polite" hidden>
+              <span id="new-wasm-file-state" class="plugin-file-state">${htmlText("已选文件")}</span>
+              <strong id="new-wasm-file-label"></strong>
+            </span>
+            <span class="plugin-drop-hint">${htmlText("拖入 .wasm 或 .croonplugin 文件即上传，或点击选择")}</span>
+          </button>
+        </div>
+        <div class="row">
+          <input id="new-wasm-name" class="grow" placeholder="${htmlText("插件名称")}" aria-label="${htmlText("插件名称")}">
+          <button id="install-wasm" class="primary">${htmlText("上传 WASM 插件")}</button>
+        </div>
+        <div class="row">
+          <input id="new-wasm-config" class="grow"
+            placeholder='${htmlText("配置（可选，JSON，如 {\"base_url\":\"https://example.com\"}）")}'>
+        </div>
+      </details>
+      <details class="panel manage-form">
+        <summary>${htmlText("添加 HTTP 插件")}</summary>
+        <div class="row">
+          <input id="new-http-name" placeholder="${htmlText("HTTP 插件名称")}" style="width:150px">
+          <input id="new-http-url" class="grow" placeholder="http://127.0.0.1:9000">
+          <input id="new-http-token" type="password" autocomplete="off" placeholder="${htmlText("Token（可选）")}" style="width:130px">
+          <button id="install-http" class="primary">${htmlText("添加 HTTP 插件")}</button>
+        </div>
+      </details>
+    </div>
+    <div id="pane-rules" hidden>
+      <section class="panel scrape-name-toolbar">
+        <div class="manage-heading"><h2>${htmlText("自定义匹配规则")}</h2>
+          <button type="button" data-scrape-name-rules>${htmlText("编辑匹配规则")}</button>
+        </div>
         <div class="scrape-name-saved" data-saved-name-rules hidden></div>
       </section>
-      <section class="scrape-probe">
-        <h3><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6M10 3v5.5L5.5 16a3 3 0 0 0 2.6 4.5h7.8a3 3 0 0 0 2.6-4.5L14 8.5V3"/><path d="M7.5 14.5h9"/></svg>${htmlText("刮削测试")}</h3>
+      <section class="panel scrape-probe">
+        <h2>${htmlText("刮削测试")}</h2>
+        <p class="muted">${htmlText("测试单本有声书的匹配结果，不会修改书籍资料。")}</p>
         <div class="row">
           <input data-scrape-probe-title class="grow" placeholder="${htmlText("书名 - 作者 - 演播（目录名）")}" aria-label="${htmlText("书名 - 作者 - 演播（目录名）")}">
-          <button type="button" data-scrape-probe-run class="primary"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m16 16 4.5 4.5"/></svg>${htmlText("测试单本")}</button>
+          <button type="button" data-scrape-probe-run class="primary">${htmlText("测试单本")}</button>
         </div>
-        <p class="muted">${htmlText("按正式刮削流程试刮一本书，不写入资料；用于和刮削测试工具逐本对比。")}</p>
-        <p class="muted"><span data-scrape-probe-rules></span> <button type="button" class="link" data-scrape-probe-edit-rules>${htmlText("编辑匹配规则")}</button></p>
+        <p class="muted" data-scrape-probe-rules></p>
         <div data-scrape-probe-result></div>
       </section>
-      <p class="muted">${htmlText("WASM 插件在服务端沙箱里执行；HTTP 插件是独立服务，实现 POST /scrape。\n        为有声书和音乐分别设置默认插件，详情页可选择其他适用插件。")}</p>
-      <div class="row"><button data-scrape-all="audiobook" class="primary">${htmlText("刮削所有书籍")}</button><button data-scrape-all="music">${htmlText("一键刮削音乐")}</button></div>
-      ${scrapeProgressHTML('audiobook')}
-      ${scrapeProgressHTML('music')}
-      <div class="management-list">${pluginRows || "<p class=\"empty\">" + htmlText("还没有安装插件") + "</p>"}</div>
-
-      <h3>${htmlText("官方插件")}</h3>
-      <article class="management-card">
-        <div class="management-card-main">
-          <div class="management-card-info">
-            <strong>${htmlText("官方插件库")}</strong>
-            <div class="management-path muted">${officialSummary}</div>
-          </div>
-          <div class="management-actions">
-            <button data-open-official class="primary"${officialEntries ? '' : ' disabled'}>${htmlText("浏览官方插件")}</button>
-          </div>
-        </div>
-      </article>
-      <p class="muted"><a href="https://github.com/${esc(officialRepo)}/releases" target="_blank" rel="noopener">${htmlText("在 GitHub 上查看")}</a></p>
-
-      <div class="row plugin-upload-file">
-        <input id="new-wasm-file" type="file" accept=".wasm,.croonplugin,application/wasm" hidden>
-        <button type="button" id="wasm-drop-zone" class="plugin-drop-zone grow">
-          <span id="new-wasm-selection" class="plugin-file-selection" aria-live="polite" hidden>
-            <span id="new-wasm-file-state" class="plugin-file-state">${htmlText("已选文件")}</span>
-            <strong id="new-wasm-file-label"></strong>
-          </span>
-          <span class="plugin-drop-hint">${htmlText("拖入 .wasm 或 .croonplugin 文件即上传，或点击选择")}</span>
-        </button>
-      </div>
-      <div class="row">
-        <input id="new-wasm-name" class="grow" placeholder="${htmlText("插件名称")}" aria-label="${htmlText("插件名称")}">
-        <button id="install-wasm" class="primary">${htmlText("上传 WASM 插件")}</button>
-      </div>
-      <div class="row">
-        <input id="new-wasm-config" class="grow"
-          placeholder='${htmlText("配置（可选，JSON，如 {\"base_url\":\"https://example.com\"}）")}'>
-      </div>
-
-      <div class="row" style="margin-top:14px">
-        <input id="new-http-name" placeholder="${htmlText("HTTP 插件名称")}" style="width:150px">
-        <input id="new-http-url" class="grow" placeholder="http://127.0.0.1:9000">
-        <input id="new-http-token" placeholder="${htmlText("Token（可选）")}" style="width:130px">
-        <button id="install-http" class="primary">${htmlText("添加 HTTP 插件")}</button>
-      </div>
     </div>
   `;
+
+  let requested = false;
+  bindManagementNav(root, key => {
+    if (key !== 'install' || requested) return;
+    requested = true;
+    void loadOfficialPlugins(root, plugins);
+  });
 
   $$('[data-type-plugin]', root).forEach(el => el.addEventListener('change', async () => {
     try { await api('/plugins/' + el.dataset.typePlugin, {method: 'PATCH', body: {content_type: el.value, scrape_default: false}}); await loadPlugins(); } catch (ex) { toast(ex.message); await loadPlugins(); }
   }));
   $$('[data-default-plugin]', root).forEach(el => el.addEventListener('change', async () => {
-    try { await api('/plugins/' + el.dataset.defaultPlugin, {method: 'PATCH', body: {scrape_default: true}}); await loadPlugins(); } catch (ex) { toast(ex.message); }
+    try { await api('/plugins/' + el.dataset.defaultPlugin, {method: 'PATCH', body: {scrape_default: true}}); } catch (ex) { toast(ex.message); }
+    await loadPlugins();
   }));
   $$('[data-scrape-all]', root).forEach(button => {
     button.onclick = () => openBatchScrape(button.dataset.scrapeAll);
@@ -4255,7 +4326,6 @@ async function loadPlugins() {
   };
   showProbeRules();
   $('[data-scrape-name-rules]', root).onclick = () => openScrapeNameRules(showSavedRules);
-  $('[data-scrape-probe-edit-rules]', root).onclick = () => $('[data-scrape-name-rules]', root).click();
   const probeRun = $('[data-scrape-probe-run]', root);
   const probeTitle = $('[data-scrape-probe-title]', root);
   const probeResult = $('[data-scrape-probe-result]', root);
@@ -4286,12 +4356,6 @@ async function loadPlugins() {
       if (!Object.hasOwn(savedNameRules, type)) showSavedRules(type, rules);
     }).catch(() => {});
   }
-  const openOfficial = $('[data-open-official]', root);
-  if (openOfficial) {
-    openOfficial.addEventListener('click', () => {
-      openOfficialDialog(officialEntries || [], officialInstalled, officialRepo);
-    });
-  }
   renderScrapeProgress();
   void refreshScrapeBatches();
 
@@ -4310,7 +4374,7 @@ async function loadPlugins() {
 
   $$('[data-config-plugin]', root).forEach((btn) => {
     btn.addEventListener('click', () => {
-      const p = plugins.plugins.find((it) => it.id === Number(btn.dataset.configPlugin));
+      const p = plugins.find((it) => it.id === Number(btn.dataset.configPlugin));
       if (p) openPluginConfig(p);
     });
   });
@@ -4411,6 +4475,7 @@ async function loadPlugins() {
     try {
       await api('/plugins/wasm', { method: 'POST', body: form });
       toast(tr("插件已安装"));
+      root.dataset.activePane = "installed";
       await loadPlugins();
     } catch (ex) {
       toast(ex.message);
@@ -4439,6 +4504,7 @@ async function loadPlugins() {
         },
       });
       toast(tr("插件已添加"));
+      root.dataset.activePane = "installed";
       await loadPlugins();
     } catch (ex) { toast(ex.message); }
   });
@@ -4480,14 +4546,17 @@ function renderAdmin({ admin, sources, members, stats, about }) {
   };
 
   const memberRows = members.members.map((m) => {
-    const access = (m.allowed_sources || []).length
+    const access = !m.admin && (m.allowed_sources || []).length
       ? tr("可访问：") + m.allowed_sources.map(sourceName).join('、')
       : tr("全部媒体源");
 
     return `
-      <div class="row">
-        <span class="grow">${esc(m.handle)} <span class="muted">${esc(m.display_name || '')}</span></span>
-        <span class="muted">${access}</span>
+      <div class="member-row">
+        <span class="member-avatar" aria-hidden="true">${esc(Array.from(m.display_name || m.handle)[0])}</span>
+        <div><strong>${esc(m.display_name || m.handle)}</strong>
+          ${m.display_name && m.display_name !== m.handle ? `<span class="muted"> · ${esc(m.handle)}</span>` : ''}
+          <div class="muted">${esc(access)}</div>
+        </div>
         <span class="muted settings-icon-label">${settingsIcon(m.admin
           ? 'M12 22C7 20 4 16 4 11V5l8-3 8 3v6c0 5-3 9-8 11zm-4-10 3 3 5-6'
           : 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-8 8v-1a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4v1')}${htmlText(m.admin ? "管理员" : "普通用户")}</span>
@@ -4498,33 +4567,71 @@ function renderAdmin({ admin, sources, members, stats, about }) {
   const version = about.version || 'dev';
 
   root.innerHTML = `
-    <section class="settings-section" aria-labelledby="settings-general">
-      <h2 id="settings-general">${htmlText("通用")}</h2>
-      <div class="panel">
-        <div class="row">
-          <label for="interface-language" class="grow">${htmlText("界面语言")}</label>
-          <select id="interface-language">
-            <option value="system"${languagePreference === 'system' ? ' selected' : ''}>${htmlText("跟随系统")}</option>
-            ${Object.entries(croonLanguageNames).map(([code, name]) =>
-              `<option value="${code}"${languagePreference === code ? ' selected' : ''}>${esc(name)}</option>`).join('')}
-          </select>
+    ${admin ? managementNav([
+      ['general', "通用", 'M4 4h16v12H4zM12 16v4m-4 0h8'],
+      ['members', "用户", 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM2 21v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2M16 4a4 4 0 0 1 0 7m2 4q4 1 4 6'],
+      ['maintenance', "运维", 'M3 4h18v6H3zM3 14h18v6H3zM7 7h.1M7 17h.1'],
+    ]) : ''}
+    <div id="pane-general">
+      <section class="settings-section" aria-labelledby="settings-general">
+        <h2 id="settings-general">${htmlText("通用")}</h2>
+        <div class="panel">
+          <div class="row">
+            <label for="interface-language" class="grow">${htmlText("界面语言")}</label>
+            <select id="interface-language">
+              <option value="system"${languagePreference === 'system' ? ' selected' : ''}>${htmlText("跟随系统")}</option>
+              ${Object.entries(croonLanguageNames).map(([code, name]) =>
+                `<option value="${code}"${languagePreference === code ? ' selected' : ''}>${esc(name)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="row">
+            <span class="grow" id="appearance-label">${htmlText("外观")}</span>
+            <div id="interface-appearance" role="radiogroup" aria-labelledby="appearance-label">
+              ${[
+                ['system', "跟随系统", 'M3 4h18v12H3zM12 16v4m-4 0h8'],
+                ['light', "浅色", 'M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zM12 1v2m0 18v2M1 12h2m18 0h2M4 4l1.5 1.5M18.5 18.5 20 20M4 20l1.5-1.5M18.5 5.5 20 4'],
+                ['dark', "深色", 'M20 15A9 9 0 0 1 9 3a9 9 0 1 0 11 12z'],
+              ].map(([value, label, icon]) => `<label>
+                <input type="radio" name="appearance" value="${value}"${appearancePreference === value ? ' checked' : ''}>
+                ${settingsIcon(icon)}${htmlText(label)}</label>`).join('')}
+            </div>
+          </div>
         </div>
-        <div class="row">
-          <label for="interface-appearance" class="grow">${htmlText("外观")}</label>
-          <select id="interface-appearance">
-            ${[['system', "跟随系统"], ['light', "浅色"], ['dark', "深色"]].map(([value, label]) =>
-              `<option value="${value}"${appearancePreference === value ? ' selected' : ''}>${htmlText(label)}</option>`).join('')}
-          </select>
+      </section>
+      ${admin ? `<section class="settings-section" aria-labelledby="settings-overview">
+        <h2 id="settings-overview">${htmlText("概况")}</h2>
+        <div class="panel">
+          <div class="kv">
+            ${settingsInfo("作品", stats.works, 'M4 5h6a2 2 0 0 1 2 2v13a3 3 0 0 0-3-3H4zm16 0h-6a2 2 0 0 0-2 2v13a3 3 0 0 1 3-3h5z')}
+            ${settingsInfo("音轨", stats.tracks, 'M4 10v4m4-7v10m4-13v16m4-14v12m4-8v4')}
+            ${settingsInfo("用户", stats.members, 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-8 8v-1a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4v1')}
+            ${settingsInfo("本地总时长", stats.local_total_ms ? fmtDur(stats.local_total_ms) : '0:00', 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Zm0-15v5l3 2')}
+            ${settingsInfo("占用", `${(stats.total_bytes / 1048576).toFixed(0)} MB`, 'M5 5h14l3 8v6H2v-6zm-3 8h20m-15 3h.01m4 0h.01')}
+          </div>
         </div>
-      </div>
-    </section>
+      </section>` : ''}
 
+      <section class="settings-section" aria-labelledby="settings-about">
+        <h2 id="settings-about">${htmlText("关于")}</h2>
+        <div class="panel about-version">
+          <div class="kv">
+            ${settingsInfo("版本", version, 'M3 4h7l10 10-6 6L3 9zm4 3h.01')}
+            ${settingsInfo("Go", about.go || '', 'm8 7-5 5 5 5m8-10 5 5-5 5m-3-12-2 14')}
+            ${settingsInfo("平台", [about.os, about.arch].filter(Boolean).join('/'), 'M3 4h18v12H3zm9 12v4m-5 0h10')}
+          </div>
+          <p class="muted">${htmlText("沐声 · 自托管有声书与音乐服务")}</p>
+        </div>
+      </section>
+    </div>
     ${admin ? `
-    <section class="settings-section" aria-labelledby="settings-users">
-      <h2 id="settings-users">${htmlText("用户")}</h2>
+    <section id="pane-members" class="settings-section" aria-labelledby="settings-users" hidden>
+      <h2 id="settings-users">${htmlText("用户")} <small>${members.members.length}</small></h2>
       <div class="panel">
         ${memberRows || "<p class=\"empty\">" + htmlText("没有用户") + "</p>"}
-        <div class="row" style="margin-top:12px">
+      </div>
+      <details class="panel manage-form">
+        <summary>${htmlText("添加用户")}</summary>
+        <div class="row">
           <input id="new-member-handle" placeholder="${htmlText("账号")}" style="width:110px">
           <input id="new-member-secret" type="password" placeholder="${htmlText("密码")}" style="width:130px">
           <input id="new-member-name" placeholder="${htmlText("显示名（可选）")}" style="width:130px">
@@ -4532,7 +4639,7 @@ function renderAdmin({ admin, sources, members, stats, about }) {
             <option value="user">${htmlText("普通用户")}</option>
             <option value="admin">${htmlText("管理员")}</option>
           </select>
-          <button id="add-member" class="primary">${htmlText("添加用户")}</button>
+          <button id="add-member" class="primary">${htmlText("添加")}</button>
         </div>
         <div style="margin-top:10px">
           <span class="muted" style="font-size:12px">${htmlText("可访问的媒体源（不选 = 全部，管理员不受限制）")}</span>
@@ -4543,58 +4650,39 @@ function renderAdmin({ admin, sources, members, stats, about }) {
               </label>`).join('') || "<span class=\"muted\">" + htmlText("还没有媒体源") + "</span>"}
           </div>
         </div>
-      </div>
+      </details>
     </section>
 
-    <section class="settings-section" aria-labelledby="settings-maintenance">
+    <section id="pane-maintenance" class="settings-section" hidden aria-labelledby="settings-maintenance">
       <h2 id="settings-maintenance">${htmlText("运维")}</h2>
       <div class="panel">
         <div class="row">
           <span class="grow muted">${htmlText("查看最近的运行日志，排查扫描、播放、WebDAV 之类的问题")}</span>
-          <button id="open-logs" class="primary">${htmlText("日志")}</button>
+          <button id="open-logs">${htmlText("日志")}</button>
         </div>
         <div class="row">
           <span class="grow muted">${htmlText("检查服务端运行环境并测试音频转码")}</span>
           <button id="open-diagnostics">${htmlText("开发者测试")}</button>
         </div>
-        <div class="row" style="margin-top:10px">
+      </div>
+      <h2>${htmlText("备份与恢复")}</h2>
+      <div class="panel backup-panel">
+        <div class="row">
           <span class="grow muted">${htmlText("备份包含数据库和配置；恢复后服务会自动重启")}</span>
           <a class="btn-like" href="admin/backup?token=${encodeURIComponent(state.token)}" download>${htmlText("下载备份")}</a>
           <button id="scheduled-backup">${htmlText("定时备份")}</button>
-          <button id="restore-backup" class="ghost">${htmlText("从备份恢复")}</button>
+          <button id="restore-backup" class="danger">${htmlText("从备份恢复")}</button>
           <input id="restore-file" type="file" accept=".gz,.tgz,.tar.gz" hidden>
         </div>
       </div>
     </section>
 
-    <section class="settings-section" aria-labelledby="settings-overview">
-      <h2 id="settings-overview">${htmlText("概况")}</h2>
-      <div class="panel">
-        <div class="kv">
-          ${settingsInfo("作品", stats.works, 'M4 5h6a2 2 0 0 1 2 2v13a3 3 0 0 0-3-3H4zm16 0h-6a2 2 0 0 0-2 2v13a3 3 0 0 1 3-3h5z')}
-          ${settingsInfo("音轨", stats.tracks, 'M4 10v4m4-7v10m4-13v16m4-14v12m4-8v4')}
-          ${settingsInfo("用户", stats.members, 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-8 8v-1a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4v1')}
-          ${settingsInfo("本地总时长", stats.local_total_ms ? fmtDur(stats.local_total_ms) : '0:00', 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Zm0-15v5l3 2')}
-          ${settingsInfo("占用", `${(stats.total_bytes / 1048576).toFixed(0)} MB`, 'M5 5h14l3 8v6H2v-6zm-3 8h20m-15 3h.01m4 0h.01')}
-        </div>
-      </div>
-    </section>` : ''}
-
-    <section class="settings-section" aria-labelledby="settings-about">
-      <h2 id="settings-about">${htmlText("关于")}</h2>
-      <div class="panel">
-        <div class="kv">
-          ${settingsInfo("版本", version, 'M3 4h7l10 10-6 6L3 9zm4 3h.01')}
-          ${settingsInfo("Go", about.go || '', 'm8 7-5 5 5 5m8-10 5 5-5 5m-3-12-2 14')}
-          ${settingsInfo("平台", [about.os, about.arch].filter(Boolean).join('/'), 'M3 4h18v12H3zm9 12v4m-5 0h10')}
-        </div>
-        <p class="muted" style="margin-top:12px">${htmlText("沐声 · 自托管有声书与音乐服务")}</p>
-      </div>
-    </section>
+    ` : ''}
   `;
 
+  if (admin) bindManagementNav(root);
   $('#interface-appearance', root).addEventListener('change', event => {
-    setAppearancePreference(event.currentTarget.value);
+    setAppearancePreference(event.target.value);
   });
   $('#interface-language', root).addEventListener('change', (event) => {
     setLanguagePreference(event.currentTarget.value);
