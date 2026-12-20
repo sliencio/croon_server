@@ -36,6 +36,7 @@ type scrapeBatchStatus struct {
 	Incremental bool   `json:"incremental"`
 	Scanning    bool   `json:"scanning,omitempty"`
 	Automatic   bool   `json:"automatic,omitempty"`
+	Cancelled   bool   `json:"cancelled,omitempty"`
 	Running     bool   `json:"running"`
 	Total       int    `json:"total"`
 	Done        int    `json:"done"`
@@ -58,6 +59,8 @@ const (
 )
 
 type scrapeBatch struct {
+	ctx    context.Context
+	cancel context.CancelFunc
 	mu     sync.Mutex
 	status scrapeBatchStatus
 	next   int
@@ -215,7 +218,7 @@ func (s *Server) startScrapeBatch(w http.ResponseWriter, r *http.Request) {
 	if req.ScanFirst {
 		writeJSON(w, http.StatusAccepted, batch.snapshot())
 		s.launchScrape(func() {
-			ctx := s.background
+			ctx := batch.ctx
 			sources, err := s.catalog.ListSources(ctx)
 			if err != nil {
 				batch.finishScan(err)
@@ -239,7 +242,7 @@ func (s *Server) startScrapeBatch(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	targets, err := s.catalog.ScrapeTargets(ctx, contentType, req.WorkID, req.incremental())
+	targets, err := s.catalog.ScrapeTargets(batch.ctx, contentType, req.WorkID, req.incremental())
 	if err != nil {
 		batch.finishScan(err)
 		writeError(w, 500, "internal_error", "could not load scrape targets")
@@ -261,7 +264,8 @@ func (s *Server) reserveScrape(status scrapeBatchStatus) *scrapeBatch {
 	}
 	status.ID = time.Now().UTC().Format(time.RFC3339Nano)
 	status.Running = true
-	batch := &scrapeBatch{status: status, active: make(map[int]string)}
+	ctx, cancel := context.WithCancel(s.background)
+	batch := &scrapeBatch{ctx: ctx, cancel: cancel, status: status, active: make(map[int]string)}
 	s.scrapeBatches[status.ContentType] = batch
 	return batch
 }
@@ -278,7 +282,8 @@ func (b *scrapeBatch) finishScan(err error) {
 	defer b.mu.Unlock()
 	b.status.Scanning = false
 	b.status.Running = false
-	if err != nil {
+	b.cancel()
+	if err != nil && !b.status.Cancelled {
 		b.status.Error = err.Error()
 	}
 }
@@ -388,7 +393,7 @@ func (s *Server) autoScrapeEnabled(ctx context.Context, sourceID int64) bool {
 func (b *scrapeBatch) claim(total int) (int, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.next >= total {
+	if b.status.Cancelled || b.next >= total {
 		return 0, false
 	}
 	index := b.next
@@ -398,7 +403,8 @@ func (b *scrapeBatch) claim(total int) (int, bool) {
 }
 
 func (s *Server) runScrapeBatch(batch *scrapeBatch, targets []catalog.ScrapeTarget, providers []catalog.Plugin, options scrapeOptions, parallel int) {
-	ctx := s.background
+	ctx := batch.ctx
+	defer batch.cancel()
 	status := batch.snapshot()
 	failures := make([]*catalog.ScrapeFailure, len(targets))
 	var workers sync.WaitGroup
@@ -458,10 +464,13 @@ func (s *Server) runScrapeBatch(batch *scrapeBatch, targets []catalog.ScrapeTarg
 	defer batch.mu.Unlock()
 	clear(batch.active)
 	status = batch.status
-	if ctx.Err() != nil && status.Done < status.Total {
+	if !status.Cancelled && ctx.Err() != nil && status.Done < status.Total {
 		status.Error = "服务端停止，批量刮削中断"
 	}
 	message := "批量刮削结束 · 失败列表"
+	if status.Cancelled {
+		message = "批量刮削已取消"
+	}
 	logger := s.logger.Info
 	if len(failedItems) > 0 || status.Error != "" {
 		logger = s.logger.Warn
@@ -671,4 +680,23 @@ func normalizeScrapeScore(s string) string {
 
 func similarScrapeCredit(a, b string) bool {
 	return a != "" && b != "" && (strings.Contains(a, b) || strings.Contains(b, a))
+}
+
+func (s *Server) cancelScrapeBatch(w http.ResponseWriter, r *http.Request) {
+	s.scrapeMu.Lock()
+	defer s.scrapeMu.Unlock()
+	for _, b := range s.scrapeBatches {
+		if b.snapshot().ID != r.PathValue("batch") {
+			continue
+		}
+		b.mu.Lock()
+		if b.status.Running {
+			b.status.Cancelled = true
+			b.cancel()
+		}
+		b.mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	writeError(w, 404, "not_found", "scrape batch not found")
 }

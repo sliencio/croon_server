@@ -101,6 +101,8 @@ func TestScrapeBatchRetriesPersistedFailuresByTypeAndAlbum(t *testing.T) {
 	h.server = newServer()
 
 	type status struct {
+		ID          string
+		Cancelled   bool
 		ContentType string `json:"content_type"`
 		Running     bool
 		Total       int
@@ -168,7 +170,21 @@ func TestScrapeBatchRetriesPersistedFailuresByTypeAndAlbum(t *testing.T) {
 		t.Fatalf("invalid final failure list: %s", logText)
 	}
 
+	// 取消正在等待插件的批次，不能把中断记入失败清单，随后可重启。
+	batches := decode[struct{ Batches []status }](t, h.doJSON(t, "GET", "/scrape/batch", nil, token))
+	for _, job := range batches.Batches {
+		if job.ContentType != "audiobook" {
+			continue
+		}
+		if r := h.doJSON(t, "DELETE", "/scrape/batch/"+job.ID, nil, token); r.StatusCode != 204 {
+			t.Fatal(r.StatusCode)
+		}
+	}
+	if job := wait("audiobook"); !job.Cancelled || job.Done != 0 || job.Error != "" || len(failures("audiobook")) != 0 {
+		t.Fatalf("cancelled batch: %+v", job)
+	}
 	releaseBooks()
+	start(request("audiobook", books.ID, false, 0))
 	if job := wait("audiobook"); job.Done != 1 || job.Missed != 1 || job.Error != "" {
 		t.Fatalf("audiobook batch: %+v", job)
 	}

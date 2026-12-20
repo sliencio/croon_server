@@ -187,7 +187,11 @@
     <h3 id="book-speed-heading">倍速</h3>
     <div class="form-grid">
       <label><span id="book-speed-label"></span><input id="book-speed" type="range" min="0.5" max="3" step="0.01"></label>
-      <label><span id="book-speed-custom-label"></span><input id="book-speed-custom" type="number" min="0.5" step="any" inputmode="decimal" required></label>
+      <label><span id="book-speed-custom-label"></span><input id="book-speed-custom" type="number" max="16" min="0.5" step="any" inputmode="decimal" required></label>
+      <label><span id="book-intro-label"></span><input id="book-intro" type="number" min="0" max="9999" required></label>
+      <label><span id="book-outro-label"></span><input id="book-outro" type="number" min="0" max="9999" required></label>
+      <label><span id="book-rewind-label"></span><input id="book-rewind" type="number" min="1" max="9999" required></label>
+      <label><span id="book-forward-label"></span><input id="book-forward" type="number" min="1" max="9999" required></label>
     </div>
     <div class="scrape-footer">
       <button value="cancel" id="book-speed-cancel" formnovalidate>取消</button>

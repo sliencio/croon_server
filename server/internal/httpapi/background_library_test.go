@@ -369,3 +369,28 @@ func TestWebDAVIncrementalReplacement(t *testing.T) {
 	check("Mon, 14 Dec 2026 00:00:00 GMT", 0)
 	check("Mon, 14 Dec 2026 00:01:00 GMT", 1)
 }
+
+func TestCancelScrapeStopsWorkersAndProtectsNextBatch(t *testing.T) {
+	s := Server{background: context.Background(), scrapeBatches: make(map[string]*scrapeBatch)}
+	status := scrapeBatchStatus{ContentType: "audiobook"}
+	b := s.reserveScrape(status)
+	cancel := func(id string) int {
+		r := httptest.NewRequest("DELETE", "/", nil)
+		r.SetPathValue("batch", id)
+		w := httptest.NewRecorder()
+		s.cancelScrapeBatch(w, r)
+		return w.Code
+	}
+	if cancel(b.status.ID) != 204 || b.ctx.Err() == nil || !b.snapshot().Cancelled {
+		t.Fatal(b.snapshot())
+	}
+	if _, ok := b.claim(2); ok || s.reserveScrape(status) != nil {
+		t.Fatal("cancelled batch must drain first")
+	}
+	b.finishScan(context.Canceled)
+	next := s.reserveScrape(status)
+	defer next.finishScan(nil)
+	if cancel(b.status.ID) != 404 || next.ctx.Err() != nil {
+		t.Fatal("stale cancellation")
+	}
+}

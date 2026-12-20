@@ -78,6 +78,10 @@ func TestNarratorInTitleTail(t *testing.T) {
 }
 
 func TestScrapeBatchPicksUnsignedEdition(t *testing.T) {
+	cover := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("\x89PNG\r\n\x1a\n"))
+	}))
+	defer cover.Close()
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var query plugin.Query
 		if err := json.NewDecoder(r.Body).Decode(&query); err != nil || query.Title != "道士不好惹" || query.Narrator != "嘉伟" {
@@ -85,7 +89,7 @@ func TestScrapeBatchPicksUnsignedEdition(t *testing.T) {
 		}
 		// 插件不给演播字段，只有一部简介提到主持人。
 		_ = json.NewEncoder(w).Encode(map[string]any{"candidates": []plugin.Candidate{
-			{Title: "道士不好惹|多人版|风水秘术", Summary: "新人新作，欢迎收听。", CoverURL: "https://example.test/a.jpg"},
+			{Title: "道士不好惹|多人版|风水秘术", Summary: "新人新作，欢迎收听。", CoverURL: cover.URL + "/a.png"},
 			{Title: "道士不好惹|古井观传奇", Summary: "嘉伟老师于2021年离世，存留音频至1677集。"},
 			{Title: "道士不好惹|悬疑灵异|都市幽默"},
 		}})

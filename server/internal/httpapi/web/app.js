@@ -2266,7 +2266,10 @@ function renderDetailTracks(detail) {
         <button id="mark-read">${htmlText("标记已读")}</button>
         <button id="mark-unread">${htmlText("取消已读")}</button>
         <button id="select-all-chapters" class="ghost">${htmlText("全选")}</button>
-      ` : `${music ? '' : `<button id="mark-read-through" class="ghost chapter-tool">${settingsIcon('M4 6h13M4 11h11M4 16h5m3 0 3 3 5-6')}<span>${htmlText("按集数标记已读")}</span></button>`}<span class="muted">${music ? htmlText("{0} 首歌曲", state.tracks.length) : htmlText("{0} 章已读", `${state.readMarks.size} / ${state.tracks.length}`)}</span>`}
+        ${music ? '' : `<button id="mark-read-through" class="ghost">${htmlText("按集数标记已读")}</button>
+          <button id="all-read">${htmlText("全部已读")}</button>
+          <button id="all-unread">${htmlText("全部未读")}</button>`}
+      ` : `<span class="muted">${music ? htmlText("{0} 首歌曲", state.tracks.length) : htmlText("{0} 章已读", `${state.readMarks.size} / ${state.tracks.length}`)}</span>`}
     </div>`;
 
   const root = $('#detail-tracks');
@@ -2339,6 +2342,24 @@ function bindChapterBar(root, detail) {
     });
   });
 
+  for (const read of [true, false]) {
+    const button = $(read ? '#all-read' : '#all-unread', root);
+    if (!button) continue;
+    button.onclick = async () => {
+      const marks = state.readMarks;
+      const buttons = $$('.chapter-bar button', root);
+      buttons.forEach(b => b.disabled = true);
+      try {
+        const result = await api(`/works/${detail.work.id}/read-marks`, {method: read ? 'PUT' : 'DELETE'});
+        if (state.readMarks !== marks || state.view !== 'detail') return;
+        state.readMarks = new Set(result.track_ids);
+        const badge = $('#view-detail .book-read-badge');
+        if (badge) badge.hidden = !detailBookIsRead(detail.work);
+        renderDetailTracks(detail);
+      } catch (error) { toast(error.message); }
+      finally { buttons.forEach(b => b.disabled = false); }
+    };
+  }
   const markRead = $('#mark-read', root);
   if (markRead) markRead.addEventListener('click', () => setChaptersRead(detail, true));
 
@@ -2604,6 +2625,22 @@ async function startPlayback(index, offsetMs, fromPlayer = false, suppliedSource
     await savePosition();
   }
   if (request !== playbackRequest) return false;
+  if (!fromPlayer && source.work.content_type === 'audiobook') {
+    let settings;
+    try {
+      settings = await api('/works/' + source.work.id + '/playback-settings', {signal: AbortSignal.timeout?.(3000)});
+    } catch (_) { /* 网络不可用时沿用当前书籍的设置。 */ }
+    if (request !== playbackRequest) return false;
+    if (settings || state.playback?.work.id !== source.work.id) {
+      bookSpeed = settings?.speed ?? 1;
+      bookSpeedMax = Math.max(bookSpeedMax, bookSpeed);
+      bookIntro = settings?.intro ?? 0;
+      bookOutro = settings?.outro ?? 0;
+      bookRewind = settings?.rewind ?? 30;
+      bookForward = settings?.forward ?? 30;
+      syncSpeedButtons();
+    }
+  }
   if (sleepTimer?.bookID && (sleepTimer.bookID !== source.work.id || source.work.content_type !== 'audiobook')) clearSleepTimer();
   const previewMetadata = pendingPresentation?.musicMetadata;
   clearPendingPlayback();
@@ -2665,9 +2702,13 @@ function loadTrackSource(track, resumeAt, transcoded) {
 
   audio.src = url;
 
-  audio.onloadedmetadata = resumeAt > 0 ? () => {
+  audio.onloadedmetadata = () => {
+    if (state.playback?.work.content_type === 'audiobook' && audio.duration > bookIntro + bookOutro) {
+      resumeAt = Math.max(resumeAt, bookIntro);
+    }
+    if (!resumeAt) return;
     try { audio.currentTime = resumeAt; } catch (_) { /* 元数据没好就先算了 */ }
-  } : null;
+  };
 
   audio.play().catch(error => {
     if (error.name === 'NotAllowedError' && !pendingPlayback) setPlayerLoading(false);
@@ -2801,8 +2842,8 @@ async function movePlayback(direction, automatic = false) {
 }
 $('#p-prev').addEventListener('click', () => movePlayback(-1));
 $('#p-next').addEventListener('click', () => movePlayback(1));
-$('#p-back15').addEventListener('click', () => { if (!pendingPlayback) audio.currentTime = Math.max(0, audio.currentTime - 15); });
-$('#p-forward15').addEventListener('click', () => { if (!pendingPlayback) audio.currentTime = Math.min(audio.duration || Infinity, audio.currentTime + 15); });
+$('#p-back15').addEventListener('click', () => { if (!pendingPlayback) audio.currentTime = Math.max(0, audio.currentTime - bookRewind); });
+$('#p-forward15').addEventListener('click', () => { if (!pendingPlayback) audio.currentTime = Math.min(audio.duration || Infinity, audio.currentTime + bookForward); });
 const playbackModes = ['sequence', 'single', 'shuffle'];
 try {
   const savedMode = localStorage.getItem('croon.playMode');
@@ -2875,6 +2916,11 @@ audio.addEventListener('timeupdate', () => {
   if (pendingPlayback || state.seeking) return;
   const dur = audio.duration || 0;
   if (!dur) return;
+  if (Number.isFinite(dur) && !audio.paused && !audio.ended && state.playback?.work.content_type === 'audiobook' &&
+      bookOutro && dur > bookIntro + bookOutro && audio.currentTime >= dur - bookOutro && audio.currentTime < dur) {
+    audio.currentTime = dur;
+    return;
+  }
   $('#p-cur').textContent = fmtDur(audio.currentTime * 1000);
   $('#p-dur').textContent = fmtDur(dur * 1000);
   setSeekValue(Math.round((audio.currentTime / dur) * 1000));
@@ -3026,14 +3072,20 @@ const speedDialog = $('#book-speed-dialog');
 const speedInput = $('#book-speed');
 const customSpeed = $('#book-speed-custom');
 let bookSpeedMax = 3;
-let bookSpeed = 1;
+let bookSpeed = 1, bookIntro = 0, bookOutro = 0, bookRewind = 30, bookForward = 30;
 try {
   const maximum = Number(localStorage.getItem('croon.bookSpeedMax'));
-  if (Number.isFinite(maximum) && maximum >= 1) bookSpeedMax = maximum;
-  bookSpeed = Math.max(.5, Math.min(bookSpeedMax, Number(localStorage.getItem('croon.bookSpeed')) || 1));
+  if (Number.isFinite(maximum) && maximum >= 1) bookSpeedMax = Math.min(maximum, 16);
 } catch (_) { /* Browser storage is optional. */ }
 
 function syncSpeedButtons() {
+  for (const [id, seconds, label] of [['p-back15', bookRewind, "后退 {0} 秒"], ['p-forward15', bookForward, "前进 {0} 秒"]]) {
+    for (const button of $$('#' + id + ', [data-player-control="' + id + '"]')) {
+      button.textContent = id === 'p-back15' ? '↶ ' + seconds : seconds + ' ↷';
+      button.title = tr(label, seconds);
+      button.setAttribute('aria-label', button.title);
+    }
+  }
   for (const button of [$('#p-rate'), $('#now-rate')]) {
     button.textContent = `${bookSpeed}×`;
     button.setAttribute('aria-label', tr("倍速"));
@@ -3048,9 +3100,18 @@ function syncSpeedInputs() {
 }
 
 function openBookSpeed() {
+  speedDialog.dataset.book = state.playback?.work.id;
+  $('#book-rewind').value = bookRewind;
+  $('#book-forward').value = bookForward;
+  $('#book-rewind-label').textContent = tr("后退（秒）");
+  $('#book-forward-label').textContent = tr("前进（秒）");
+  $('#book-intro').value = bookIntro;
+  $('#book-outro').value = bookOutro;
+  $('#book-intro-label').textContent = tr("跳过片头（秒）");
+  $('#book-outro-label').textContent = tr("跳过片尾（秒）");
   customSpeed.value = bookSpeed;
   $('#book-speed-custom-label').textContent = tr("倍速");
-  $('#book-speed-heading').textContent = tr("倍速");
+  $('#book-speed-heading').textContent = tr("播放设置");
   $('#book-speed-cancel').textContent = tr("取消");
   $('#book-speed-save').textContent = tr("保存");
   syncSpeedInputs();
@@ -3066,7 +3127,8 @@ speedInput.oninput = () => {
 };
 customSpeed.oninput = syncSpeedInputs;
 speedDialog.addEventListener('close', () => {
-  if (speedDialog.returnValue !== 'save') return;
+  if (speedDialog.returnValue !== 'save' || state.playback?.work.content_type !== 'audiobook' ||
+      speedDialog.dataset.book !== String(state.playback.work.id)) return;
   const value = customSpeed.valueAsNumber;
   if (!Number.isFinite(value) || value < .5) return;
   try {
@@ -3078,12 +3140,25 @@ speedDialog.addEventListener('close', () => {
     toast(error.message);
     return;
   }
+  const intro = $('#book-intro').valueAsNumber, outro = $('#book-outro').valueAsNumber;
+  const body = {};
+  const rewind = $('#book-rewind').valueAsNumber, forward = $('#book-forward').valueAsNumber;
+  if (rewind !== bookRewind) body.rewind = rewind;
+  if (forward !== bookForward) body.forward = forward;
+  if (value !== bookSpeed) body.speed = value;
+  if (intro !== bookIntro) body.intro = intro;
+  if (outro !== bookOutro) body.outro = outro;
+  if (!Object.keys(body).length) return;
+  api('/works/' + state.playback.work.id + '/playback-settings', {method: 'PUT', body}).catch(error => toast(error.message));
+  bookRewind = rewind;
+  bookForward = forward;
+  bookIntro = intro;
+  bookOutro = outro;
   bookSpeed = value;
   bookSpeedMax = Math.max(bookSpeedMax, value);
   syncSpeedButtons();
   try {
     localStorage.setItem('croon.bookSpeedMax', bookSpeedMax);
-    localStorage.setItem('croon.bookSpeed', bookSpeed);
   } catch (_) { /* Browser storage is optional. */ }
 });
 syncSpeedButtons();
@@ -3819,7 +3894,7 @@ let scrapeRefreshID = 0;
 
 function scrapeProgressHTML(type, workID = '') {
   return '<div class="scrape-progress" data-scrape-progress="' + type + '" data-scrape-work="' + workID + '" hidden>'
-    + '<progress aria-label="' + htmlText("刮削进度") + '"></progress><span role="status"></span></div>';
+    + '<progress aria-label="' + htmlText("刮削进度") + '"></progress><span role="status"></span><button type="button" class="ghost"></button></div>';
 }
 
 function renderScrapeProgress() {
@@ -3834,7 +3909,20 @@ function renderScrapeProgress() {
     bar.value = job.done;
     const summary = tr("成功 {0} · 未匹配 {1} · 失败 {2}", job.matched, job.missed, job.failed);
     let message;
-    if (job.running) {
+    const cancel = $('button', row);
+    cancel.hidden = !job.running || job.cancelled || job.automatic;
+    cancel.textContent = tr("取消刮削");
+    cancel.disabled = false;
+    cancel.onclick = async () => {
+      cancel.disabled = true;
+      try {
+        await api('/scrape/batch/' + encodeURIComponent(job.id), {method: 'DELETE'});
+        await refreshScrapeBatches();
+      } catch (error) { toast(error.message); cancel.disabled = false; }
+    };
+    if (job.cancelled) {
+      message = tr(job.running ? "正在取消刮削…" : "刮削已取消") + ' · ' + summary;
+    } else if (job.running) {
       if (job.scanning) {
         message = tr("正在同步媒体库…");
       } else if (!job.current) {

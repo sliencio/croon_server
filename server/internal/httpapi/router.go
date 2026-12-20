@@ -213,6 +213,12 @@ func New(opts Options) http.Handler {
 	mux.HandleFunc("DELETE /bookmarks/{id}", s.requireAuth(s.deleteBookmark))
 
 	// --- 已读标记 ---
+	for _, method := range []string{"GET", "PUT"} {
+		mux.HandleFunc(method+" /works/{id}/playback-settings", s.requireAuth(s.bookPlayback))
+	}
+	for _, method := range []string{"PUT", "DELETE"} {
+		mux.HandleFunc(method+" /works/{id}/read-marks", s.requireAuth(s.markWholeBook))
+	}
 	mux.HandleFunc("GET /works/{id}/read-marks", s.requireAuth(s.listReadMarks))
 	mux.HandleFunc("PUT /works/{id}/read-marks/{track}", s.requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		s.setReadMark(w, r, true)
@@ -302,6 +308,7 @@ func New(opts Options) http.Handler {
 
 	// --- 插件与刮削 ---
 	mux.HandleFunc("GET /scrape/failures", s.requireAuth(requireAdmin(s.listScrapeFailures)))
+	mux.HandleFunc("DELETE /scrape/batch/{batch}", s.requireAuth(requireAdmin(s.cancelScrapeBatch)))
 	mux.HandleFunc("GET /scrape/batch", s.requireAuth(requireAdmin(s.scrapeBatchStatus)))
 	mux.HandleFunc("POST /scrape/batch", s.requireAuth(requireAdmin(s.startScrapeBatch)))
 	mux.HandleFunc("GET /plugins", s.requireAuth(requireAdmin(s.listPlugins)))

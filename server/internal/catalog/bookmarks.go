@@ -125,3 +125,13 @@ func (r *Repo) ListReadTracks(ctx context.Context, memberID, workID int64) ([]in
 }
 
 var errNoTrack = errors.New("track not found")
+
+func (r *Repo) SetBookRead(ctx context.Context, memberID, workID int64, read bool) error {
+	if read {
+		_, err := r.db.ExecContext(ctx, `INSERT INTO read_marks(member_id,track_id,read_at)
+ SELECT ?,id,? FROM tracks WHERE work_id=? ON CONFLICT(member_id,track_id) DO NOTHING`, memberID, nowISO(), workID)
+		return err
+	}
+	_, err := r.db.ExecContext(ctx, `DELETE FROM read_marks WHERE member_id=? AND track_id IN (SELECT id FROM tracks WHERE work_id=?)`, memberID, workID)
+	return err
+}
