@@ -8,6 +8,10 @@ on:
       version:
         description: '版本号（可不带 v）。留空则为 0.0.0-dev'
         required: false
+      sign_only:
+        description: '仅生成飞牛签名包供手动下载（仅 main，不上传商店或发布）'
+        type: boolean
+        default: false
       store:
         description: '上传飞牛开发者中心（仅 main，请填写正式版本号）'
         type: boolean
@@ -47,6 +51,14 @@ jobs:
         with:
           go-version-file: server/go.mod
           cache-dependency-path: server/go.sum
+
+      - name: 检查仅签名参数
+        if: inputs.sign_only
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          PUBLISH: ${{ inputs.release || inputs.store }}
+        run: |
+          [[ "$GITHUB_REF" == refs/heads/main && "$PUBLISH" != true && "$INPUT_VERSION" =~ ^v?[0-9]+(\.[0-9]+){2,3}$ ]]
 
       - name: Resolve version
         env:
@@ -175,7 +187,7 @@ jobs:
         id: source
         if: >-
           (github.event_name == 'push' && vars.FNOS_STORE_AUTO == 'true') ||
-          (github.event_name == 'workflow_dispatch' && inputs.store && github.ref == 'refs/heads/main')
+          (github.event_name == 'workflow_dispatch' && (inputs.sign_only || inputs.store) && github.ref == 'refs/heads/main')
         run: |
           set -euo pipefail
           tar -cf "${{ matrix.suffix }}.tar" -C packaging/fpk .
@@ -217,7 +229,7 @@ jobs:
 
       - name: Publish .fpk
         # Tag 推送时自动发布；手动触发需要勾选 release 输入。
-        if: startsWith(github.ref, 'refs/tags/v') || inputs.release
+        if: ${{ !inputs.sign_only && (startsWith(github.ref, 'refs/tags/v') || inputs.release) }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -244,7 +256,7 @@ jobs:
     needs: package
     if: >-
       (github.event_name == 'push' && vars.FNOS_STORE_AUTO == 'true') ||
-      (github.event_name == 'workflow_dispatch' && inputs.store && github.ref == 'refs/heads/main')
+      (github.event_name == 'workflow_dispatch' && (inputs.sign_only || inputs.store) && github.ref == 'refs/heads/main')
     environment: fnos-store
     runs-on: ${{ vars.FNOS_LOCAL_SIGNING == 'true' && 'fnos-signing' || 'ubuntu-latest' }}
     permissions:
@@ -320,6 +332,7 @@ jobs:
           path: signed/*.fpk
           if-no-files-found: error
       - name: 上传两个架构至同一批次，等待解析，不自动送审
+        if: github.event_name == 'push' || (inputs.store && !inputs.sign_only)
         env:
           FNOS_APP_ID: ${{ vars.FNOS_APP_ID }}
           FNOS_COOKIE: ${{ secrets.FNOS_COOKIE }}

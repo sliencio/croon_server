@@ -31,6 +31,10 @@ x86 和 ARM 安装包共用 `packaging/fpk/manifest`，统一网关要求 fnOS 1
 Set-Clipboard -Value ' '
 ```
 
+## 仅签名，手动上传
+
+在 main 手动运行 FPK，填写版本号，只勾选「仅生成飞牛签名包供手动下载」。下载本次运行中的 `fnos-signed-版本号`，解压后将两个 .fpk 文件手动上传到同一批次。此模式不会上传商店或创建 GitHub Release。
+
 ## 发布
 
 先在 main 手动运行 FPK，填写未使用的正式版本号，如 `0.2.8`，勾选商店上传。无需勾选 GitHub Release。确认双架构解析成功后，可将仓库变量 `FNOS_STORE_AUTO` 设为 `true`，此后推送新的 v* 正式版本标签自动触发。不要重复上传同一版本。手动测试与后续标签应使用不同的版本号。
