@@ -3,6 +3,10 @@ package main
 import (
 	"io"
 	"log/slog"
+	"net"
+	"time"
+
+	"croon/server/internal/config"
 	"testing"
 )
 
@@ -39,5 +43,39 @@ func TestResolveJWTSecretGeneratesEphemeral(t *testing.T) {
 	}
 	if len(first) != 32 || string(first) == string(second) {
 		t.Fatalf("应当每次生成 32 字节随机密钥，实际第一次 %d 字节", len(first))
+	}
+}
+
+func TestDefaultHTTPListenerIPv4Only(t *testing.T) {
+	t.Setenv("CROON_ADDR", "")
+	addr := config.FromEnv().Addr
+	if addr != "0.0.0.0:4966" {
+		t.Fatalf("unexpected default address %q", addr)
+	}
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bind := range []string{net.JoinHostPort(host, "0"), ":0"} {
+		t.Run(bind, func(t *testing.T) {
+			ln, err := listenHTTP(bind)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ln.Close()
+			ip, port, err := net.SplitHostPort(ln.Addr().String())
+			if err != nil || ip != "0.0.0.0" {
+				t.Fatalf("expected IPv4 wildcard, got %v", ln.Addr())
+			}
+			conn, err := net.DialTimeout("tcp4", net.JoinHostPort("127.0.0.1", port), time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			conn.Close()
+			if v6, err := net.DialTimeout("tcp6", net.JoinHostPort("::1", port), time.Second); err == nil {
+				v6.Close()
+				t.Fatal("unexpected IPv6 connection to default HTTP listener")
+			}
+		})
 	}
 }

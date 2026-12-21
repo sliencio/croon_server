@@ -168,10 +168,15 @@ func main() {
 		// 注意：不设 WriteTimeout —— 音频流是长连接，写超时会掐断播放。
 	}
 
+	tcpListener, err := listenHTTP(cfg.Addr)
+	if err != nil {
+		logger.Error("listen TCP", "addr", cfg.Addr, "err", err)
+		os.Exit(1)
+	}
 	errCh := make(chan error, 1)
 	go func() {
-		logger.Info("server listening", "addr", cfg.Addr, "data_dir", cfg.DataDir)
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		logger.Info("server listening", "addr", tcpListener.Addr().String(), "data_dir", cfg.DataDir)
+		if err := srv.Serve(tcpListener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}
 	}()
@@ -226,6 +231,19 @@ func main() {
 	stopDispatch()
 	apiWorkers.Wait()
 	scan.Wait()
+}
+
+// Go 的 tcp 通配监听可能把 0.0.0.0 扩展为双栈。默认端口和仅指定端口时都只监听 IPv4。
+func listenHTTP(addr string) (net.Listener, error) {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	network := "tcp"
+	if host == "" || net.ParseIP(host).To4() != nil {
+		network = "tcp4"
+	}
+	return net.Listen(network, addr)
 }
 
 // restoreArchive 把备份归档解到数据目录。要求服务已停止，否则会和正在写的库冲突。

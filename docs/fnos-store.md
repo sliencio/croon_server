@@ -4,6 +4,12 @@
 
 商店、GitHub 和本地构建统一使用 `croon-server`，沿用原版应用数据目录。不同包名的数据互相独立，不会自动迁移。
 
+## 网关与端口
+
+x86 和 ARM 安装包共用 `packaging/fpk/manifest`，统一网关要求 fnOS 1.1.3100 或更高版本。桌面入口通过 Unix Socket 转发，客户端直连端口（默认 4966/TCP）仅监听 IPv4。请使用防火墙将直连端口限制在可信网络内。
+
+如曾在应用数据目录的 `croon.env` 手动设置 `CROON_ADDR`，升级后仍会使用该值。绑定 `[::]` 可能直接向公网 IPv6 暴露服务。删除该覆盖项并重启应用即可恢复默认设置。
+
 ## 一次性准备
 
 1. 在[开发者中心](https://developer.fnnas.com/console/apps)创建包名为 `croon-server` 的应用，记下应用记录 ID。已有同名应用可直接沿用。若原登记包名不同，请先核对后台登记及 `FNOS_APP_ID`，再运行只读检查。确认仓库的 `CROON_UNPACKER_TAG` 和 `CROON_UNPACKER_REPO` 已配置。
