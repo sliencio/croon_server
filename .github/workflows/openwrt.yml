@@ -6,6 +6,10 @@ on:
     tags: ['v[0-9]+.[0-9]+.[0-9]+']
   workflow_dispatch:
     inputs:
+      package_version:
+        description: 仅打包到 Actions 产物，不发布（填写 x.y.z）
+        type: string
+        required: false
       release_tag:
         description: 已有 Release 标签，填写后覆盖该版本的 OpenWrt 安装包
         type: string
@@ -77,10 +81,12 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
           ARCH: ${{ matrix.arch }}
           FORMAT: ${{ matrix.format }}
+          PACKAGE_VERSION: ${{ inputs.package_version }}
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
-          version=0.0.0
+          version=${PACKAGE_VERSION:-0.0.0}
+          [[ -z "$PACKAGE_VERSION" || -z "$RELEASE_TAG" ]]
           if [[ -n "$RELEASE_TAG" ]]; then
             [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
             version=${RELEASE_TAG#v}
@@ -109,6 +115,13 @@ jobs:
           bash scripts/package_openwrt.sh "$RUNNER_TEMP/openwrt-sdk" "$binary" "$version" "$RUNNER_TEMP/openwrt-package"
           mkdir -p dist
           mv "$RUNNER_TEMP/openwrt-package/"*."$FORMAT" "dist/croon-server_${version}_openwrt-${OPENWRT%.*}_$ARCH.$FORMAT"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: inputs.package_version != ''
+        with:
+          name: openwrt-${{ inputs.package_version }}-${{ matrix.openwrt }}-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
 
       - name: Upload OpenWrt packages
         if: (github.event_name == 'push' && github.ref_type == 'tag') || inputs.release_tag != ''
