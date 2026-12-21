@@ -1,0 +1,39 @@
+name: GitHub 与 Docker 正式发布
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 正式版本号（x.y.z，不上传飞牛商店）
+        type: string
+        required: true
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: 从更新记录创建正式版本并触发各平台发布
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="v$VERSION"
+          awk -v v="$VERSION" '/^## / { if (found) exit; found=($2==v); next } found {print}' CHANGELOG.md > notes.md
+          grep -q '^- ' notes.md
+          # GITHUB_TOKEN 创建的标签不会触发 push 工作流。显式派发到同一标签，关闭商店上传。
+          gh release create "$tag" --target "$GITHUB_SHA" --title "$tag" --notes-file notes.md --latest
+          failed=0
+          gh workflow run docker.yml --ref "$tag" -f release_tag="$tag" || failed=1
+          gh workflow run openwrt.yml --ref "$tag" -f release_tag="$tag" || failed=1
+          gh workflow run fpk.yml --ref "$tag" -f release=true -f store=false -f sign_only=false || failed=1
+          exit "$failed"

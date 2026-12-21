@@ -229,7 +229,11 @@ jobs:
             "$image@$(cat amd64.digest)" "$image@$(cat arm64.digest)"
 
   export:
-    if: github.event_name == 'workflow_dispatch' && inputs.export_version != '' && inputs.package_version == ''
+    needs: publish
+    if: >-
+      !cancelled() && github.event_name == 'workflow_dispatch' && inputs.package_version == '' &&
+      (inputs.export_version != '' ||
+       (needs.publish.result == 'success' && inputs.release_tag != '' && github.ref_type == 'tag' && github.ref_name == inputs.release_tag))
     strategy:
       fail-fast: false
       matrix:
@@ -254,7 +258,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ inputs.export_version }}
+          TAG: ${{ inputs.export_version || inputs.release_tag }}
           ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
