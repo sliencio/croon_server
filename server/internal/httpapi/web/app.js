@@ -22,6 +22,7 @@ const state = {
   editMode: false,
   selected: new Set(),
   current: null,
+  currentDetail: null,
   tracks: [],
   readMarks: new Set(),
   chapterEdit: false,
@@ -266,6 +267,7 @@ function logout() {
   state.member = null;
   homeSelections.clear();
   state.current = null;
+  state.currentDetail = null;
   state.tracks = [];
   state.playback = null;
   state.playQueue = null;
@@ -1923,6 +1925,7 @@ async function openWork(id, savedShelfRoute) {
     if (request !== workDetailRequest || !sameRoute(route, currentRoute)) return false;
     const collections = collectionData?.collections ?? [];
     state.current = detail.work;
+    state.currentDetail = detail;
     state.position = detail.position;
     state.tracks = tracks;
     state.readMarks = new Set(readData.track_ids || []);
@@ -2947,17 +2950,35 @@ $('#p-seek').addEventListener('change', () => {
   savePosition();
 });
 
+// 切章会改写播放索引，先记录刚听完的章节，再独立保存续播位置。
+async function markCompletedChapter(work, track) {
+  if (work.content_type !== 'audiobook' || !track) return;
+  try {
+    await api(`/works/${work.id}/read-marks/${track.id}`, { method: 'PUT' });
+  } catch (_) {
+    toast(tr("{0} 章更新失败", 1));
+    return;
+  }
+  if (state.current?.id !== work.id) return;
+  state.readMarks.add(track.id);
+  if (state.view !== 'detail') return;
+  const badge = $('#view-detail .book-read-badge');
+  if (badge) badge.hidden = !detailBookIsRead(work);
+  if (!state.chapterEdit && state.currentDetail) renderDetailTracks(state.currentDetail);
+}
+
 audio.addEventListener('ended', () => {
   highlightCurrentSong();
   const playback = state.playback;
   if (!playback) return;
   const saved = savePosition(true);
   if (pendingPlayback) return;
+  const marked = markCompletedChapter(playback.work, playback.tracks[playback.index]);
   setPlayerLoading(false);
   if (playback.work.content_type === 'audiobook' && playback.index === playback.tracks.length - 1) {
     if (sleepTimer?.bookID === playback.work.id) clearSleepTimer();
     stopSaving();
-    saved.then(() => {
+    Promise.all([saved, marked]).then(() => {
       if (state.playback === playback && currentRoute?.view === 'home') loadHome().catch(() => {});
     });
     return;
