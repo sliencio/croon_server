@@ -33,7 +33,8 @@ func (r *Repo) GetPosition(ctx context.Context, memberID, workID int64) (Positio
 
 	err := r.db.QueryRowContext(ctx,
 		`SELECT track_id, offset_ms, revision, finished, touched_at, platform, device_name, client_type
-		 FROM listening WHERE member_id = ? AND work_id = ?`,
+		 FROM listening WHERE member_id = ?1 AND work_id = ?2
+ UNION ALL SELECT NULL,0,revision,0,'','','','' FROM book_resets WHERE member_id=?1 AND work_id=?2 LIMIT 1`,
 		memberID, workID,
 	).Scan(&track, &p.OffsetMS, &p.Revision, &finished, &p.TouchedAt, &p.Device.Platform, &p.Device.Name, &p.Device.ClientType)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -81,10 +82,16 @@ func (r *Repo) SavePositionWithDevice(
 
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(revision),0) FROM book_resets WHERE member_id=? AND work_id=?`, memberID, workID).Scan(&current); err != nil {
+			return Position{}, err
+		}
+		if expected < current {
+			return Position{}, ErrStale
+		}
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO listening (member_id, work_id, track_id, offset_ms, revision, finished, touched_at, platform, device_name, client_type)
-			 VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?)`,
-			memberID, workID, trackID, offsetMS, flagInt(finished), now, device.Platform, device.Name, device.ClientType,
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			memberID, workID, trackID, offsetMS, current+1, flagInt(finished), now, device.Platform, device.Name, device.ClientType,
 		); err != nil {
 			return Position{}, err
 		}

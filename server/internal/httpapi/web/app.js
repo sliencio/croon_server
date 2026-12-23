@@ -1449,12 +1449,12 @@ function coverHTML(work, className = 'cover', tag = 'div', overlay = '') {
 
 function cardHTML(work, progress, selectable = false) {
   progress ??= work.shelf_progress;
-  const read = work.content_type !== 'music' && (progress?.read_complete || progress?.finished);
+  const read = work.content_type !== 'music' && progress?.read_complete;
 
   return `
     <article class="card${selectable ? ' selectable' : ''}" data-id="${work.id}">
       ${selectable ? `<input type="checkbox" class="pick" data-pick="${work.id}">` : ''}
-      ${coverHTML(work, 'cover shelf-cover', 'div', read ? bookReadBadge() : shelfProgressBar(work, progress))}
+      ${coverHTML(work, 'cover shelf-cover', 'div', (read ? bookReadBadge() : '') + shelfProgressBar(work, progress))}
       <div class="card-body">
         <div class="card-title" title="${esc(bookDisplayTitle(work))}">${esc(bookDisplayTitle(work))}</div>
         <div class="card-meta">${work.content_type === 'music'
@@ -1466,8 +1466,9 @@ function cardHTML(work, progress, selectable = false) {
 
 function shelfProgressBar(work, progress = work.shelf_progress) {
   if (!progress) return '';
-  const pct = progress.finished ? 100
-    : progress.chapter_ordinal > 0 && work.track_count > 0
+  const pct = work.content_type === 'audiobook'
+    ? (work.track_count > 0 ? Math.min(100, (progress.read_count || 0) / work.track_count * 100) : null)
+    : progress.finished ? 100 : progress.chapter_ordinal > 0 && work.track_count > 0
       ? Math.min(100, progress.chapter_ordinal / work.track_count * 100) : null;
   return pct == null ? '' :
     `<div class="shelf-cover-progress">
@@ -2355,9 +2356,16 @@ function bindChapterBar(root, detail) {
       const buttons = $$('.chapter-bar button', root);
       buttons.forEach(b => b.disabled = true);
       try {
+        if (!read) await stopBookForReset(detail.work.id);
         const result = await api(`/works/${detail.work.id}/read-marks`, {method: read ? 'PUT' : 'DELETE'});
+        if (!read && homeSelections.get('audiobook')?.work.id === detail.work.id) homeSelections.delete('audiobook');
         if (state.readMarks !== marks || state.view !== 'detail') return;
         state.readMarks = new Set(result.track_ids);
+        if (!read) {
+          state.position = detail.position = {revision: result.revision || 0};
+          renderDetail(detail);
+          return;
+        }
         const badge = $('#view-detail .book-read-badge');
         if (badge) badge.hidden = !detailBookIsRead(detail.work);
         renderDetailTracks(detail);
@@ -2477,8 +2485,28 @@ async function setChaptersRead(detail, read, ids = $$('.pick-ch').filter(b => b.
   }
 }
 
+async function stopBookForReset(id) {
+  if (pendingPresentation?.work.id === id) {
+    ++playbackRequest;
+    restorePlaybackPresentation();
+  }
+  if (state.playback?.work.id !== id) return;
+  const playback = state.playback;
+  state.playback = null;
+  stopSaving();
+  audio.pause();
+  audio.removeAttribute('src');
+  audio.load();
+  if (sleepTimer?.bookID === id) clearSleepTimer();
+  if (!pendingPresentation) {
+    restorePlaybackPresentation();
+    if (navigator.mediaSession) navigator.mediaSession.metadata = null;
+  }
+  await Promise.all([state.saveChain, playback.marking]);
+}
+
 function detailBookIsRead(work) {
-  return Boolean(state.position?.finished || (work.track_count > 0 && state.readMarks.size >= work.track_count));
+  return work.track_count > 0 && state.readMarks.size >= work.track_count;
 }
 
 /* ---------- 播放 ---------- */
@@ -2973,7 +3001,7 @@ audio.addEventListener('ended', () => {
   if (!playback) return;
   const saved = savePosition(true);
   if (pendingPlayback) return;
-  const marked = markCompletedChapter(playback.work, playback.tracks[playback.index]);
+  const marked = playback.marking = markCompletedChapter(playback.work, playback.tracks[playback.index]);
   setPlayerLoading(false);
   if (playback.work.content_type === 'audiobook' && playback.index === playback.tracks.length - 1) {
     if (sleepTimer?.bookID === playback.work.id) clearSleepTimer();

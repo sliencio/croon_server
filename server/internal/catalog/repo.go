@@ -90,6 +90,7 @@ type ShelfProgress struct {
 	OffsetMS     int64  `json:"offset_ms"`
 	CompletedMS  int64  `json:"completed_ms"`
 	Finished     bool   `json:"finished"`
+	ReadCount    int    `json:"read_count"`
 	ReadComplete bool   `json:"read_complete,omitempty"`
 }
 

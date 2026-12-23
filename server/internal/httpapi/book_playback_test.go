@@ -27,8 +27,11 @@ func TestBookPreferencesAndWholeBookMarks(t *testing.T) {
 		method, token string
 		want          int
 	}{{"PUT", a, 2}, {"PUT", a, 2}, {"GET", b, 0}, {"DELETE", a, 0}, {"GET", a, 0}} {
-		marks := decode[map[string][]int64](t, h.doJSON(t, step.method, "/works/1/read-marks", nil, step.token))
-		if len(marks["track_ids"]) != step.want {
+		marks := decode[struct {
+			TrackIDs []int64 `json:"track_ids"`
+			Revision int64   `json:"revision"`
+		}](t, h.doJSON(t, step.method, "/works/1/read-marks", nil, step.token))
+		if len(marks.TrackIDs) != step.want || (step.method == "DELETE" && marks.Revision == 0) {
 			t.Fatal(step.method, marks)
 		}
 	}

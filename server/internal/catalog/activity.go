@@ -65,7 +65,9 @@ func (r *Repo) ListActivity(ctx context.Context, memberID int64, sources []int64
 	legacy := `SELECT l.work_id, l.track_id, l.offset_ms, l.touched_at, l.platform, l.device_name, l.client_type, 0, ''
 		FROM listening l WHERE l.member_id = ? AND NOT EXISTS (
 			SELECT 1 FROM listening_activity a JOIN tracks t ON t.id = a.track_id
-			WHERE a.member_id = l.member_id AND t.work_id = l.work_id AND (l.client_type = '' OR (
+			WHERE a.member_id = l.member_id AND t.work_id = l.work_id
+ AND NOT EXISTS (SELECT 1 FROM book_resets b WHERE b.member_id=a.member_id AND b.work_id=t.work_id AND a.started_at<=b.reset_at)
+ AND (l.client_type = '' OR (
 				a.client_type = l.client_type AND a.platform = l.platform AND a.device_name = l.device_name)))`
 	if contentType == ContentMusic {
 		legacy = `SELECT t.work_id, l.track_id, l.offset_ms, l.touched_at, l.platform, l.device_name, l.client_type, 0, ''
@@ -75,6 +77,7 @@ func (r *Repo) ListActivity(ctx context.Context, memberID int64, sources []int64
 	}
 	history := `SELECT t.work_id, a.track_id, a.offset_ms, a.touched_at, a.platform, a.device_name, a.client_type, a.listened_ms, a.event_id
 		FROM listening_activity a JOIN tracks t ON t.id = a.track_id WHERE a.member_id = ?
+ AND NOT EXISTS (SELECT 1 FROM book_resets b WHERE b.member_id=a.member_id AND b.work_id=t.work_id AND a.started_at<=b.reset_at)
 		UNION ALL ` + legacy
 	if filter.GroupByWork {
 		history = `SELECT * FROM (

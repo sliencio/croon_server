@@ -10,15 +10,15 @@ const shelfProgressColumns = `, COALESCE(l.touched_at, a.touched_at),
 	COALESCE(t.ordinal, 0), COALESCE(l.offset_ms, a.offset_ms, 0), COALESCE(l.finished, 0),
 	COALESCE((SELECT SUM(p.duration_ms) FROM tracks p WHERE p.work_id = w.id
 	AND (p.ordinal < t.ordinal OR (p.ordinal = t.ordinal AND p.id < t.id))), 0),
-	w.content_type = 'audiobook' AND w.track_count > 0 AND NOT EXISTS (
-		SELECT 1 FROM tracks ch WHERE ch.work_id = w.id AND NOT EXISTS (
-			SELECT 1 FROM read_marks rm WHERE rm.member_id = viewer.member_id AND rm.track_id = ch.id))`
+	(SELECT COUNT(*) FROM tracks ch JOIN read_marks rm ON rm.track_id=ch.id
+ WHERE ch.work_id=w.id AND rm.member_id=viewer.member_id)`
 
 const shelfProgressJoin = ` CROSS JOIN (SELECT ? AS member_id) viewer
 	LEFT JOIN listening l ON l.work_id = w.id AND l.member_id = viewer.member_id
 	LEFT JOIN listening_activity a ON l.work_id IS NULL AND a.member_id = viewer.member_id AND a.event_id = (
 		SELECT h.event_id FROM tracks ht JOIN listening_activity h ON h.track_id = ht.id
 		WHERE ht.work_id = w.id AND h.member_id = viewer.member_id
+ AND NOT EXISTS (SELECT 1 FROM book_resets b WHERE b.member_id=h.member_id AND b.work_id=ht.work_id AND h.started_at<=b.reset_at)
 		ORDER BY h.touched_at DESC, h.event_id DESC LIMIT 1)
 	LEFT JOIN tracks t ON t.id = COALESCE(l.track_id, a.track_id) AND t.work_id = w.id`
 
@@ -29,10 +29,11 @@ func scanShelfWork(rows *sql.Rows, work *Work, withProgress bool) error {
 	var stamp sql.NullString
 	var progress ShelfProgress
 	if err := scanAliasedWork(rows, work, &stamp, &progress.Ordinal, &progress.OffsetMS,
-		&progress.Finished, &progress.CompletedMS, &progress.ReadComplete); err != nil {
+		&progress.Finished, &progress.CompletedMS, &progress.ReadCount); err != nil {
 		return err
 	}
-	if stamp.Valid || progress.ReadComplete {
+	progress.ReadComplete = work.TrackCount > 0 && progress.ReadCount >= work.TrackCount
+	if stamp.Valid || progress.ReadCount > 0 {
 		progress.TouchedAt = stamp.String
 		work.ShelfProgress = &progress
 	}

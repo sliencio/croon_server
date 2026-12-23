@@ -108,3 +108,63 @@ func TestListeningHistoryPreservesLegacyVSCodeSourceBesideActivity(t *testing.T)
 		t.Fatalf("history sources: %+v", history.Items)
 	}
 }
+
+func TestBookResetPreservesStatsAndRejectsOldPosition(t *testing.T) {
+	h := newHarness(t)
+	token := h.tokenFor(t, h.seedAdmin(t, "admin", "pw"))
+	other := h.tokenFor(t, h.seedAdmin(t, "other", "pw"))
+	seedLibrary(t, h, token)
+	put := func(session string, rev, status int) {
+		t.Helper()
+		r := h.doJSON(t, "PUT", "/works/1/position", map[string]any{"track_id": 2, "offset_ms": 2500, "revision": rev}, session)
+		if r.StatusCode != status {
+			t.Fatal(r.StatusCode)
+		}
+	}
+	put(token, 0, 200)
+	put(other, 0, 200)
+	at := time.Now().UTC().Add(-time.Minute)
+	r := h.doJSON(t, "PUT", "/history/activity/10000000000000000000000000000001", map[string]any{"work_id": 1, "track_id": 2, "started_at": at, "touched_at": at.Add(time.Second), "listened_ms": 1000, "offset_ms": 2500}, token)
+	if r.StatusCode != 204 {
+		t.Fatal(r.StatusCode)
+	}
+	shelf := func() map[string]any {
+		page := decode[struct {
+			Works []struct {
+				Progress map[string]any `json:"shelf_progress"`
+			}
+		}](t, h.doJSON(t, "GET", "/works?content_type=audiobook&sort=recent", nil, token))
+		return page.Works[0].Progress
+	}
+	h.doJSON(t, "PUT", "/works/1/read-marks/1", nil, token)
+	if p := shelf(); p["read_count"] != float64(1) || p["chapter_ordinal"] != float64(2) {
+		t.Fatal(p)
+	}
+	h.doJSON(t, "PUT", "/works/1/read-marks", nil, token)
+	if p := shelf(); p["read_count"] != float64(2) || p["read_complete"] != true {
+		t.Fatal(p)
+	}
+	h.doJSON(t, "DELETE", "/works/1/read-marks", nil, token)
+	if p := shelf(); p != nil {
+		t.Fatal(p)
+	}
+	put(token, 1, 409)
+	total := func(path, session string) int {
+		return decode[struct{ Total int }](t, h.doJSON(t, "GET", path, nil, session)).Total
+	}
+	if total("/recent", token) != 0 || total("/history/activity?group_by=work", token) != 0 || total("/recent", other) != 1 {
+		t.Fatal("重置范围错误")
+	}
+	stats := decode[map[string]any](t, h.doJSON(t, "GET", "/history/statistics", nil, token))
+	if stats["listened_ms"] != float64(1000) {
+		t.Fatal(stats)
+	}
+	p := decode[map[string]any](t, h.doJSON(t, "GET", "/works/1/position", nil, token))
+	if p["track_id"] != nil || p["offset_ms"] != float64(0) {
+		t.Fatal(p)
+	}
+	put(token, int(p["revision"].(float64)), 200)
+	if total("/recent", token) != 1 || total("/history/activity?group_by=work", token) != 1 {
+		t.Fatal("重新收听后未恢复")
+	}
+}

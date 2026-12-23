@@ -26,8 +26,13 @@ func (s *Server) markWholeBook(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := s.catalog.SetBookRead(r.Context(), member, id, r.Method == http.MethodPut); err != nil {
+	revision, err := s.catalog.SetBookRead(r.Context(), member, id, r.Method == http.MethodPut)
+	if err != nil {
 		writeError(w, 500, "internal_error", "could not update read marks")
+		return
+	}
+	if r.Method == http.MethodDelete {
+		writeJSON(w, http.StatusOK, map[string]any{"track_ids": []int64{}, "revision": revision})
 		return
 	}
 	s.listReadMarks(w, r)

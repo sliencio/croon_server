@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"time"
 )
 
 type Bookmark struct {
@@ -126,12 +127,30 @@ func (r *Repo) ListReadTracks(ctx context.Context, memberID, workID int64) ([]in
 
 var errNoTrack = errors.New("track not found")
 
-func (r *Repo) SetBookRead(ctx context.Context, memberID, workID int64, read bool) error {
+func (r *Repo) SetBookRead(ctx context.Context, memberID, workID int64, read bool) (int64, error) {
 	if read {
 		_, err := r.db.ExecContext(ctx, `INSERT INTO read_marks(member_id,track_id,read_at)
  SELECT ?,id,? FROM tracks WHERE work_id=? ON CONFLICT(member_id,track_id) DO NOTHING`, memberID, nowISO(), workID)
-		return err
+		return 0, err
 	}
-	_, err := r.db.ExecContext(ctx, `DELETE FROM read_marks WHERE member_id=? AND track_id IN (SELECT id FROM tracks WHERE work_id=?)`, memberID, workID)
-	return err
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	// 保留累计时长，隔离重置前的历史和延迟提交的播放位置。
+	var revision int64
+	if err = tx.QueryRowContext(ctx, `INSERT INTO book_resets(member_id,work_id,reset_at,revision)
+ VALUES (?,?,?,1+COALESCE((SELECT revision FROM listening WHERE member_id=? AND work_id=?),0))
+ ON CONFLICT(member_id,work_id) DO UPDATE SET reset_at=excluded.reset_at,
+ revision=MAX(book_resets.revision+1,excluded.revision) RETURNING revision`, memberID, workID, time.Now().UTC().Format("2006-01-02T15:04:05.000000000Z"), memberID, workID).Scan(&revision); err != nil {
+		return 0, err
+	}
+	if _, err = tx.ExecContext(ctx, `DELETE FROM listening WHERE member_id=? AND work_id=?`, memberID, workID); err != nil {
+		return 0, err
+	}
+	if _, err = tx.ExecContext(ctx, `DELETE FROM read_marks WHERE member_id=? AND track_id IN (SELECT id FROM tracks WHERE work_id=?)`, memberID, workID); err != nil {
+		return 0, err
+	}
+	return revision, tx.Commit()
 }
