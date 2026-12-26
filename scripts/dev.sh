@@ -6,7 +6,7 @@
 #
 #   ./scripts/dev.sh
 #   CROON_PORT=5000 ./scripts/dev.sh
-#   ./scripts/dev.sh --no-build
+#   CROON_ADDR=0.0.0.0:4966 ./scripts/dev.sh
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -28,13 +28,13 @@ export CROON_DATA_DIR="$data"
 export CROON_JWT_SECRET="$(cat "$secret_file")"
 
 bin="$root/dist/croon-server-dev"
-if [ "${1:-}" != "--no-build" ]; then
-    (cd "$root/server" && go build -o "$bin" ./cmd/reader)
+# 兼容旧启动命令，避免更新源码后继续运行旧服务端。
+if [ "${1:-}" = "--no-build" ]; then
+    echo "已忽略 --no-build，将编译当前工作区的服务端。" >&2
 fi
-if [ ! -x "$bin" ]; then
-    echo "找不到 $bin，去掉 --no-build 先构建一次。" >&2
-    exit 1
-fi
+mkdir -p "$root/dist"
+echo "正在编译沐声服务端…"
+(cd "$root/server" && go build -o "$bin" ./cmd/reader)
 
 echo
 echo "沐声服务端（本地开发）  http://$CROON_ADDR"

@@ -114,7 +114,7 @@ powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 -Port 5000
 CROON_PORT=5000 ./scripts/dev.sh
 ```
 
-开发时浏览器同样打开 <http://127.0.0.1:4966>。数据存在仓库根的 `data/`，JWT 密钥首次启动生成后复用，重启不会掉登录。`--no-build` / `-NoBuild` 跳过编译直接启动上次的产物。
+开发时浏览器同样打开 <http://127.0.0.1:4966>。数据存在仓库根的 `data/`，JWT 密钥首次启动生成后复用，重启不会掉登录。macOS 和 Linux 的 `dev.sh` 每次启动前都会编译当前工作区的源码，即使旧命令带有 `--no-build` 也会编译。编译失败时脚本退出。Windows 仍可用 `-NoBuild` 跳过编译。
 
 时长探测和转码需要 `ffmpeg`、`ffprobe` 在 PATH 里（macOS 可 `brew install ffmpeg`）；没有也能跑，只是时长为 0、不能转码。
 

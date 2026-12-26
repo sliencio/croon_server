@@ -257,3 +257,26 @@ func TestCreateMusicPlaylistFromSongNames(t *testing.T) {
 		}
 	}
 }
+
+func TestAppendSongsByNameToExistingPlaylist(t *testing.T) {
+	h := newHarness(t)
+	token := h.tokenFor(t, h.seedAdmin(t, "admin", "pw"))
+	seedMusicLibrary(t, h, token)
+	pl := decode[struct{ ID int64 }](t, h.doJSON(t, http.MethodPost, "/playlists", map[string]any{"title": "追加测试", "songs": []string{"01"}}, token))
+	path := "/playlists/" + itoa(pl.ID)
+	resp := h.doJSON(t, http.MethodPost, path+"/songs", map[string]any{"songs": []string{"01", "02", "02"}}, token)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST %s/songs: got %d, want 200", path, resp.StatusCode)
+	}
+	result := decode[struct {
+		Added int `json:"added_count"`
+		Count int `json:"item_count"`
+	}](t, resp)
+	if result.Added != 1 || result.Count != 2 {
+		t.Fatalf("append result: %+v", result)
+	}
+	got := decode[playlistResponse](t, h.doJSON(t, http.MethodGet, path, nil, token))
+	if len(got.Songs) != 2 || got.Songs[0].Title != "01" || got.Songs[1].Title != "02" {
+		t.Fatalf("playlist songs: %+v", got.Songs)
+	}
+}
