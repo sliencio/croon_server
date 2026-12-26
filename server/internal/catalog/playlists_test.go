@@ -188,3 +188,27 @@ func TestPlaylistOwnershipAndKindFilter(t *testing.T) {
 		t.Fatalf("foreign add err = %v, want ErrNotFound", err)
 	}
 }
+
+func TestMusicPlaylistTitleIsUniquePerMember(t *testing.T) {
+	r, ctx := testRepo(t)
+	member := seedMember(t, r, ctx)
+	create := func(title, kind string) Playlist {
+		t.Helper()
+		pl, err := r.CreatePlaylist(ctx, member, title, kind)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pl
+	}
+	first := create("通勤", ContentMusic)
+	if create(" 通勤 ", ContentMusic).ID != first.ID {
+		t.Fatal("duplicate music playlist")
+	}
+	if create("通勤", ContentAudiobook).ID == first.ID {
+		t.Fatal("book and music lists must be separate")
+	}
+	other := create("周末", ContentMusic)
+	if err := r.RenamePlaylist(ctx, member, other.ID, "通勤"); err == nil {
+		t.Fatal("duplicate rename allowed")
+	}
+}

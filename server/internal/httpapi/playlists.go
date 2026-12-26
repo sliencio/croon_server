@@ -60,6 +60,9 @@ func (s *Server) createPlaylist(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if len(body.Songs) > 0 && body.ContentType == "" {
+		body.ContentType = catalog.ContentMusic
+	}
 	if len(body.Songs) > 0 && body.ContentType != "" && body.ContentType != catalog.ContentMusic {
 		writeError(w, http.StatusBadRequest, "bad_request", "songs can only be added to a music playlist")
 		return
@@ -92,19 +95,39 @@ func (s *Server) createPlaylist(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	pl, err := s.catalog.CreatePlaylist(ctx, p.MemberID, body.Title, body.ContentType)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", mapPlaylistErr(err))
-		return
-	}
-	for _, song := range matched {
-		if err := s.catalog.AddPlaylistTrack(ctx, p.MemberID, pl.ID, song.TrackID); err != nil {
-			writeError(w, http.StatusInternalServerError, "internal_error", "could not add track")
+	var pl catalog.Playlist
+	var err error
+	if r.PathValue("id") != "" {
+		id, ok := pathID(w, r, "id")
+		if !ok {
+			return
+		}
+		if len(matched) == 0 {
+			writeError(w, 400, "bad_request", "songs required")
+			return
+		}
+		pl, err = s.catalog.GetPlaylist(ctx, p.MemberID, id)
+		if err != nil || pl.ContentType != catalog.ContentMusic {
+			writeError(w, 404, "not_found", "music playlist does not exist")
+			return
+		}
+	} else {
+		pl, err = s.catalog.CreatePlaylist(ctx, p.MemberID, body.Title, body.ContentType)
+		if err != nil {
+			writeError(w, 400, "bad_request", mapPlaylistErr(err))
 			return
 		}
 	}
+	added := 0
 	if len(matched) > 0 {
-		pl.ItemCount = len(matched)
+		added, err = s.catalog.AppendMusicSongs(ctx, p.MemberID, pl.ID, matched)
+		if err == nil {
+			pl, err = s.catalog.GetPlaylist(ctx, p.MemberID, pl.ID)
+		}
+		if err != nil {
+			writeError(w, 500, "internal_error", "could not update playlist")
+			return
+		}
 	}
 
 	response := map[string]any{
@@ -119,8 +142,13 @@ func (s *Server) createPlaylist(w http.ResponseWriter, r *http.Request) {
 		if unmatched == nil {
 			unmatched = []string{}
 		}
+		response["added_count"] = added
 		response["songs"] = views
 		response["unmatched"] = unmatched
+	}
+	if r.PathValue("id") != "" {
+		writeJSON(w, http.StatusOK, response)
+		return
 	}
 	writeJSON(w, http.StatusCreated, response)
 }
@@ -196,6 +224,10 @@ func (s *Server) patchPlaylist(w http.ResponseWriter, r *http.Request) {
 	p, _ := auth.FromContext(r.Context())
 
 	err := s.catalog.RenamePlaylist(r.Context(), p.MemberID, id, body.Title)
+	if err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed: playlists.member_id, playlists.title") {
+		writeError(w, 409, "duplicate_playlist", "歌单名称已存在")
+		return
+	}
 	if errors.Is(err, catalog.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "not_found", "playlist does not exist")
 		return

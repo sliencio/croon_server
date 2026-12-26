@@ -94,6 +94,17 @@ func (r *Repo) CreatePlaylist(ctx context.Context, memberID int64, title, conten
 	}
 
 	ts := nowISO()
+	if parsed == ContentMusic {
+		var id int64
+		err := r.db.QueryRowContext(ctx, `INSERT INTO playlists (member_id,title,content_type,created_at,updated_at)
+            VALUES (?, ?, 'music', ?, ?)
+            ON CONFLICT(member_id,title) WHERE content_type='music' DO UPDATE SET title=excluded.title
+            RETURNING id`, memberID, title, ts, ts).Scan(&id)
+		if err != nil {
+			return Playlist{}, err
+		}
+		return r.GetPlaylist(ctx, memberID, id)
+	}
 	res, err := r.db.ExecContext(ctx,
 		`INSERT INTO playlists (member_id, title, content_type, created_at, updated_at)
 		 VALUES (?, ?, ?, ?, ?)`,
@@ -106,6 +117,39 @@ func (r *Repo) CreatePlaylist(ctx context.Context, memberID int64, title, conten
 		return Playlist{}, err
 	}
 	return Playlist{ID: id, Title: title, ContentType: parsed, CreatedAt: ts, UpdatedAt: ts}, nil
+}
+
+// AppendMusicSongs 接收已按访问权限匹配的歌曲。
+func (r *Repo) AppendMusicSongs(ctx context.Context, memberID, id int64, songs []Song) (int, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, `UPDATE playlists SET updated_at=? WHERE id=? AND member_id=? AND content_type='music'`, nowISO(), id, memberID)
+	if err != nil {
+		return 0, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return 0, ErrNotFound
+	}
+	var pos int
+	if err := tx.QueryRowContext(ctx, `SELECT coalesce(max(position),0) FROM playlist_tracks WHERE playlist_id=?`, id).Scan(&pos); err != nil {
+		return 0, err
+	}
+	added := 0
+	for _, song := range songs {
+		res, err := tx.ExecContext(ctx, `INSERT INTO playlist_tracks(playlist_id,track_id,position) VALUES(?,?,?) ON CONFLICT DO NOTHING`, id, song.TrackID, pos+added+1)
+		if err != nil {
+			return 0, err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return 0, err
+		}
+		added += int(n)
+	}
+	return added, tx.Commit()
 }
 
 func (r *Repo) RenamePlaylist(ctx context.Context, memberID, id int64, title string) error {

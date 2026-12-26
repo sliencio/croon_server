@@ -227,6 +227,16 @@ func TestCreateMusicPlaylistFromSongNames(t *testing.T) {
 		t.Fatalf("playlist songs = %+v", got.Songs)
 	}
 
+	for _, path := range []string{"/playlists", "/playlists/" + itoa(created.ID) + "/songs"} {
+		again := decode[struct {
+			ID    int64
+			Added int `json:"added_count"`
+			Count int `json:"item_count"`
+		}](t, h.doJSON(t, http.MethodPost, path, map[string]any{"title": " 按名字建 ", "songs": []string{"01", "02"}}, token))
+		if again.ID != created.ID || again.Added != 0 || again.Count != 2 {
+			t.Fatalf("repeat: %+v", again)
+		}
+	}
 	// 一个都匹配不到时不创建空歌单。
 	none := h.doJSON(t, http.MethodPost, "/playlists", map[string]any{
 		"title":        "空歌单",

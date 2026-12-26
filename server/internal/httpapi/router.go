@@ -274,6 +274,7 @@ func New(opts Options) http.Handler {
 
 	// --- 书单 ---
 	mux.HandleFunc("GET /playlists", s.requireAuth(s.listPlaylists))
+	mux.HandleFunc("POST /playlists/{id}/songs", s.requireAuth(s.createPlaylist))
 	mux.HandleFunc("POST /playlists", s.requireAuth(s.createPlaylist))
 	mux.HandleFunc("GET /playlists/{id}", s.requireAuth(s.getPlaylist))
 	mux.HandleFunc("PATCH /playlists/{id}", s.requireAuth(s.patchPlaylist))
