@@ -35,5 +35,5 @@ jobs:
           failed=0
           gh workflow run docker.yml --ref "$tag" -f release_tag="$tag" || failed=1
           gh workflow run openwrt.yml --ref "$tag" -f release_tag="$tag" || failed=1
-          gh workflow run fpk.yml --ref "$tag" -f release=true -f store=false -f sign_only=false || failed=1
+          gh workflow run fpk.yml --ref "$tag" -f version="$VERSION" -f release=true -f store=false -f sign_only=false || failed=1
           exit "$failed"
