@@ -1842,6 +1842,55 @@ async function openPlaylistEditor(type, { songs = [], afterCreate } = {}) {
   (title.required ? title : choice).focus();
 }
 
+// 按歌名批量创建歌单：逗号、顿号或换行分隔。
+async function openPlaylistSongsEditor() {
+  if ($('.playlist-editor')) return;
+  const dialog = document.createElement('dialog');
+  dialog.className = 'modal playlist-editor';
+  dialog.setAttribute('aria-labelledby', 'playlist-editor-title');
+  dialog.innerHTML = `<form>
+    <h2 id="playlist-editor-title">${htmlText("按歌名新建歌单")}</h2>
+    <label class="playlist-name">${htmlText("歌单名称")}<input name="title" maxlength="80" required></label>
+    <label>${htmlText("歌曲列表")}<textarea name="songs" rows="8" placeholder="${htmlText("每行一首，或用逗号分隔")}" required></textarea></label>
+    <p class="playlist-error" role="alert" hidden></p>
+    <div class="scrape-footer"><button type="button" data-cancel>${htmlText("取消")}</button><button type="submit" class="primary">${htmlText("创建")}</button></div>
+  </form>`;
+  const form = $('form', dialog);
+  const title = $('input[name="title"]', form);
+  const songs = $('textarea[name="songs"]', form);
+  const submit = $('button[type="submit"]', form);
+  const cancel = $('[data-cancel]', form);
+  const error = $('.playlist-error', form);
+  cancel.addEventListener('click', () => dialog.close());
+  dialog.addEventListener('cancel', e => { if (submit.disabled) e.preventDefault(); });
+  dialog.addEventListener('close', () => dialog.remove(), { once: true });
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    if (submit.disabled) return;
+    const name = title.value.trim();
+    const names = songs.value.split(/[,，、\n]/).map(value => value.trim()).filter(Boolean);
+    if (!name) return title.focus();
+    if (!names.length) return songs.focus();
+    submit.disabled = cancel.disabled = true;
+    error.hidden = true;
+    try {
+      const result = await api('/playlists', { method: 'POST', body: { title: name, content_type: 'music', songs: names } });
+      const unmatched = result?.unmatched || [];
+      const added = result?.item_count ?? 0;
+      dialog.close();
+      toast(unmatched.length ? tr("已添加 {0} 首歌曲，未找到：{1}", (added), (unmatched.join("、"))) : tr("已添加 {0} 首歌曲", (added)));
+      await loadPlaylists();
+    } catch (ex) {
+      error.textContent = ex.message;
+      error.hidden = false;
+      submit.disabled = cancel.disabled = false;
+    }
+  });
+  document.body.append(dialog);
+  dialog.showModal();
+  title.focus();
+}
+
 async function loadPlaylists() {
   const root = $('#view-playlists');
   const type = state.contentType;
@@ -1860,7 +1909,7 @@ async function loadPlaylists() {
   root.innerHTML = `
     <div class="page-heading"><h1>${htmlText(music ? "我的歌单" : "我的书单")}</h1>${modeSwitch()}</div>
     <div class="panel">
-      <div class="section-heading playlist-heading"><h2>${htmlText(music ? "歌单" : "书单")}</h2><button id="add-playlist" class="primary">${htmlText(music ? "新建歌单" : "新建书单")}</button></div>
+      <div class="section-heading playlist-heading"><h2>${htmlText(music ? "歌单" : "书单")}</h2><span class="playlist-actions">${music ? `<button id="add-playlist-songs" class="ghost">${htmlText("按歌名新建")}</button>` : ''}<button id="add-playlist" class="primary">${htmlText(music ? "新建歌单" : "新建书单")}</button></span></div>
       ${rows || `<p class="empty">${htmlText(music ? "还没有歌单，先建一个" : "还没有书单，先建一个")}</p>`}
     </div>
     <div id="playlist-content"></div>
@@ -1869,6 +1918,8 @@ async function loadPlaylists() {
   bindMode(root, loadPlaylists);
   $('#add-playlist', root).addEventListener('click', () =>
     openPlaylistEditor(type, { afterCreate: loadPlaylists }).catch(ex => toast(ex.message)));
+  $('#add-playlist-songs', root)?.addEventListener('click', () =>
+    openPlaylistSongsEditor().catch(ex => toast(ex.message)));
 
   $$('[data-drop]', root).forEach(btn => btn.addEventListener('click', async () => {
     if (!confirm(tr(music ? "删除这个歌单？" : "删除这个书单？"))) return;

@@ -189,3 +189,61 @@ func TestPlaylistKindsStaySeparate(t *testing.T) {
 		t.Fatalf("invalid playlist content_type status = %d, want 400", code)
 	}
 }
+
+func TestCreateMusicPlaylistFromSongNames(t *testing.T) {
+	h := newHarness(t)
+	admin := h.seedAdmin(t, "admin", "pw")
+	token := h.tokenFor(t, admin)
+	seedMusicLibrary(t, h, token)
+
+	resp := h.doJSON(t, http.MethodPost, "/playlists", map[string]any{
+		"title":        "按名字建",
+		"content_type": "music",
+		"songs":        []string{"02", "01", "不存在的歌", "02"},
+	}, token)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create status = %d, want 201", resp.StatusCode)
+	}
+	created := decode[struct {
+		ID        int64  `json:"id"`
+		Title     string `json:"title"`
+		ItemCount int    `json:"item_count"`
+		Songs     []struct {
+			ID    int64  `json:"id"`
+			Title string `json:"title"`
+		} `json:"songs"`
+		Unmatched []string `json:"unmatched"`
+	}](t, resp)
+	if created.ItemCount != 2 || len(created.Songs) != 2 {
+		t.Fatalf("created = %+v", created)
+	}
+	if len(created.Unmatched) != 1 || created.Unmatched[0] != "不存在的歌" {
+		t.Fatalf("unmatched = %+v", created.Unmatched)
+	}
+
+	got := decode[playlistResponse](t, h.doJSON(t, http.MethodGet,
+		"/playlists/"+itoa(created.ID), nil, token))
+	if len(got.Songs) != 2 || got.Songs[0].Title != created.Songs[0].Title {
+		t.Fatalf("playlist songs = %+v", got.Songs)
+	}
+
+	// 一个都匹配不到时不创建空歌单。
+	none := h.doJSON(t, http.MethodPost, "/playlists", map[string]any{
+		"title":        "空歌单",
+		"content_type": "music",
+		"songs":        []string{"完全不存在"},
+	}, token)
+	if none.StatusCode != http.StatusBadRequest {
+		t.Fatalf("no match status = %d, want 400", none.StatusCode)
+	}
+	list := decode[struct {
+		Playlists []struct {
+			Title string `json:"title"`
+		} `json:"playlists"`
+	}](t, h.doJSON(t, http.MethodGet, "/playlists?content_type=music", nil, token))
+	for _, pl := range list.Playlists {
+		if pl.Title == "空歌单" {
+			t.Fatal("empty playlist should not be created")
+		}
+	}
+}

@@ -1,8 +1,10 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"net/http"
+	"strings"
 
 	"croon/server/internal/auth"
 	"croon/server/internal/catalog"
@@ -45,8 +47,9 @@ func (s *Server) listPlaylists(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) createPlaylist(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Title       string `json:"title"`
-		ContentType string `json:"content_type"`
+		Title       string   `json:"title"`
+		ContentType string   `json:"content_type"`
+		Songs       []string `json:"songs"`
 	}
 	if !decodeJSON(w, r, &body) {
 		return
@@ -57,14 +60,126 @@ func (s *Server) createPlaylist(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if len(body.Songs) > 0 && body.ContentType != "" && body.ContentType != catalog.ContentMusic {
+		writeError(w, http.StatusBadRequest, "bad_request", "songs can only be added to a music playlist")
+		return
+	}
 
 	p, _ := auth.FromContext(r.Context())
-	pl, err := s.catalog.CreatePlaylist(r.Context(), p.MemberID, body.Title, body.ContentType)
+	ctx := r.Context()
+
+	// 按歌名批量建歌单：先匹配出歌曲，再创建，避免留下空歌单。
+	var matched []catalog.Song
+	var unmatched []string
+	if len(body.Songs) > 0 {
+		ids, restricted, err := s.allowedSourceIDs(ctx, p)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "internal_error", "could not load permissions")
+			return
+		}
+		var filter []int64
+		if restricted {
+			filter = ids
+		}
+		matched, unmatched, err = s.resolveMusicPlaylistSongs(ctx, body.Songs, filter)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "internal_error", "could not load songs")
+			return
+		}
+		if len(matched) == 0 {
+			writeError(w, http.StatusBadRequest, "bad_request", "没有找到任何歌曲")
+			return
+		}
+	}
+
+	pl, err := s.catalog.CreatePlaylist(ctx, p.MemberID, body.Title, body.ContentType)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request", mapPlaylistErr(err))
 		return
 	}
-	writeJSON(w, http.StatusCreated, viewPlaylist(pl))
+	for _, song := range matched {
+		if err := s.catalog.AddPlaylistTrack(ctx, p.MemberID, pl.ID, song.TrackID); err != nil {
+			writeError(w, http.StatusInternalServerError, "internal_error", "could not add track")
+			return
+		}
+	}
+	if len(matched) > 0 {
+		pl.ItemCount = len(matched)
+	}
+
+	response := map[string]any{
+		"id": pl.ID, "title": pl.Title, "content_type": pl.ContentType,
+		"item_count": pl.ItemCount, "updated_at": pl.UpdatedAt,
+	}
+	if len(body.Songs) > 0 {
+		views := make([]songView, 0, len(matched))
+		for _, song := range matched {
+			views = append(views, viewSong(song))
+		}
+		if unmatched == nil {
+			unmatched = []string{}
+		}
+		response["songs"] = views
+		response["unmatched"] = unmatched
+	}
+	writeJSON(w, http.StatusCreated, response)
+}
+
+// resolveMusicPlaylistSongs 把一组歌名匹配成音乐库里的歌曲：
+// 先精确匹配标题，再唯一包含匹配；同名时取第一首，重复歌名只加一次。
+func (s *Server) resolveMusicPlaylistSongs(ctx context.Context, names []string, sourceIDs []int64) ([]catalog.Song, []string, error) {
+	songs, _, err := s.catalog.ListMusicSongs(ctx, catalog.SongFilter{}, sourceIDs, 200000, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	type entry struct {
+		song catalog.Song
+		key  string
+	}
+	entries := make([]entry, 0, len(songs))
+	for _, song := range songs {
+		title := viewSong(song).Title
+		entries = append(entries, entry{song: song, key: musicTitleKey(title)})
+	}
+	var matched []catalog.Song
+	var unmatched []string
+	seen := map[int64]bool{}
+	for _, raw := range names {
+		name := strings.TrimSpace(raw)
+		if name == "" {
+			continue
+		}
+		key := musicTitleKey(name)
+		if key == "" {
+			continue
+		}
+		found := -1
+		for i, e := range entries {
+			if e.key == key {
+				found = i
+				break
+			}
+		}
+		if found < 0 {
+			for i, e := range entries {
+				if strings.Contains(e.key, key) {
+					found = i
+					break
+				}
+			}
+		}
+		if found < 0 {
+			unmatched = append(unmatched, name)
+			continue
+		}
+		song := entries[found].song
+		if seen[song.TrackID] {
+			continue
+		}
+		seen[song.TrackID] = true
+		matched = append(matched, song)
+	}
+	return matched, unmatched, nil
 }
 
 func (s *Server) patchPlaylist(w http.ResponseWriter, r *http.Request) {

@@ -1770,6 +1770,7 @@ label.scrape-option {
 .music-playlist-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; width: 100%; min-height: 52px; gap: 12px; white-space: normal; }
 .music-playlist-row strong, .playlist-name { min-width: 0; overflow-wrap: anywhere; }
 .playlist-heading { justify-content: space-between; margin-top: 0; }
+.playlist-actions { display: flex; gap: 8px; align-items: center; }
 .playlist-editor { width: min(440px, calc(100vw - 32px)); color: var(--text); }
 .playlist-editor::backdrop { background: rgb(0 0 0 / 52%); }
 .playlist-editor form, .playlist-editor label { display: grid; gap: 8px; }
