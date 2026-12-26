@@ -1849,7 +1849,7 @@ async function openPlaylistSongsEditor() {
   dialog.className = 'modal playlist-editor';
   dialog.setAttribute('aria-labelledby', 'playlist-editor-title');
   dialog.innerHTML = `<form>
-    <h2 id="playlist-editor-title">${htmlText("按歌名新建歌单")}</h2>
+    <h2 id="playlist-editor-title">${htmlText("批量添加歌曲")}</h2>
     <label class="playlist-name">${htmlText("歌单名称")}<input name="title" maxlength="80" required></label>
     <label>${htmlText("歌曲列表")}<textarea name="songs" rows="8" placeholder="${htmlText("每行一首，或用逗号分隔")}" required></textarea></label>
     <p class="playlist-error" role="alert" hidden></p>
@@ -1909,7 +1909,7 @@ async function loadPlaylists() {
   root.innerHTML = `
     <div class="page-heading"><h1>${htmlText(music ? "我的歌单" : "我的书单")}</h1>${modeSwitch()}</div>
     <div class="panel">
-      <div class="section-heading playlist-heading"><h2>${htmlText(music ? "歌单" : "书单")}</h2><span class="playlist-actions">${music ? `<button id="add-playlist-songs" class="ghost">${htmlText("按歌名新建")}</button>` : ''}<button id="add-playlist" class="primary">${htmlText(music ? "新建歌单" : "新建书单")}</button></span></div>
+      <div class="section-heading playlist-heading"><h2>${htmlText(music ? "歌单" : "书单")}</h2><span class="playlist-actions">${music ? `<button id="add-playlist-songs" class="ghost">${htmlText("批量添加")}</button>` : ''}<button id="add-playlist" class="primary">${htmlText(music ? "新建歌单" : "新建书单")}</button></span></div>
       ${rows || `<p class="empty">${htmlText(music ? "还没有歌单，先建一个" : "还没有书单，先建一个")}</p>`}
     </div>
     <div id="playlist-content"></div>
